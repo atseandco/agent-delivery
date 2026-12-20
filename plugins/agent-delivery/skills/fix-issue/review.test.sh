@@ -801,6 +801,15 @@ chmod +x "$W/bin/codex"
 STUB_OUT="$W/cm-ok.json" PATH="$W/bin:$PATH" bash "$R" codex "$W/cm.in" "$W/cm-out1.json" "$W/cm1" >"$W/107a.log" 2>&1; expect "codex: marked input, markers returned" 0 $?
 STUB_OUT="$W/m-none.json" PATH="$W/bin:$PATH" bash "$R" codex "$W/cm.in" "$W/cm-out2.json" "$W/cm2" >"$W/107b.log" 2>&1; expect "codex: marked input, no markers returned" 5 $?
 ok "codex: the input's markers file was used" 'grep -qF "INVALID read markers" "$W/107b.log"'
+# 108. outside any git work tree, CLAUDE_PROJECT_DIR unset: exit 2 and the reason on stderr, by the
+# script's path and through the plugin's command
+mkdir "$W/no-tree"
+ok "outside a work tree: the directory is in none" '! git -C "$W/no-tree" rev-parse --show-toplevel >/dev/null 2>&1'
+notree() { (cd "$W/no-tree" && env -u CLAUDE_PROJECT_DIR PATH="$HERE/../../bin:$PATH" "$@") >"$W/108.out" 2>"$W/108.err"; }
+notree bash "$R" scan "$W/clean.in"; expect "outside a work tree: review.sh scan" 2 $?
+ok "outside a work tree: review.sh says why on stderr" 'grep -qxF "review.sh: not inside a git work tree" "$W/108.err"'
+notree agent-delivery-review scan "$W/clean.in"; expect "outside a work tree: agent-delivery-review scan" 2 $?
+ok "outside a work tree: agent-delivery-review says why on stderr" 'grep -qxF "review.sh: not inside a git work tree" "$W/108.err"'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
