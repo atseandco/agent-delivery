@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Tests the commands of plugins/agent-delivery/bin, which Claude Code puts on the Bash tool's PATH
+# while the plugin is enabled (https://code.claude.com/docs/en/plugins/components#executables).
+# Each one is called by name, through a symlink, from a work tree outside the plugin. Beside the
+# symlinks, a decoy skills/ is what a command would reach if it resolved its root from the symlink.
+#
+#   bash plugins/agent-delivery/bin/bin.test.sh   # from the repository root
+set -u
+BIN="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
+W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+pass=0; fail=0
+expect() { if [ "$2" = "$3" ]; then echo "PASS $1"; pass=$((pass+1)); else printf 'FAIL %s\n  expected: %q\n  got:      %q\n' "$1" "$2" "$3"; fail=$((fail+1)); fi; }
+# Runs a command of <dir>/bin by its name, from the product's work tree; its exit code ends the output.
+run() { # <dir> <command> [<argument>...]
+  local dir="$1"; shift
+  ( cd "$W/product" && env -u CLAUDE_PROJECT_DIR -u AGENT_PROFILE PATH="$dir/bin:$PATH" "$@" 2>&1; echo "exit $?" )
+}
+# A script that shows its process and its arguments, one per line, then exits with 42.
+stub() { # <file> <label>
+  mkdir -p "$(dirname "$1")"
+  printf '#!/usr/bin/env bash\necho "%s $$"\nprintf "<%%s>\\n" "$@"\nexit 42\n' "$2" > "$1"
+  chmod +x "$1"
+}
+
+git init -q "$W/product"
+mkdir -p "$W/links/bin" "$W/copy-links/bin" "$W/copy/bin"
+
+check() { # <command> <script> <its usage error>
+  local cmd="$1" script="$2" usage="$3" got pid
+  # 1. The plugin's own script, reached through a symlink
+  ln -s "$BIN/$cmd" "$W/links/bin/$cmd"
+  stub "$W/links/skills/fix-issue/$script" decoy
+  expect "$cmd: no argument, $script's usage error and exit code" "$usage"$'\n'"exit 2" "$(run "$W/links" "$cmd")"
+
+  # 2. A copy of the command in a plugin whose script shows what it receives
+  cp "$BIN/$cmd" "$W/copy/bin/$cmd" 2> /dev/null
+  stub "$W/copy/skills/fix-issue/$script" "$script"
+  ln -s "$W/copy/bin/$cmd" "$W/copy-links/bin/$cmd"
+  stub "$W/copy-links/skills/fix-issue/$script" decoy
+  got="$(run "$W/copy-links" "$cmd" 'two words' '' '*' '--flag=$HOME' $'two\nlines' 'a\b"c')"
+  expect "$cmd: arguments and exit code unchanged" \
+    $'<two words>\n<>\n<*>\n<--flag=$HOME>\n<two\nlines>\n<a\\b"c>\nexit 42' "$(tail -n +2 <<<"$got")"
+  expect "$cmd: the script beside the real command, not beside the symlink" "$script" "$(head -n 1 <<<"$got" | cut -d' ' -f1)"
+
+  # 3. exec: the script takes the place of the command's process
+  got="$(run "$W/copy-links" bash -c 'echo "$$"; exec "$0"' "$cmd")"
+  pid="$(head -n 1 <<<"$got")"
+  expect "$cmd: replaced by its script (exec)" "$script $pid" "$(sed -n 2p <<<"$got")"
+}
+
+check agent-delivery-review review.sh \
+  'review.sh: usage: review.sh scan|guard|compare|mark|check|ids|obligations|pending|idsfile|noids|decide|codex ...'
+check agent-delivery-profile profile.sh \
+  'profile: usage: profile.sh check | get <key> | patterns | verify | regex <glob>'
+
+echo "== $pass passed, $fail failed"
+[ "$fail" -eq 0 ]
