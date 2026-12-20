@@ -79,16 +79,26 @@ Enabling a plugin in a repository's settings does not install it
 
 ## Update it in a product
 
-A pull request in the product changes `ref` to a later commit of `main`. After it is merged, in each
-clone, start a session, so that Claude Code fetches the marketplace again from its changed source, then
-run `claude plugin update agent-delivery@atseandco-agents --scope project` and start a new session.
+A pull request in the product changes `ref` to a later commit of `main`. Once it is merged, in each
+clone, with the SHA its `.claude/settings.json` now holds:
+
+```bash
+claude plugin marketplace add "atseandco/agent-delivery#<SHA>" --scope project
+claude plugin update agent-delivery@atseandco-agents --scope project
+```
+
+The first command fetches the marketplace at that commit and leaves `settings.json` as it is; without
+it, the second reported "already at the latest version" on the former commit (Claude Code 2.1.353).
+`gitCommitSha` in `~/.claude/plugins/installed_plugins.json` is the commit installed. Start a new
+session to load it.
 
 Two properties of Claude Code to know:
 
-- It replaces an installed plugin only when its version changes, and the version is the one in
-  `plugin.json` ([Versions and updates](https://code.claude.com/docs/en/plugins/loading#versions-and-updates)).
-  A `ref` moved to a commit with the same `version` leaves the installed copy in place, so every
-  change to the plugin bumps it.
+- Its documentation says that updates are detected by comparing versions, so that a `ref` moved
+  without a change of `version` in `plugin.json` leaves the installed copy in place
+  ([Host and maintain a marketplace](https://code.claude.com/docs/en/plugins/host-marketplace)).
+  Claude Code 2.1.353 did replace it, with the commands above. Every change to the plugin bumps
+  `version` all the same, so that no product depends on that difference.
 - It keeps one record of known marketplaces per user, not per project
   ([Plugin loading reference](https://code.claude.com/docs/en/plugins/loading#check-which-stage-a-plugin-reached)).
   Products used on the same machine share the marketplace `atseandco-agents`: pin them to the same

@@ -26,8 +26,9 @@ Each product pins this repository by commit SHA in its `.claude/settings.json`, 
 here reaches a product only through that product's own pull request. Two consequences:
 
 - Bump `version` in `plugins/agent-delivery/.claude-plugin/plugin.json` in every pull request that
-  changes the plugin: Claude Code keeps the installed copy while that string is the same, even when
-  the pin moves (https://code.claude.com/docs/en/plugins/loading#versions-and-updates).
+  changes the plugin: Claude Code's documentation says that it detects updates by comparing versions
+  (https://code.claude.com/docs/en/plugins/loading#versions-and-updates). `README.md` says what was
+  observed, and how a product updates.
 - The tooling names no repository, owner, login, application path or label: those come from the
   product's profile. `tooling.test.sh` enforces it. A change to the profile's format breaks every
   product until its profile follows: say so in the pull request.
