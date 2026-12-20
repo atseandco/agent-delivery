@@ -170,6 +170,10 @@ expect "ssh origin accepted" 0 "$(run token)"
 expect "unknown command" 2 "$(run mint)"
 # 10. the key never shows: no output of any run holds it
 ok "the private key never printed" '! grep -qF -- "PRIVATE KEY" "$W/all-output" && ! grep -qF -- "$key_line" "$W/all-output"'
+# 11. Doppler is only asked through `secrets get`, which reads no fallback snapshot (pkg/cmd/secrets.go
+#     of the Doppler CLI at 3.77.0); never `run` or `secrets download`, which serve their last snapshot
+#     when the API does not answer or the service token is revoked (atseandco/agent-delivery#3)
+ok "Doppler: only secrets get" '[ -s "$W/doppler.calls" ] && ! grep -qvE "^secrets get [A-Z_]+ --plain$" "$W/doppler.calls"'
 ok "the private key never on a command line" '! grep -qF -- "$key_line" "$W/doppler.calls" "$W/gh-state/calls"'
 
 echo "== $pass passed, $fail failed"

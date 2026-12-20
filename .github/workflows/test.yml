@@ -45,6 +45,9 @@ jobs:
       - name: GitHub App tokens
         run: bash plugins/agent-delivery/identity/github-app-token.test.sh
 
+      - name: Session launcher
+        run: bash plugins/agent-delivery/identity/claude-agent.test.sh
+
       - name: Repository profile
         run: bash plugins/agent-delivery/skills/fix-issue/profile.test.sh
 

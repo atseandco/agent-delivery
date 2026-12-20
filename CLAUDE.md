@@ -46,6 +46,7 @@ bash plugins/agent-delivery/bin.test.sh
 bash plugins/agent-delivery/hooks/run-bounds.test.sh
 bash plugins/agent-delivery/hooks/run-record.test.sh
 bash plugins/agent-delivery/identity/github-app-token.test.sh
+bash plugins/agent-delivery/identity/claude-agent.test.sh
 bash plugins/agent-delivery/skills/fix-issue/profile.test.sh
 bash plugins/agent-delivery/skills/fix-issue/protected-paths.test.sh
 bash plugins/agent-delivery/skills/fix-issue/review.test.sh      # needs pnpm and the npm registry
