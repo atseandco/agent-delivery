@@ -1,0 +1,8 @@
+# Secrets never enter a commit; review.test.sh checks that an ignored .env.* file stays out of
+# the copy the second reviewer reads.
+.env
+.env.*
+!.env.example
+
+# Run records and start notes the plugin's hooks write in the repository they run in
+.claude/logs/
