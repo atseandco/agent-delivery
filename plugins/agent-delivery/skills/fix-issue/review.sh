@@ -75,7 +75,7 @@ set -euo pipefail
 # The repository is the work tree the review runs in, not the plugin's, which may be installed
 # elsewhere; the schema ships with the plugin, next to this script (issue #460).
 HERE="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
-REPO="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}"
+REPO="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || true)}"  # empty outside one: refused below
 [ -n "$REPO" ] || { echo "review.sh: not inside a git work tree" >&2; exit 2; }
 SCHEMA="$HERE/review-output.schema.json"
 BOUNDS="${AGENT_PROFILE:-$REPO/.claude/agent-profile.json}"
