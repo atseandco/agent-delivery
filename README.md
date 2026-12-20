@@ -23,7 +23,7 @@ In `plugins/agent-delivery/`:
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
 | `hooks/` | `run-bounds.sh` stops a run that exceeds its duration; `run-record.sh` publishes a record of each run on its issue. |
 | `bin/` | The commands a product's own skills call: see [Commands on the Bash tool's PATH](#commands-on-the-bash-tools-path). |
-| `identity/` | The GitHub App identity of an agent workspace, for git and `gh`: see [its README](plugins/agent-delivery/identity/README.md). |
+| `identity/` | The GitHub App identity of an agent workspace, for git and `gh`, and `claude-agent.sh`, the launcher of agent sessions, run from a stable copy of this repository: see [its README](plugins/agent-delivery/identity/README.md). |
 
 The scripts need `bash`, `git`, `gh` and `jq`; the agreement review also needs `pnpm` and the Codex
 CLI, and the identity needs `curl`, `openssl`, `flock` and the Doppler CLI.
@@ -49,7 +49,7 @@ agent-delivery-review scan <input>
 
 `bin/` comes after the user's own `PATH` entries, so a command there cannot replace a system tool:
 each one is named `agent-delivery-*`. The `gh` of `identity/bin/` is not one of them; it is put first
-on `PATH` when the session is launched. claude.ai and Cowork do not install a plugin that has a
+on `PATH` by `identity/claude-agent.sh` when the session is launched. claude.ai and Cowork do not install a plugin that has a
 top-level `bin/`.
 
 ## Enable it in a product
