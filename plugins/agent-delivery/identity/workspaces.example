@@ -1,0 +1,18 @@
+# The workspaces table of claude-agent.sh: copy it to ~/.config/agent-delivery/workspaces (or the
+# path in AGENT_DELIVERY_WORKSPACES) and replace these lines with the workstation's workspaces.
+# Names only, never a secret value: a field shaped like a Doppler token is refused.
+#
+# One workspace per line, fields separated by spaces:
+#   <name>  <directory>  app
+#   <name>  <directory>  doppler-run  <doppler-project>  <doppler-config>
+#
+# <name>       what `claude-agent <name>` launches: lowercase letters, digits and dashes.
+# <directory>  starts with / or ~/. A <n> in its last component makes a numbered workspace,
+#              launched as `claude-agent <name> <n>`.
+# app          the workspace acts as a GitHub App: its git helper and gh mint the App's tokens
+#              (github-app-token.sh setup, run once in the workspace from the stable copy).
+# doppler-run  the workspace's token comes from `doppler run --no-fallback` with that project and
+#              config.
+example-tooling   ~/workspace/tools/example-tooling-dv1          app
+example-product   ~/workspace/products/example-product-dv<n>     app
+example-legacy    ~/workspace/products/example-legacy-dv<n>      doppler-run  example-project  prd
