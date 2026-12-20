@@ -42,7 +42,7 @@ Run all of them from the repository root before every push, and show the counts:
 
 ```bash
 bash plugins/agent-delivery/tooling.test.sh
-bash plugins/agent-delivery/bin/bin.test.sh
+bash plugins/agent-delivery/bin.test.sh
 bash plugins/agent-delivery/hooks/run-bounds.test.sh
 bash plugins/agent-delivery/hooks/run-record.test.sh
 bash plugins/agent-delivery/identity/github-app-token.test.sh

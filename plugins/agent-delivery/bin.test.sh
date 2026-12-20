@@ -3,10 +3,11 @@
 # while the plugin is enabled (https://code.claude.com/docs/en/plugins/components#executables).
 # Each one is called by name, through a symlink, from a work tree outside the plugin. Beside the
 # symlinks, a decoy skills/ is what a command would reach if it resolved its root from the symlink.
+# This suite stays out of bin/, where it would be a command of every product.
 #
-#   bash plugins/agent-delivery/bin/bin.test.sh   # from the repository root
+#   bash plugins/agent-delivery/bin.test.sh   # from the repository root
 set -u
-BIN="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
+BIN="$(cd "$(dirname "$(realpath "$0")")/bin" && pwd)"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 pass=0; fail=0
 expect() { if [ "$2" = "$3" ]; then echo "PASS $1"; pass=$((pass+1)); else printf 'FAIL %s\n  expected: %q\n  got:      %q\n' "$1" "$2" "$3"; fail=$((fail+1)); fi; }

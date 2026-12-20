@@ -45,12 +45,11 @@ ok "every script is executable" '[ -z "$notx" ]'
 [ -z "$notx" ] || printf '  %s\n' $notx
 
 # 5. bin/ is on the Bash tool's PATH in every product that enables the plugin: each file there is
-#    executable, and named agent-delivery-* so that no command is taken for a system tool. One
-#    exception to the name: bin/'s own test suite, bin.test.sh.
-cmds="$(cd "$PLUG" && git ls-files -co --exclude-standard bin | grep -vx 'bin/bin\.test\.sh')"
+#    executable, and named agent-delivery-* so that no command is taken for a system tool.
+cmds="$(cd "$PLUG" && git ls-files -co --exclude-standard bin)"
 badname="$(grep -v -E '^(bin/agent-delivery-[a-z0-9-]+)?$' <<<"$cmds")"
-notx="$(cd "$PLUG" && git ls-files -co --exclude-standard bin | while IFS= read -r f; do [ -x "$f" ] || echo "$f"; done)"
-ok "bin: every command is named agent-delivery-*" '[ -n "$cmds" ] && [ -z "$badname" ]'
+notx="$(cd "$PLUG" && while IFS= read -r f; do [ -z "$f" ] || [ -x "$f" ] || echo "$f"; done <<<"$cmds")"
+ok "bin: every file is named agent-delivery-*" '[ -n "$cmds" ] && [ -z "$badname" ]'
 [ -z "$badname" ] || printf '%s\n' "$badname" | sed 's/^/  /'
 ok "bin: every file is executable" '[ -z "$notx" ]'
 [ -z "$notx" ] || printf '%s\n' "$notx" | sed 's/^/  /'
