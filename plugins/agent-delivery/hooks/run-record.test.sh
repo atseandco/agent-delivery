@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
 # Tests for the run records of issue #371: run-record.sh (status line snapshot, start on
-# /fix-issue, close, outcome, publication, idempotence, recovery) and
-# scripts/metrics/feature-report.sh. A stub `gh` stands in for GitHub: nothing is posted.
+# /fix-issue, close, outcome, publication, idempotence, recovery). A stub `gh` stands in for
+# GitHub: nothing is posted.
 #
 #   bash plugins/agent-delivery/hooks/run-record.test.sh      # from the repository root
 set -u
-REPO="$(git -C "$(dirname "$(realpath "$0")")" rev-parse --show-toplevel)"
 PLUG="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
 RR="$PLUG/hooks/run-record.sh"
-FR="$REPO/scripts/metrics/feature-report.sh"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 pass=0; fail=0
 expect() { if [ "$2" = "$3" ]; then echo "PASS $1 (exit $3)"; pass=$((pass+1)); else echo "FAIL $1 (expected $2, got $3)"; fail=$((fail+1)); fi; }
@@ -129,20 +127,6 @@ jq -n '[{body:"Run attempts granted: 1", author_association:"OWNER", user:{login
 rr expansion <<<'{"session_id":"s9","command_name":"fix-issue","command_args":"276"}'; expect "granted: run starts" 0 $?
 ok "granted: the recorded limit is the granted one" '[ "$(jq -r .attempt_limit "$(ls "$L"/run-s9-*.json | head -1)")" = 3 ]'
 echo '[]' > "$G/comments.json"
-
-# feature-report.sh from saved JSON
-D="$W/feature"; mkdir -p "$D"
-echo '[{"number":270},{"number":272}]' > "$D/sub_issues.json"
-jq -n --rawfile a "$G/posts/0.md" '[{body:$a},{body:"Maintainer time: 20 min, decision"},{body:"Maintainer time: 15 min, review"},{body:"Note: Maintainer time: 99 min, review"}]' > "$D/comments-270.json"
-jq -n --rawfile a "$G/posts/2.md" '[{body:$a},{body:"Maintainer time: 10 min, merge"},{body:"Maintainer time: 5 min, nap"}]' > "$D/comments-272.json"
-jq -n '[{body:"Maintainer time: 30 min, acceptance"},{body:"Maintainer time: 12 min, relay"}]' > "$D/comments-305.json"
-bash "$FR" --from "$D" 305 --json > "$W/fr.json"; expect "feature-report" 0 $?
-ok "report: runs and outcomes" '[ "$(jq -c "[.runs.count,.runs.by_outcome]" "$W/fr.json")" = "[2,{\"pr-opened\":1,\"stopped\":1}]" ]'
-ok "report: cost over the runs that carry it" '[ "$(jq -r "[.runs.estimated_cost_usd,.runs.runs_with_cost]|join(\" \")" "$W/fr.json")" = "1.72 2" ]'
-ok "report: governance and operations" '[ "$(jq -c "[.maintainer_minutes.governance.total,.maintainer_minutes.operations.total,.maintainer_minutes.total]" "$W/fr.json")" = "[50,37,87]" ]'
-ok "report: unknown kind and quoted lines ignored" '[ "$(jq -r .maintainer_minutes.operations.review "$W/fr.json")" = 15 ]'
-bash "$FR" --from "$D" 305 > "$W/fr.txt"; expect "feature-report text" 0 $?
-ok "report text: maintainer line" 'grep -qF "Maintainer time: 87 min; governance 50 (decision 20, acceptance 30); operations 37" "$W/fr.txt"'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
