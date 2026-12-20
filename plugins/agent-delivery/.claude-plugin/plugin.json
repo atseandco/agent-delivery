@@ -1,0 +1,8 @@
+{
+  "name": "agent-delivery",
+  "version": "1.0.0",
+  "description": "Agent delivery tooling: /fix-issue from issue to pull request with a bounded agreement review by two reviewers, run bounds, run records, protected paths, and the GitHub App identity of ATSE & Co's repositories. Reads each repository's profile, .claude/agent-profile.json (ADR-ORG-016: https://github.com/michaelatsey/saas-btp/blob/c3d52a722ee055cb2e253a79cd5d6554a5f1f640/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md).",
+  "author": { "name": "Michael Atse", "url": "https://github.com/michaelatsey" },
+  "repository": "https://github.com/atseandco/agent-delivery",
+  "license": "UNLICENSED"
+}

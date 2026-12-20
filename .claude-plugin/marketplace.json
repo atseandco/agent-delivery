@@ -1,0 +1,11 @@
+{
+  "name": "atseandco-agents",
+  "owner": { "name": "Michael Atse", "url": "https://github.com/michaelatsey" },
+  "plugins": [
+    {
+      "name": "agent-delivery",
+      "source": "./plugins/agent-delivery",
+      "description": "Agent delivery tooling: one issue to one reviewed pull request, configured by each repository's own profile."
+    }
+  ]
+}

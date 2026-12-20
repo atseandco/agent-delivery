@@ -1,0 +1,64 @@
+name: Test
+
+# Every test suite of this repository, one step each, and the review output schema against the
+# strict-mode rules the second reviewer's run relies on. No path filter: the job is meant to be a
+# required check, so it reports on every pull request. A new *.test.sh needs its step here.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # review.sh validates the reviewers' outputs with `pnpm dlx ajv-cli`; the runner image holds
+      # Node.js but not pnpm.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.9.0
+
+      - name: Plugin as a whole
+        run: bash plugins/agent-delivery/tooling.test.sh
+
+      - name: Run bounds
+        run: bash plugins/agent-delivery/hooks/run-bounds.test.sh
+
+      - name: Run records
+        run: bash plugins/agent-delivery/hooks/run-record.test.sh
+
+      - name: GitHub App tokens
+        run: bash plugins/agent-delivery/identity/github-app-token.test.sh
+
+      - name: Repository profile
+        run: bash plugins/agent-delivery/skills/fix-issue/profile.test.sh
+
+      - name: Protected paths
+        run: bash plugins/agent-delivery/skills/fix-issue/protected-paths.test.sh
+
+      - name: Agreement review
+        run: bash plugins/agent-delivery/skills/fix-issue/review.test.sh
+
+      - name: Run plans
+        run: bash plugins/agent-delivery/skills/fix-issue/run-plan.test.sh
+
+      - name: Verified diff
+        run: bash plugins/agent-delivery/skills/fix-issue/verified-diff.test.sh
+
+      - name: Schema check's own tests
+        run: bash ci/check-review-schema.test.sh
+
+      - name: Review output schema against the strict-mode rules
+        run: bash ci/check-review-schema.sh

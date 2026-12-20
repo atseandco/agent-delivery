@@ -1,7 +1,119 @@
 # agent-delivery
 
-Tooling of ATSE & Co's agent delivery pipeline: the `agent-delivery` Claude Code plugin
-(issue fixing with a two-reviewer review, run bounds and run records, the agents' GitHub App
-identity). Each product repository keeps its own profile and pins this tooling at a commit.
+Tooling of ATSE & Co's agent delivery pipeline: the `agent-delivery` Claude Code plugin, which takes
+one GitHub issue to one reviewed pull request, and the marketplace that lists it,
+`atseandco-agents`. Merging stays human. Each product repository keeps its own profile and pins
+this tooling at a commit.
 
-Status: being imported from `michaelatsey/saas-btp` (michaelatsey/saas-btp#460).
+Imported from [michaelatsey/saas-btp at `c3d52a7`](https://github.com/michaelatsey/saas-btp/commit/c3d52a722ee055cb2e253a79cd5d6554a5f1f640)
+(michaelatsey/saas-btp#460). The decisions behind it stay there:
+[ADR-ORG-015](https://github.com/michaelatsey/saas-btp/blob/c3d52a722ee055cb2e253a79cd5d6554a5f1f640/.claude-context/context/decisions/ai-os/ADR-ORG-015-agents-act-through-a-github-app-in-atseandco-repositories.md)
+(the agents' GitHub App) and
+[ADR-ORG-016](https://github.com/michaelatsey/saas-btp/blob/c3d52a722ee055cb2e253a79cd5d6554a5f1f640/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md)
+(one tooling, a profile per repository). The other `ADR-…` and issue numbers cited in the scripts
+are that repository's too.
+
+## What the plugin holds
+
+In `plugins/agent-delivery/`:
+
+| Path | Content |
+| --- | --- |
+| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), tell whether a diff is still the verified one (`verified-diff.sh`) and run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`). |
+| `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
+| `hooks/` | `run-bounds.sh` stops a run that exceeds its duration; `run-record.sh` publishes a record of each run on its issue. |
+| `identity/` | The GitHub App identity of an agent workspace, for git and `gh`: see [its README](plugins/agent-delivery/identity/README.md). |
+
+The scripts need `bash`, `git`, `gh` and `jq`; the agreement review also needs `pnpm` and the Codex
+CLI, and the identity needs `curl`, `openssl`, `flock` and the Doppler CLI.
+
+## Enable it in a product
+
+One pull request in the product's repository.
+
+1. `.claude/settings.json` names the marketplace at a commit and enables the plugin:
+
+   ```json
+   {
+     "extraKnownMarketplaces": {
+       "atseandco-agents": {
+         "source": {
+           "source": "github",
+           "repo": "atseandco/agent-delivery",
+           "ref": "<full 40-character SHA of a commit on this repository's main>"
+         }
+       }
+     },
+     "enabledPlugins": {
+       "agent-delivery@atseandco-agents": true
+     }
+   }
+   ```
+
+   A SHA in `ref` needs Claude Code 2.1.324 or later
+   ([marketplace reference](https://code.claude.com/docs/en/plugins/marketplace-reference#fields-by-type)).
+
+2. `.claude/agent-profile.json`, the product's profile, format `agent-profile/1`: the repository, the
+   agent's and the maintainer's logins, the decisions index, the issues convention, the protected
+   paths, the verification rules and the run bounds. The header of
+   [`profile.sh`](plugins/agent-delivery/skills/fix-issue/profile.sh) describes every key;
+   `profile.sh check`, run in the product's work tree, names each key at fault. A run stops before
+   its first step when the profile is missing or invalid.
+
+3. `.gitignore` ignores `.claude/logs/`, where the hooks keep their state, and `AGENTS.md` at the root
+   says what makes a review finding blocking: both reviewers apply it.
+
+Optional: a `statusLine` in the product's settings that calls `run-record.sh statusline` from a clone
+of this repository. Without it, run records carry no cost, recorded as not read
+([ADR-ORG-016](https://github.com/michaelatsey/saas-btp/blob/c3d52a722ee055cb2e253a79cd5d6554a5f1f640/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md), §5).
+
+Then, once in each clone of the product: open Claude Code, accept the workspace trust dialog, so that
+the marketplace is registered, and run
+
+```bash
+claude plugin install agent-delivery@atseandco-agents --scope project
+```
+
+Enabling a plugin in a repository's settings does not install it
+([Require plugins per repository](https://code.claude.com/docs/en/plugins/org#require-plugins-per-repository)).
+
+## Update it in a product
+
+A pull request in the product changes `ref` to a later commit of `main`. Once it is merged, in each
+clone, with the SHA its `.claude/settings.json` now holds:
+
+```bash
+claude plugin marketplace add "atseandco/agent-delivery#<SHA>" --scope project
+claude plugin update agent-delivery@atseandco-agents --scope project
+```
+
+The first command fetches the marketplace at that commit and leaves `settings.json` as it is; without
+it, the second reported "already at the latest version" on the former commit (Claude Code 2.1.353).
+`gitCommitSha` in `~/.claude/plugins/installed_plugins.json` is the commit installed. Start a new
+session to load it.
+
+Two properties of Claude Code to know:
+
+- Its documentation says that updates are detected by comparing versions, so that a `ref` moved
+  without a change of `version` in `plugin.json` leaves the installed copy in place
+  ([Host and maintain a marketplace](https://code.claude.com/docs/en/plugins/host-marketplace)).
+  Claude Code 2.1.353 did replace it, with the commands above. Every change to the plugin bumps
+  `version` all the same, so that no product depends on that difference.
+- It keeps one record of known marketplaces per user, not per project
+  ([Plugin loading reference](https://code.claude.com/docs/en/plugins/loading#check-which-stage-a-plugin-reached)).
+  Products used on the same machine share the marketplace `atseandco-agents`: pin them to the same
+  commit.
+
+## Tests
+
+From the repository root; nothing reaches GitHub, Doppler or Codex, which the tests replace with
+stubs. `review.test.sh` needs `pnpm` and downloads `ajv-cli` from the npm registry.
+
+```bash
+for t in $(git ls-files '*.test.sh'); do echo "## $t"; bash "$t" | tail -n 1; done
+bash ci/check-review-schema.sh
+```
+
+`ci/check-review-schema.sh` checks the review output schema against the rules of OpenAI's Structured
+Outputs strict mode, which Codex applies to it. `.github/workflows/test.yml` runs every suite and this
+check on each pull request and on `main`.
