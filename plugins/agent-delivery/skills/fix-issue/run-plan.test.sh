@@ -103,6 +103,15 @@ post 363 revise "$W/plan.md" 2>/dev/null; expect "post: decision revise" 2 $?
 post abc stop "$W/plan.md" 2>/dev/null; expect "post: issue not a number" 2 $?
 post 363 stop "$W/none.md" 2>/dev/null; expect "post: no such file" 2 $?
 ok "post: usage errors, nothing written" '[ ! -e "$W/body.md" ]'
+# 13. latest outside any git work tree, AGENT_PROFILE unset: exit 2 at once, the reason alone on stderr,
+# never a profile path built from an empty root
+mkdir "$W/no-tree"
+ok "latest outside a work tree: the directory is in none" '! git -C "$W/no-tree" rev-parse --show-toplevel >/dev/null 2>&1'
+jq -s . <(cm 13 $'Run plan: stop\n\n## Plan\nx' maint OWNER 2026-12-07T20:00:00Z) > "$W/c.json"
+(cd "$W/no-tree" && env -u AGENT_PROFILE -u CLAUDE_PROJECT_DIR bash "$S" latest --from "$W/c.json" 363) >"$W/13.out" 2>"$W/13.err"
+expect "latest outside a work tree" 2 $?
+ok "latest outside a work tree: says why on stderr" \
+  '[ "$(cat "$W/13.err")" = "run-plan: not inside a git work tree, and AGENT_PROFILE is not set" ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
