@@ -8,7 +8,7 @@
 # in objects": https://developers.openai.com/api/docs/guides/structured-outputs). A schema that
 # breaks them makes every second review exit 6 (issue #436).
 #
-#   bash scripts/ci/check-review-schema.sh [<schema.json>]   # from the repository root
+#   bash ci/check-review-schema.sh [<schema.json>]   # from the repository root
 #
 # Exit: 0 conforms; 1 an object breaks a rule, each named on stdout; 2 usage or unreadable file.
 
