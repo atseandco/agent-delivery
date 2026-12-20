@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
-# gh for an agent session in an ATSE & Co repository (issue #459, ADR-ORG-015): runs the next gh
-# on PATH with GH_TOKEN set to an installation token of the App atseandco-dev-agents for the work
-# tree's repository, fresh at each call (../github-app-token.sh). Put this directory first on PATH when
-# launching the session (../README.md).
+# gh for an agent session in an ATSE & Co repository (issue #459, ADR-ORG-015,
+# https://github.com/michaelatsey/saas-btp/blob/c3d52a722ee055cb2e253a79cd5d6554a5f1f640/.claude-context/context/decisions/ai-os/ADR-ORG-015-agents-act-through-a-github-app-in-atseandco-repositories.md):
+# runs the next gh on PATH with GH_TOKEN set to an installation token of the workspace's GitHub App
+# for the work tree's repository, fresh at each call (../github-app-token.sh). Put this directory
+# first on PATH when launching the session (../README.md).
 
 set -uo pipefail
 

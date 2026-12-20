@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lists the protected paths among changed paths, without AI (issues #382, #460). A path is
 # protected when the repository profile's table (protected_paths) holds a pattern that matches
-# it; in this repository that table is ADR-ORG-009's protected classes (5, 6, 7, 9) and every
+# it; in saas-btp that table is ADR-ORG-009's protected classes (5, 6, 7, 9) and every
 # path under infra/ (§4). The profile is AGENT_PROFILE, or else .claude/agent-profile.json at the
 # root of the work tree; its globs follow profile.sh.
 #
