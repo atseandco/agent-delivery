@@ -33,6 +33,9 @@ jobs:
       - name: Plugin as a whole
         run: bash plugins/agent-delivery/tooling.test.sh
 
+      - name: Commands on the PATH
+        run: bash plugins/agent-delivery/bin.test.sh
+
       - name: Run bounds
         run: bash plugins/agent-delivery/hooks/run-bounds.test.sh
 

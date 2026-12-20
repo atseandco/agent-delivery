@@ -32,13 +32,15 @@ command -v jq >/dev/null 2>&1 || die "jq is required"
 number() { case "$1" in ''|*[!0-9]*) die "issue must be a number: $1" ;; esac; }
 
 profile() {
-  if [ -n "${AGENT_PROFILE:-}" ]; then printf '%s' "$AGENT_PROFILE"
-  else printf '%s/.claude/agent-profile.json' "$(git rev-parse --show-toplevel 2>/dev/null)"; fi
+  if [ -n "${AGENT_PROFILE:-}" ]; then printf '%s' "$AGENT_PROFILE"; return; fi
+  local top
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not inside a git work tree, and AGENT_PROFILE is not set"
+  printf '%s/.claude/agent-profile.json' "$top"
 }
 
 cmd_latest() {
   local comments login maintainer issue p
-  p="$(profile)"
+  p="$(profile)" || exit $?
   login="$(jq -er '.logins.agent | select(type == "string" and length > 0)' "$p" 2>/dev/null)" \
     || die "cannot read logins.agent from the repository profile $p"
   maintainer="$(jq -er '.logins.maintainer | select(type == "string" and length > 0)' "$p" 2>/dev/null)" \

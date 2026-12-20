@@ -22,10 +22,35 @@ In `plugins/agent-delivery/`:
 | `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), tell whether a diff is still the verified one (`verified-diff.sh`) and run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`). |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
 | `hooks/` | `run-bounds.sh` stops a run that exceeds its duration; `run-record.sh` publishes a record of each run on its issue. |
+| `bin/` | The commands a product's own skills call: see [Commands on the Bash tool's PATH](#commands-on-the-bash-tools-path). |
 | `identity/` | The GitHub App identity of an agent workspace, for git and `gh`: see [its README](plugins/agent-delivery/identity/README.md). |
 
 The scripts need `bash`, `git`, `gh` and `jq`; the agreement review also needs `pnpm` and the Codex
 CLI, and the identity needs `curl`, `openssl`, `flock` and the Doppler CLI.
+
+## Commands on the Bash tool's PATH
+
+Claude Code puts a plugin's top-level `bin/` on the Bash tool's `PATH` while the plugin is enabled
+([Executables](https://code.claude.com/docs/en/plugins/components#executables)). This plugin has two
+commands there:
+
+| Command | Runs |
+| --- | --- |
+| `agent-delivery-review` | `skills/fix-issue/review.sh` |
+| `agent-delivery-profile` | `skills/fix-issue/profile.sh` |
+
+A product's own skill calls them by name, with the script's arguments, never through a path to the
+plugin:
+
+```bash
+agent-delivery-profile check
+agent-delivery-review scan <input>
+```
+
+`bin/` comes after the user's own `PATH` entries, so a command there cannot replace a system tool:
+each one is named `agent-delivery-*`. The `gh` of `identity/bin/` is not one of them; it is put first
+on `PATH` when the session is launched. claude.ai and Cowork do not install a plugin that has a
+top-level `bin/`.
 
 ## Enable it in a product
 

@@ -44,7 +44,17 @@ notx="$(cd "$PLUG" && git ls-files -co --exclude-standard . | grep -E '\.sh$|/bi
 ok "every script is executable" '[ -z "$notx" ]'
 [ -z "$notx" ] || printf '  %s\n' $notx
 
-# 5. The skill reaches its scripts through the plugin root, never through a repository path
+# 5. bin/ is on the Bash tool's PATH in every product that enables the plugin: each file there is
+#    executable, and named agent-delivery-* so that no command is taken for a system tool.
+cmds="$(cd "$PLUG" && git ls-files -co --exclude-standard bin)"
+badname="$(grep -v -E '^(bin/agent-delivery-[a-z0-9-]+)?$' <<<"$cmds")"
+notx="$(cd "$PLUG" && while IFS= read -r f; do [ -z "$f" ] || [ -x "$f" ] || echo "$f"; done <<<"$cmds")"
+ok "bin: every file is named agent-delivery-*" '[ -n "$cmds" ] && [ -z "$badname" ]'
+[ -z "$badname" ] || printf '%s\n' "$badname" | sed 's/^/  /'
+ok "bin: every file is executable" '[ -z "$notx" ]'
+[ -z "$notx" ] || printf '%s\n' "$notx" | sed 's/^/  /'
+
+# 6. The skill reaches its scripts through the plugin root, never through a repository path
 ok "SKILL.md: scripts through \${CLAUDE_PLUGIN_ROOT}" '! grep -nE "(^|[^}])/?\.claude/(skills|hooks|agents|identity)/" "$PLUG/skills/fix-issue/SKILL.md"'
 
 echo "== $pass passed, $fail failed"

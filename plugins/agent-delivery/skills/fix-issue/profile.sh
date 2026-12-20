@@ -96,7 +96,7 @@ problems() {
 }
 
 load() { # -> PROFILE, after checking it
-  PROFILE="$(profile_path)"
+  PROFILE="$(profile_path)" || exit $?
   [ -f "$PROFILE" ] || die 3 "no profile at $PROFILE"
   jq -e . "$PROFILE" > /dev/null 2>&1 || die 3 "$PROFILE: not a JSON document"
   local p; p="$(problems "$PROFILE")" || die 3 "$PROFILE: cannot be read"
