@@ -194,6 +194,12 @@ ok "grant by the maintainer as a member: counted" 'grep -qF "limit 3 (attempts_p
 jq -s . <(stop2) <(cmu "Run attempts granted: 1" intruder OWNER) > "$W/c.json"
 attempts >"$W/33.out"; expect "grant by another owner-associated login" 9 $?
 ok "grant by another login: ignored" 'grep -qF "granted by the maintainer: 0); ignored grants: 1" "$W/33.out"'
+# 34. attempts.sh outside any git work tree, CLAUDE_PROJECT_DIR unset: exit 2, the reason alone on stderr
+mkdir "$W/no-tree"
+ok "attempts outside a work tree: the directory is in none" '! git -C "$W/no-tree" rev-parse --show-toplevel >/dev/null 2>&1'
+(cd "$W/no-tree" && env -u CLAUDE_PROJECT_DIR -u AGENT_PROFILE bash "$A" 270) >"$W/34.out" 2>"$W/34.err"
+expect "attempts outside a work tree" 2 $?
+ok "attempts outside a work tree: says why on stderr" '[ "$(cat "$W/34.err")" = "attempts: not inside a git work tree" ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
