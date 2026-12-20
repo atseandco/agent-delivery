@@ -103,6 +103,16 @@ ok "verify: an instructions rule" '[ "$(jq -r .instructions "$W/out")" = "apps/a
 printf 'docs/x.md\n' | AGENT_PROFILE="$W/p.json" bash "$P" verify > "$W/out" 2>&1
 ok "verify: no rule, nothing printed" '[ ! -s "$W/out" ]'
 expect "unknown command" 2 "$(run frobnicate)"
+# 7. outside any git work tree, AGENT_PROFILE unset: each command that reads the profile stops with
+#    3 and that reason alone on stderr, nothing on stdout
+mkdir "$W/no-tree"
+ok "outside a work tree: the directory is in none" '! git -C "$W/no-tree" rev-parse --show-toplevel >/dev/null 2>&1'
+for c in check "get repository" patterns verify; do
+  rc=0; ( cd "$W/no-tree" && env -u AGENT_PROFILE bash "$P" $c < /dev/null ) > "$W/out" 2> "$W/err" || rc=$?
+  expect "outside a work tree: $c" 3 "$rc"
+  ok "outside a work tree: $c, the reason alone on stderr, nothing on stdout" \
+    '[ "$(cat "$W/err")" = "profile: not inside a git work tree, and AGENT_PROFILE is not set" ] && [ ! -s "$W/out" ]'
+done
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
