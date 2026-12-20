@@ -5,7 +5,6 @@
 #
 #   bash plugins/agent-delivery/hooks/run-bounds.test.sh      # from the repository root
 set -u
-REPO="$(git -C "$(dirname "$(realpath "$0")")" rev-parse --show-toplevel)"
 PLUG="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
 H="$PLUG/hooks/run-bounds.sh"
 A="$PLUG/skills/fix-issue/attempts.sh"
@@ -195,9 +194,6 @@ ok "grant by the maintainer as a member: counted" 'grep -qF "limit 3 (attempts_p
 jq -s . <(stop2) <(cmu "Run attempts granted: 1" intruder OWNER) > "$W/c.json"
 attempts >"$W/33.out"; expect "grant by another owner-associated login" 9 $?
 ok "grant by another login: ignored" 'grep -qF "granted by the maintainer: 0); ignored grants: 1" "$W/33.out"'
-
-# 31. the repository's bounds file holds the free count, as a non-negative integer
-ok "repository bounds: main_moved_free_stops_per_issue set" 'jq -e ".run_bounds.main_moved_free_stops_per_issue | type == \"number\" and . >= 0 and . == floor" "$REPO/.claude/agent-profile.json" >/dev/null'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

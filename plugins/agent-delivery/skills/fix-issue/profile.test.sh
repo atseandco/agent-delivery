@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Tests plugins/agent-delivery/skills/fix-issue/profile.sh (issue #460): the repository profile the agent tooling
-# reads, checked before step 1 of /fix-issue. Every profile lives under mktemp -d, except the
-# repository's own, which must pass.
+# reads, checked before step 1 of /fix-issue. Every profile lives under mktemp -d: this
+# repository has none, each product keeps and checks its own.
 #
 #   bash plugins/agent-delivery/skills/fix-issue/profile.test.sh   # from the repository root
 set -u
 HERE="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
 P="$HERE/profile.sh"
-ROOT="$(git -C "$HERE" rev-parse --show-toplevel)"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 pass=0; fail=0
 expect() { if [ "$2" = "$3" ]; then echo "PASS $1 (exit $3)"; pass=$((pass+1)); else echo "FAIL $1 (expected $2, got $3)"; fail=$((fail+1)); fi; }
@@ -39,10 +38,12 @@ variant() { jq "$1" "$W/valid.json" > "$W/p.json"; }
 cp "$W/valid.json" "$W/p.json"
 expect "check: valid" 0 "$(run check)"
 ok "check: says valid" 'grep -qF "profile: valid" "$W/out"'
-# 2. the repository's own profile is valid
-rc=0; AGENT_PROFILE="$ROOT/.claude/agent-profile.json" bash "$P" check >/dev/null 2>&1 || rc=$?
-expect "check: this repository's profile" 0 "$rc"
-rc=0; ( cd "$ROOT" && env -u AGENT_PROFILE bash "$P" check ) >/dev/null 2>&1 || rc=$?
+# 2. without AGENT_PROFILE, the profile is the one at the work tree's root, from any directory
+T="$W/tree"; git init -q "$T"; mkdir -p "$T/.claude" "$T/sub"
+rc=0; ( cd "$T/sub" && env -u AGENT_PROFILE bash "$P" check ) >/dev/null 2>&1 || rc=$?
+expect "check: a work tree without a profile" 3 "$rc"
+cp "$W/valid.json" "$T/.claude/agent-profile.json"
+rc=0; ( cd "$T/sub" && env -u AGENT_PROFILE bash "$P" check ) >/dev/null 2>&1 || rc=$?
 expect "check: found at the work tree's root by default" 0 "$rc"
 # 3. each invalid case stops with 3 and names the key
 bad() { # name jq-filter key-named
@@ -70,6 +71,8 @@ bad "rule without paths"     '.verification[0].paths = []'                 'veri
 bad "bound negative"         '.run_bounds.minutes_per_run = -1'            'run_bounds.minutes_per_run'
 bad "bound not integer"      '.run_bounds.attempts_per_issue = 2.5'        'run_bounds.attempts_per_issue'
 bad "bound missing"          '.run_bounds |= del(.minutes_per_codex_review)' 'run_bounds.minutes_per_codex_review'
+bad "free stops missing"     '.run_bounds |= del(.main_moved_free_stops_per_issue)' 'run_bounds.main_moved_free_stops_per_issue'
+bad "free stops not integer" '.run_bounds.main_moved_free_stops_per_issue = "2"' 'run_bounds.main_moved_free_stops_per_issue'
 printf 'not json' > "$W/p.json"
 expect "check: not JSON" 3 "$(run check)"
 rm -f "$W/p.json"

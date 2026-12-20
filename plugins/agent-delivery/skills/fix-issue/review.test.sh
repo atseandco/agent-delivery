@@ -12,6 +12,9 @@ HERE="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
 R="$HERE/review.sh"
 W="$(mktemp -d)"; F="$W/fixtures"; mkdir -p "$F"
 export RUN_LOG_DIR="$W/runlog"   # keep the run record log of the tests out of the repository (#371)
+# This repository has no profile: the bounds come from this one; test 24 covers the default location.
+export AGENT_PROFILE="$W/profile.json"
+printf '{"run_bounds": {"minutes_per_codex_review": 15}}\n' > "$AGENT_PROFILE"
 made_codex_dir=0; made_fixtures=0; made_worktree=0
 cleanup() {
   rm -f "$REPO/review-guard-fixture.tmp" "$REPO/rel-out.json" "$REPO/guard-record" "$REPO/review-ids-fixture.ids" \
@@ -237,7 +240,7 @@ ok() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1";
 # 19. the copy: outside the repository and the scratch directory, tracked and new files, no ignored file
 ok "copy is outside the repository" '[ -n "$cdir" ] && case "$cdir/" in "$REPO"/*) false;; *) true;; esac'
 ok "copy is outside the scratch directory" '[ -n "$cdir" ] && case "$cdir/" in "$W"/*) false;; *) true;; esac'
-ok "copy holds a tracked file" '[ -f "$W/seen/AGENTS.md" ]'
+ok "copy holds a tracked file" '[ -f "$W/seen/README.md" ]'
 ok "copy holds a new untracked file" '[ -f "$W/seen/review-copy-fixture.tmp" ]'
 ok "copy holds no ignored file" '[ ! -e "$W/seen/.env.review-fixture" ]'
 # 20. the call: a permission profile denying every path of the repository root, no legacy sandbox
@@ -287,7 +290,12 @@ if git -C "$REPO" worktree add -q --detach "$wt" HEAD >/dev/null 2>&1; then
   made_worktree=1
   wr="$wt/plugins/agent-delivery/skills/fix-issue"; mkdir -p "$wr"
   cp "$R" "$HERE/review-output.schema.json" "$wr/"; rm -f "$W/args"
-  (cd "$wt" && PATH="$W/bin:$PATH" bash "$wr/review.sh" codex "$W/clean.in" "$W/wt-out.json" "$W/wtp") >"$W/24.log" 2>&1; expect "codex from a linked worktree" 0 $?
+  # without AGENT_PROFILE, the bounds are read at the work tree's root
+  wtcodex() { (cd "$wt" && env -u AGENT_PROFILE -u CLAUDE_PROJECT_DIR PATH="$W/bin:$PATH" bash "$wr/review.sh" codex "$W/clean.in" "$W/wt-out.json" "$W/wtp"); }
+  wtcodex >"$W/24a.log" 2>&1; expect "codex without a profile in the work tree" 2 $?
+  ok "no profile in the work tree: says where" 'grep -qF "$wt/.claude/agent-profile.json" "$W/24a.log"'
+  mkdir -p "$wt/.claude"; cp "$AGENT_PROFILE" "$wt/.claude/agent-profile.json"
+  wtcodex >"$W/24.log" 2>&1; expect "codex from a linked worktree" 0 $?
   wfs="$(grep -m1 '^permissions\.fix-issue-review\.filesystem=' "$W/args" 2>/dev/null)"
   ok "linked worktree denied" 'grep -qF "\"$wt\"=\"deny\"" <<< "$wfs"'
   ok "main checkout denied from a linked worktree" 'grep -qF "\"$REPO\"=\"deny\"" <<< "$wfs"'

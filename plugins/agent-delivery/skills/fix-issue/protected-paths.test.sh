@@ -6,11 +6,23 @@
 #
 #   bash plugins/agent-delivery/skills/fix-issue/protected-paths.test.sh      # from the repository root
 set -u
-REPO="$(git -C "$(dirname "$(realpath "$0")")" rev-parse --show-toplevel)"
 S="$(cd "$(dirname "$(realpath "$0")")" && pwd)/protected-paths.sh"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
-# The table comes from the repository profile (issue #460); the git fixture of case 5 has none.
-export AGENT_PROFILE="$REPO/.claude/agent-profile.json"
+# The table comes from the repository profile (issue #460). This repository has none, so the test
+# writes one: the table of saas-btp's profile at the import, which cases 1 to 5 were written for.
+cat > "$W/profile.json" <<'EOF'
+{
+  "schema": "agent-profile/1",
+  "protected_paths": [
+    { "class": 9, "patterns": [".github/workflows/deliver-*.yml", ".github/workflows/deploy-*.yml", ".github/workflows/publish-*.yml", "infra/coolify/**"] },
+    { "class": 7, "patterns": [".claude-context/context/decisions/**", "docs/business-processes/*/process.md", "docs/business-processes/*/acceptance.md", "docs/business-processes/*/contract.md", "docs/domain/**"] },
+    { "class": 6, "patterns": [".claude/**", ".claude-plugin/**", "plugins/**", "CLAUDE.md", "**/CLAUDE.md", "AGENTS.md", ".mcp.json", ".github/**"] },
+    { "class": 5, "patterns": ["SECURITY.md"] },
+    { "class": 9, "patterns": ["infra/**"] }
+  ]
+}
+EOF
+export AGENT_PROFILE="$W/profile.json"
 pass=0; fail=0
 expect() { if [ "$2" = "$3" ]; then echo "PASS $1 (exit $3)"; pass=$((pass+1)); else echo "FAIL $1 (expected $2, got $3)"; fail=$((fail+1)); fi; }
 ok() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1"; fail=$((fail+1)); fi; }
