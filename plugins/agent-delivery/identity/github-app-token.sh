@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # The agents' GitHub identity in ATSE & Co's repositories (issue #459, ADR-ORG-015,
-# https://github.com/michaelatsey/saas-btp/blob/c3d52a722ee055cb2e253a79cd5d6554a5f1f640/.claude-context/context/decisions/ai-os/ADR-ORG-015-agents-act-through-a-github-app-in-atseandco-repositories.md):
+# https://github.com/michaelatsey/saas-btp/blob/46e4ce7cb33a928ea352d2df719941264d3aa1f8/.claude-context/context/decisions/ai-os/ADR-ORG-015-agents-act-through-a-github-app-in-atseandco-repositories.md):
 # installation tokens of the GitHub App whose credentials the agent workspace reads from Doppler,
 # minted on the workstation for the repository of the work tree it runs in, and served to git and
 # gh for the whole session.

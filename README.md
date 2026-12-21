@@ -7,9 +7,9 @@ this tooling at a commit.
 
 Imported from [michaelatsey/saas-btp at `c3d52a7`](https://github.com/michaelatsey/saas-btp/commit/c3d52a722ee055cb2e253a79cd5d6554a5f1f640)
 (michaelatsey/saas-btp#460). The decisions behind it stay there:
-[ADR-ORG-015](https://github.com/michaelatsey/saas-btp/blob/c3d52a722ee055cb2e253a79cd5d6554a5f1f640/.claude-context/context/decisions/ai-os/ADR-ORG-015-agents-act-through-a-github-app-in-atseandco-repositories.md)
+[ADR-ORG-015](https://github.com/michaelatsey/saas-btp/blob/46e4ce7cb33a928ea352d2df719941264d3aa1f8/.claude-context/context/decisions/ai-os/ADR-ORG-015-agents-act-through-a-github-app-in-atseandco-repositories.md)
 (the agents' GitHub App) and
-[ADR-ORG-016](https://github.com/michaelatsey/saas-btp/blob/c3d52a722ee055cb2e253a79cd5d6554a5f1f640/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md)
+[ADR-ORG-016](https://github.com/michaelatsey/saas-btp/blob/46e4ce7cb33a928ea352d2df719941264d3aa1f8/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md)
 (one tooling, a profile per repository). The other `ADR-…` and issue numbers cited in the scripts
 are that repository's too.
 
@@ -85,12 +85,32 @@ One pull request in the product's repository.
    `profile.sh check`, run in the product's work tree, names each key at fault. A run stops before
    its first step when the profile is missing or invalid.
 
-3. `.gitignore` ignores `.claude/logs/`, where the hooks keep their state, and `AGENTS.md` at the root
-   says what makes a review finding blocking: both reviewers apply it.
+3. `.claude/settings.json` also holds the status line, which runs `run-record.sh statusline` from the
+   installed copy of the pinned version:
 
-Optional: a `statusLine` in the product's settings that calls `run-record.sh statusline` from a clone
-of this repository. Without it, run records carry no cost, recorded as not read
-([ADR-ORG-016](https://github.com/michaelatsey/saas-btp/blob/c3d52a722ee055cb2e253a79cd5d6554a5f1f640/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md), §5).
+   ```json
+   {
+     "statusLine": {
+       "type": "command",
+       "command": "\"${CLAUDE_CODE_PLUGIN_CACHE_DIR:-$HOME/.claude/plugins}\"/cache/atseandco-agents/agent-delivery/<version>/hooks/run-record.sh statusline"
+     }
+   }
+   ```
+
+   `<version>` is the `version` in `plugins/agent-delivery/.claude-plugin/plugin.json` at the commit
+   that `ref` pins. Claude Code copies a marketplace plugin into `cache/<marketplace>/<plugin>/<version>/`
+   under its plugins root, which is `~/.claude/plugins` unless `CLAUDE_CODE_PLUGIN_CACHE_DIR` sets
+   another ([Plugin loading reference](https://code.claude.com/docs/en/plugins/loading#find-plugins-on-disk),
+   [Environment variables](https://code.claude.com/docs/en/env-vars)); the command runs in a shell,
+   which expands the variable ([Status line](https://code.claude.com/docs/en/statusline)). `ref` and
+   this version move together, in one pull request of the product: otherwise the status line runs the
+   copy of another version, which Claude Code removes 14 days after an update
+   ([Cleanup of previous versions](https://code.claude.com/docs/en/plugins/loading#cleanup-of-previous-versions)).
+   Without the status line, a run record carries no cost, recorded as not read, never as zero
+   ([ADR-ORG-016](https://github.com/michaelatsey/saas-btp/blob/46e4ce7cb33a928ea352d2df719941264d3aa1f8/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md), §6).
+
+4. `.gitignore` ignores `.claude/logs/`, where the hooks keep their state, and `AGENTS.md` at the root
+   says what makes a review finding blocking: both reviewers apply it.
 
 Then, once in each clone of the product: open Claude Code, accept the workspace trust dialog, so that
 the marketplace is registered, and run
@@ -104,7 +124,8 @@ Enabling a plugin in a repository's settings does not install it
 
 ## Update it in a product
 
-A pull request in the product changes `ref` to a later commit of `main`. Once it is merged, in each
+A pull request in the product changes `ref` to a later commit of `main` and, in the status line's
+command, `<version>` to the `version` of `plugin.json` at that commit. Once it is merged, in each
 clone, with the SHA its `.claude/settings.json` now holds:
 
 ```bash

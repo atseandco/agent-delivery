@@ -2,7 +2,7 @@
 
 Agents act in the repositories of the `atseandco` organization as a GitHub App, through
 installation tokens that last one hour and reach one repository
-([ADR-ORG-015](https://github.com/michaelatsey/saas-btp/blob/c3d52a722ee055cb2e253a79cd5d6554a5f1f640/.claude-context/context/decisions/ai-os/ADR-ORG-015-agents-act-through-a-github-app-in-atseandco-repositories.md)).
+([ADR-ORG-015](https://github.com/michaelatsey/saas-btp/blob/46e4ce7cb33a928ea352d2df719941264d3aa1f8/.claude-context/context/decisions/ai-os/ADR-ORG-015-agents-act-through-a-github-app-in-atseandco-repositories.md)).
 This directory gives that identity to git and `gh` in an agent workspace: a clone of one
 repository where agent sessions run.
 
@@ -23,7 +23,7 @@ In the commands below:
   (`~/workspace/tools/agent-delivery`, say). Git, `gh` and the launcher run the scripts of that copy,
   never those of an agent workspace, where agents change code no one has reviewed yet, nor those of
   the installed plugin, whose path changes with each version
-  ([ADR-ORG-016](https://github.com/michaelatsey/saas-btp/blob/c3d52a722ee055cb2e253a79cd5d6554a5f1f640/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md)).
+  ([ADR-ORG-016](https://github.com/michaelatsey/saas-btp/blob/46e4ce7cb33a928ea352d2df719941264d3aa1f8/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md)).
 
 ## What the workstation holds
 
@@ -114,8 +114,12 @@ deletes them, then `ls -A ~/.doppler/fallback` prints nothing.
 
 ## Rotate or revoke
 
-[ADR-ORG-015](https://github.com/michaelatsey/saas-btp/blob/c3d52a722ee055cb2e253a79cd5d6554a5f1f640/.claude-context/context/decisions/ai-os/ADR-ORG-015-agents-act-through-a-github-app-in-atseandco-repositories.md),
-§4. In short: generate a second key in the App's settings, replace `GITHUB_APP_PRIVATE_KEY` in
-Doppler, check that a token is minted, then delete the old key in the App's settings. To cut the
-agents off at once: suspend the App's installation, or revoke the workspace's Doppler service
-token.
+[ADR-ORG-015](https://github.com/michaelatsey/saas-btp/blob/46e4ce7cb33a928ea352d2df719941264d3aa1f8/.claude-context/context/decisions/ai-os/ADR-ORG-015-agents-act-through-a-github-app-in-atseandco-repositories.md),
+§4. In short: generate a second key, replace `GITHUB_APP_PRIVATE_KEY` in Doppler, check that a token
+is minted, then delete the old key. For an App owned by the organization, both happen in the
+organization's **Settings**, **Developer settings**, **GitHub Apps**, the App's **Edit**, then
+**Credentials**, then **Key pairs**: **New key** generates a key and downloads its PEM file, and
+**Delete**, to the right of the old key in the same list, deletes it
+([Managing private keys for GitHub Apps](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps)).
+To cut the agents off at once: suspend the App's installation, or revoke the workspace's Doppler
+service token.
