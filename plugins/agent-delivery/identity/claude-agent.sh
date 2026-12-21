@@ -20,8 +20,11 @@
 #   doppler-run  `doppler run --no-fallback --project <project> --config <config> -- claude`:
 #                Doppler neither reads nor writes its fallback snapshot, which would serve the last
 #                secrets read once the API stops answering or the service token is revoked.
-# Either way GH_TOKEN and GITHUB_TOKEN are unset and GIT_TERMINAL_PROMPT=0. The session starts in
-# the workspace; the calling shell's directory does not change.
+# Either way GH_TOKEN and GITHUB_TOKEN are unset, GIT_TERMINAL_PROMPT=0, and
+# CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS gives the session's SessionEnd hooks the timeout of the
+# plugin's own, so that run-record.sh session-end publishes the run record before it is cut
+# (atseandco/agent-delivery#7). The session starts in the workspace; the calling shell's directory
+# does not change.
 #
 # Exit: 2 usage; 1 a missing workspace, table, command or identity, or a check that failed;
 # otherwise claude's.
@@ -151,14 +154,23 @@ case "${IDS[$I]}" in
     ;;
 esac
 
+# The SessionEnd budget, in milliseconds. SessionEnd hooks share a 1.5-second budget, and
+# "Timeouts set on plugin-provided hooks don't raise the budget": the "timeout": 30 of the SessionEnd
+# hook in ../hooks/hooks.json gives that hook 30 seconds, never the budget. Only this variable raises
+# it ("set this environment variable in milliseconds to override the budget explicitly";
+# https://code.claude.com/docs/en/hooks-reference#sessionend). It equals that timeout x 1000:
+# claude-agent.test.sh reads hooks.json and fails when the two differ.
+SESSIONEND_MS=30000
+
 echo "Agent     : ${NAMES[$I]}" >&2
 echo "Workspace : ${DIR##*/}" >&2
 cd "$DIR" || die 1 "cannot enter $DIR"
 
 case "${IDS[$I]}" in
   app)
-    exec env -u GH_TOKEN -u GITHUB_TOKEN GIT_TERMINAL_PROMPT=0 PATH="$ID_DIR/bin:$PATH" claude "$@" ;;
+    exec env -u GH_TOKEN -u GITHUB_TOKEN GIT_TERMINAL_PROMPT=0 CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS="$SESSIONEND_MS" \
+      PATH="$ID_DIR/bin:$PATH" claude "$@" ;;
   doppler-run)
-    exec env -u GH_TOKEN -u GITHUB_TOKEN GIT_TERMINAL_PROMPT=0 \
+    exec env -u GH_TOKEN -u GITHUB_TOKEN GIT_TERMINAL_PROMPT=0 CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS="$SESSIONEND_MS" \
       doppler run --no-fallback --project "${PROJECTS[$I]}" --config "${CONFIGS[$I]}" -- claude "$@" ;;
 esac
