@@ -16,6 +16,7 @@ ok() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1";
 
 export HOME="$W/home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+unset CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS   # claude must get it from the launcher alone
 
 # The stable copy: the launcher under test, a fake identity helper (`token` logs its work tree and
 # fails when asked to) and a fake gh, committed, so that its status is clean.
@@ -40,7 +41,8 @@ mkdir -p "$W/bin"
 cat > "$W/bin/claude" <<EOF
 #!/usr/bin/env bash
 { echo "pwd=\$PWD"; echo "args=\$*"; echo "GH_TOKEN=\${GH_TOKEN-unset}"; echo "GITHUB_TOKEN=\${GITHUB_TOKEN-unset}"
-  echo "GIT_TERMINAL_PROMPT=\${GIT_TERMINAL_PROMPT-unset}"; echo "PATH1=\${PATH%%:*}"; } > "$W/claude.run"
+  echo "GIT_TERMINAL_PROMPT=\${GIT_TERMINAL_PROMPT-unset}"; echo "PATH1=\${PATH%%:*}"
+  echo "SESSIONEND_MS=\${CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS-unset}"; } > "$W/claude.run"
 EOF
 cat > "$W/bin/doppler" <<EOF
 #!/usr/bin/env bash
@@ -81,6 +83,15 @@ run() {
 ran() { [ -f "$W/claude.run" ] && grep -qxF -- "$1" "$W/claude.run"; }
 not_ran() { [ ! -e "$W/claude.run" ]; }
 
+# The SessionEnd budget the launcher must give claude, in milliseconds: the plugin's SessionEnd hook
+# timeout in hooks.json, in seconds, x 1000 (atseandco/agent-delivery#7). Claude Code does not let a
+# plugin hook's timeout raise the 1.5-second SessionEnd budget; only
+# CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS does (https://code.claude.com/docs/en/hooks-reference#sessionend).
+HOOK_S="$(jq -r '[.hooks.SessionEnd[].hooks[] | select(.command | endswith("run-record.sh\" session-end")) | .timeout]
+  | if length == 1 and (.[0] | type) == "number" then .[0] else empty end' "$ID_DIR/../hooks/hooks.json" 2> /dev/null)"
+ok "hooks.json: one SessionEnd hook for run-record.sh session-end, with a timeout in seconds" '[[ "$HOOK_S" =~ ^[1-9][0-9]*$ ]]'
+SESSIONEND_MS=$(( ${HOOK_S:-0} * 1000 ))
+
 # 1. claude-agent tooling: an App workspace
 expect "tooling" 0 "$(run "$W" tooling --resume abc)"
 ok "tooling: claude runs in the workspace" 'ran "pwd=$TOOL"'
@@ -88,6 +99,7 @@ ok "tooling: the remaining arguments go to claude" 'ran "args=--resume abc"'
 ok "tooling: gh comes from the stable copy's identity/bin" 'ran "PATH1=$SID/bin"'
 ok "tooling: GH_TOKEN and GITHUB_TOKEN unset" 'ran "GH_TOKEN=unset" && ran "GITHUB_TOKEN=unset"'
 ok "tooling: GIT_TERMINAL_PROMPT=0" 'ran "GIT_TERMINAL_PROMPT=0"'
+ok "tooling: the SessionEnd budget is hooks.json's timeout, in ms" 'ran "SESSIONEND_MS=$SESSIONEND_MS"'
 ok "tooling: the identity is obtained before the launch" 'grep -qxF "token $TOOL" "$W/helper.calls"'
 ok "tooling: the token is never printed" '! grep -qF ghs_fake_token "$W/out" "$W/err"'
 
@@ -103,6 +115,7 @@ ok "saas-btp 2: claude runs in saas-btp-dv2" 'ran "pwd=$SB2"'
 ok "saas-btp 2: doppler run --no-fallback with the table's project and config" \
   '[ "$(cat "$W/doppler.calls")" = "run --no-fallback --project claude-code-bot --config prd -- claude --model x" ]'
 ok "saas-btp 2: GH_TOKEN and GITHUB_TOKEN unset, GIT_TERMINAL_PROMPT=0" 'ran "GH_TOKEN=unset" && ran "GITHUB_TOKEN=unset" && ran "GIT_TERMINAL_PROMPT=0"'
+ok "saas-btp 2: the SessionEnd budget is hooks.json's timeout, in ms" 'ran "SESSIONEND_MS=$SESSIONEND_MS"'
 ok "saas-btp 2: no App identity" '[ ! -e "$W/helper.calls" ] && ! ran "PATH1=$SID/bin"'
 
 # 4. detection, from a workspace or one of its subdirectories
