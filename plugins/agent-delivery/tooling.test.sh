@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests the agent-delivery plugin as a whole (issue #460, ADR-ORG-016,
-# https://github.com/michaelatsey/saas-btp/blob/c3d52a722ee055cb2e253a79cd5d6554a5f1f640/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md):
+# https://github.com/michaelatsey/saas-btp/blob/46e4ce7cb33a928ea352d2df719941264d3aa1f8/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md):
 # its tooling names no repository, owner, login, application path or label, since those come from
 # each repository's profile; its manifest, hooks and marketplace entry point at files that exist; its scripts are
 # executable.

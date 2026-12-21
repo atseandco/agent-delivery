@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # The repository profile of the agent tooling (issue #460, ADR-ORG-016,
-# https://github.com/michaelatsey/saas-btp/blob/c3d52a722ee055cb2e253a79cd5d6554a5f1f640/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md):
+# https://github.com/michaelatsey/saas-btp/blob/46e4ce7cb33a928ea352d2df719941264d3aa1f8/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md):
 # what /fix-issue, the agreement review and their hooks need to know about the repository they run in, kept in that
 # repository, so that the tooling itself names no repository.
 #
