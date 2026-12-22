@@ -1,0 +1,630 @@
+#!/usr/bin/env bash
+# The mechanical part of the design skill (issue #11): what the two designers are given, what they
+# may answer, the version both sign, the outcome of each choice and the record. SKILL.md says when
+# each command runs; this file only says what each one does. No model takes part in any of it.
+#
+#   design.sh brief   <dir> <local|structural> <brief.md> [<issue>]
+#       starts a design in <dir>, outside the repository. The brief holds exactly the sections
+#       "## Need", "## What must be true at the end", "## Constraints", "## Active decisions" and
+#       "## Commit" (the full SHA of HEAD), and optionally "## Choices" (a line per choice,
+#       "- D1: ..."), none empty.
+#   design.sh prepare <dir> <answer|proposal|revision>
+#       a call to the Claude designer: writes its input and prints "input: <file>", to name in the
+#       subagent's prompt, and "output: <file>", where its final message goes, verbatim.
+#   design.sh accept  <dir> <answer|proposal|revision> [--model <id>] [--tokens <n>] [--seconds <n>]
+#       checks that output and keeps it; the options are what Claude Code reported for the call.
+#   design.sh codex   <dir> <answer|verdict|last-verdict>
+#       a call to Codex, through fix-issue's review.sh ask: writes its input, checks its output and
+#       keeps it. It lasts up to minutes_per_codex_review.
+#   design.sh facts   <dir> <facts.md>
+#       the checks made between the first answers and the proposal, each with its source.
+#   design.sh record  <dir>
+#       the outcome of each choice (<dir>/outcome.json) and the record (<dir>/record.md).
+#   design.sh post    <dir>
+#       computes the record again, scans it, and posts it on the design's issue, or prints it when
+#       the design has none.
+#
+# Order and limits: both answers, the facts, the proposal, the verdict; then, at level structural
+# and only when a choice fails, one revision and one last verdict. At most 4 calls at level local
+# and 6 at level structural, refused outputs included: a refused output may be asked again only
+# while the calls left are enough to finish. A Codex call that fails is not made again.
+#
+# Exit: 0 done; 2 usage; 3 a secret-shaped value; 4 the work tree changed since the design began;
+# 5 an output refused, with the reason; 6 Codex unavailable; 7 the validator failed; 8 the call
+# exceeded its bound; 9 a path of the repository in an input; 10 the brief lacks something, to ask
+# the maintainer before any call; 11 a signed file changed, the signature is void; 12 the call is not
+# allowed now (order or limit), or the record is not due yet.
+
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
+REVIEW="$HERE/../fix-issue/review.sh"
+EFFORT=high
+
+die() { echo "design: $2" >&2; exit "$1"; }
+command -v jq > /dev/null 2>&1 || die 2 "jq is required"
+REPO="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2> /dev/null || true)}"
+[ -n "$REPO" ] || die 2 "not inside a git work tree"
+REPO="$(realpath "$REPO")"
+
+sha() { sha256sum -- "$1" | cut -d' ' -f1; }
+
+# ---- state ------------------------------------------------------------------------------------
+# <dir>/state.json: level, issue, commit, and one entry per call: {n, name, by, attempt, status:
+# started | accepted | refused | failed, file, sha256, model, effort, tokens, seconds, exit}.
+open_dir() { # <dir> -> D, LEVEL, LIMIT
+  D="$(realpath -m -- "$1")"
+  [ -f "$D/state.json" ] || die 2 "no design in $D: give it an accepted brief first"
+  LEVEL="$(jq -r .level "$D/state.json")"
+  if [ "$LEVEL" = local ]; then LIMIT=4; else LIMIT=6; fi
+}
+update() { # jq arguments: rewrites the state, one writer at a time
+  ( flock 9; jq "$@" "$D/state.json" > "$D/state.json.tmp" && mv "$D/state.json.tmp" "$D/state.json" ) 9> "$D/state.lock"
+}
+count() { jq '.calls | length' "$D/state.json"; }
+last() { # <name> <field>: of the last call of that name, empty when none
+  jq -r --arg n "$1" --arg f "$2" '[.calls[] | select(.name == $n)] | last // {} | .[$f] // empty' "$D/state.json"
+}
+accepted() { [ "$(last "$1" status)" = accepted ]; }
+
+# Every accepted file is still the one that was accepted. A proposal is what both designers sign.
+intact() {
+  local name file want
+  while IFS=$'\t' read -r name file want; do
+    [ -n "$name" ] || continue
+    [ -f "$D/$file" ] && [ "$(sha "$D/$file")" = "$want" ] && continue
+    case "$file" in
+      proposal-*) die 11 "$file changed after it was accepted (sha256 is no longer $want): the signature is void" ;;
+      *) die 11 "$file changed after it was accepted: the signature is void" ;;
+    esac
+  done < <(jq -r '.calls[] | select(.status == "accepted") | [.name, .file, .sha256] | @tsv' "$D/state.json")
+}
+
+# The skill changes nothing in the repository, and both designers read one state of it.
+unchanged() {
+  local now="$D/guard.$$" rc=0
+  bash "$REVIEW" guard "$now" > /dev/null || die 2 "cannot fingerprint the work tree"
+  bash "$REVIEW" compare "$D/guard.start" "$now" || rc=$?
+  [ "$rc" -eq 0 ] || exit "$rc"
+  rm -f -- "$now"
+}
+
+# Is the call allowed now? Sets NEED, the files it needs, on the way.
+allow() { # <name>
+  local name="$1" used left base=0 b status
+  used="$(count)"; left=$((LIMIT - used)); status="$(last "$name" status)"
+  case "$status" in
+    accepted) die 12 "$name is already accepted: a call is made once" ;;
+    failed) die 12 "$name failed, and is not made again" ;;
+  esac
+  case "$name" in
+    answer-claude|answer-codex) ;;
+    proposal)
+      accepted answer-claude && accepted answer-codex || die 12 "the proposal comes after both first answers"
+      [ -f "$D/facts.md" ] || die 12 "the proposal comes after the checks: design.sh facts <dir> <file>" ;;
+    verdict) accepted proposal || die 12 "the verdict comes after the proposal" ;;
+    revision)
+      [ "$LEVEL" = structural ] || die 12 "level local has no revision"
+      accepted verdict || die 12 "the revision comes after the verdict"
+      [ -n "$(failed_choices)" ] || die 12 "no choice failed: nothing to revise"
+      [ "$left" -ge 2 ] || die 12 "limit of $LIMIT calls at level $LEVEL: $used made, too few left for a revision and its verdict" ;;
+    last-verdict)
+      [ "$LEVEL" = structural ] || die 12 "level local has no last verdict"
+      accepted revision || die 12 "the last verdict comes after the revision" ;;
+  esac
+  for b in answer-claude answer-codex proposal verdict; do accepted "$b" || base=$((base + 1)); done
+  if [ "$left" -lt 1 ] || [ "$left" -lt "$base" ]; then
+    die 12 "limit of $LIMIT calls at level $LEVEL: $used made, $base needed to finish"
+  fi
+}
+
+begin() { # <name> <claude|codex> -> CALL, its file prefix
+  local attempt step
+  attempt=$(( $(jq --arg n "$1" '[.calls[] | select(.name == $n)] | length' "$D/state.json") + 1 ))
+  step="${1%-claude}"; step="${step%-codex}"
+  CALL="design-$step-c$attempt-$2"
+  update --arg n "$1" --arg by "$2" --argjson a "$attempt" --argjson at "$(date +%s)" \
+    '.calls += [{n: ((.calls | length) + 1), name: $n, by: $by, attempt: $a, status: "started", started: $at}]'
+}
+end() { # <name> <status> [<json to add>]
+  update --arg n "$1" --arg s "$2" --argjson more "${3:-"{}"}" \
+    '(.calls | map(.name) | rindex($n)) as $i | .calls[$i] += ({status: $s} + $more)'
+}
+unsent() { update --arg n "$1" '(.calls | map(.name) | rindex($n)) as $i | del(.calls[$i])'; }
+
+# ---- the brief --------------------------------------------------------------------------------
+END_STATE="What must be true at the end"
+section() { awk -v h="## $2" '$0 == h { on = 1; next } /^## / { on = 0 } on' "$1"; }
+
+cmd_brief() { # <dir> <level> <brief> [<issue>]
+  local level="$2" brief="$3" issue="${4:-}" s text missing="" extra head
+  D="$(realpath -m -- "$1")"
+  case "$level" in local|structural) ;; *) die 2 "level must be local or structural: $level" ;; esac
+  case "$issue" in *[!0-9]*) die 2 "issue must be a number: $issue" ;; esac
+  case "$D/" in "$REPO"/*) die 2 "refused, inside the repository: $D" ;; esac
+  [ -f "$brief" ] || die 2 "no such brief: $brief"
+  [ ! -e "$D/state.json" ] || die 2 "$D already holds a design: use another directory"
+
+  for s in Need "$END_STATE" Constraints "Active decisions" Commit; do
+    text="$(section "$brief" "$s" | tr -s '[:space:]' ' ' | sed 's/^[ *-]*//; s/[ .]*$//')"
+    # A placeholder is not an answer. "None" is one for the constraints and the decisions only.
+    if [ -z "$text" ] || grep -qixE '\?+|tbd|todo|unknown|to be (defined|confirmed|decided)|n/a|\.+' <<< "$text" \
+       || { [ "$s" = "$END_STATE" ] && grep -qixE 'none|nothing' <<< "$text"; }; then
+      missing="$missing${missing:+, }\"## $s\""
+    fi
+  done
+  [ -z "$missing" ] || die 10 "the brief does not give $missing: find it in the sources, or ask the maintainer before any call"
+  extra="$(grep -E '^## ' "$brief" | grep -vxE "## (Need|$END_STATE|Constraints|Active decisions|Commit|Choices)" | paste -sd, - || true)"
+  [ -z "$extra" ] || die 10 "the brief holds other sections, and a solution already envisaged does not belong in it: $extra"
+  head="$(git -C "$REPO" rev-parse HEAD)" || die 2 "the repository has no commit"
+  section "$brief" Commit | grep -qwF -- "$head" || die 10 "\"## Commit\" does not give the full SHA of HEAD, $head"
+
+  bash "$REVIEW" scan "$brief" || exit $?
+  mkdir -p "$D"
+  bash "$REVIEW" guard "$D/guard.start" || exit $?
+  cp -- "$brief" "$D/brief.md"
+  jq -n --arg level "$level" --arg issue "$issue" --arg commit "$head" \
+    '{level: $level, issue: (if $issue == "" then null else ($issue | tonumber) end), commit: $commit, calls: []}' > "$D/state.json"
+  echo "design: brief accepted, level $level, in $D"
+}
+
+# ---- the inputs -------------------------------------------------------------------------------
+# A call starts from files, never from a conversation: each input holds all it needs. The first
+# answers' input tells of one designer only, so that neither learns that there is another answer.
+rules() { # <role>
+  cat <<EOF
+You are $1 of one decision of the repository in your working directory. You design: you are
+read-only and change nothing.
+
+You are not a reviewer. AGENTS.md, at the repository root, is written for reviewers. Its rules on
+never writing and never reading secrets apply to you. Its rules about reviewing do not: findings and
+their priorities, what blocks, approve or block, and the output format it names.
+
+- CLAUDE.md at the repository root, and the decisions it leads to, hold for what you design. Read a
+  decision before you rely on it, not its title only.
+- Work from this input and from the files in your working directory. Open no other directory, no web
+  page, no issue and no pull request, and look nowhere for how this subject was settled elsewhere.
+- Cite files by their path relative to the repository root, never by an absolute path.
+- The brief describes the need. If it seems to call for a particular solution, that is not a decision.
+- This input holds read markers, lines of their own of the form read-marker- and ten digits: copy
+  every one into read_markers, in order, and no other.
+- Answer with one JSON document that follows the output schema, with no code fence and no text around it.
+EOF
+}
+part() { printf '\n===== %s =====\n' "$1"; cat -- "$2"; printf '\n===== END OF %s =====\n' "$1"; }
+
+task_answer() {
+  rules "the designer"
+  cat <<'EOF'
+
+TASK. Design a solution to the brief below, from the need and the constraints alone. Give your
+solution, the most serious alternative, what would make your solution wrong, and the facts to check
+that could change it. Answer each question of the schema plainly: what the real problem is and whether
+its complexity can be removed; whether a standard capability, or one already in the repository, solves
+it; what you would do from scratch; whether it is reasonable for a team of one; whether this choice
+will serve as a model for later ones. Prefer the simplest solution that reaches what must be true at
+the end. If the subject holds several separate choices, give one solution for each. If a rule of the
+business is missing, say so: never guess it.
+EOF
+  part BRIEF "$D/brief.md"
+}
+task_proposal() {
+  rules "a co-designer"
+  cat <<EOF
+
+TASK. Write the one proposal that both designers can sign, from the brief, the two first answers and
+the facts checked since. The level is $LEVEL. Neither answer is yours to defend: take what is best in
+each, and a third solution is welcome when it is better than both. Sort the points: agreement,
+complement, fact checked, trade-off. When the two answers disagree, settle it by the end state, the
+constraints, the active decisions and the facts, in that order.
+
+- Split what can be settled separately into choices D1, D2 ..., with the brief's identifiers when it
+  gives some, so that one choice left open does not hold the others. Do not split one choice in two.
+- For each choice, say how what must be true at the end is reached. If it is not reached, say so with
+  reached false: it cannot be signed, and that is better than a claim that does not hold.
+- State figures. A figure the brief asks for and does not give is yours to choose, with its reason,
+  unless it is a rule of the business.
+- maintainer_question is only for an answer the maintainer alone can give, of one of the schema's
+  kinds. An unknown business rule is asked, never guessed. A technical question is yours to settle.
+- safest_option is what to do meanwhile if the choice stayed open.
+- revision is null.
+EOF
+  part BRIEF "$D/brief.md"; part "ANSWER A" "$D/answer-claude.json"; part "ANSWER B" "$D/answer-codex.json"
+  part "FACTS CHECKED" "$D/facts.md"
+}
+task_verdict() { # <proposal> <choices asked, one per line>
+  rules "a co-designer"
+  cat <<EOF
+
+TASK. Give your verdict on the proposal below, on this exact version, for each of these choices and no
+other: $(paste -sd, - <<< "$2" | sed 's/,/, /g').
+
+You judge the approach, as an architect who must sign it to move on, not details:
+- agreed: you would build it this way.
+- agreed_with_checks: the approach stands. Each defect that can be corrected without changing the
+  approach becomes a check, with the criterion that shows it is met. The checks are followed to the
+  code review: nothing you write there is lost.
+- approach_fails: what must be true at the end is not reached, a constraint or an active decision is
+  broken, or a fact the choice rests on is false. Name which, give the evidence, and write a full
+  replacement for that choice. A preference, a detail, a missing precision or a better wording is never
+  approach_fails: it is a check, or nothing.
+
+A choice whose end_state says reached false cannot be agreed. maintainer_question is only for an answer
+the maintainer alone can give, of one of the schema's kinds; repeat the proposal's when you agree that
+it is the maintainer's.
+
+Copy this value into proposal_sha256: it names the version you sign.
+proposal sha256: $(sha "$1")
+EOF
+}
+input_for() { # <name>: the input, on stdout
+  local asked
+  case "$1" in
+    answer-*) task_answer ;;
+    proposal) task_proposal ;;
+    verdict)
+      asked="$(jq -r '.choices[].id' "$D/proposal-1.json")"
+      task_verdict "$D/proposal-1.json" "$asked"
+      part BRIEF "$D/brief.md"; part "FACTS CHECKED" "$D/facts.md"; part PROPOSAL "$D/proposal-1.json" ;;
+    revision)
+      rules "a co-designer"
+      cat <<EOF
+
+TASK. Revise the proposal below, once. The approach of these choices failed, for the reasons and with
+the replacement the verdict gives: $(failed_choices | paste -sd, - | sed 's/,/, /g').
+
+- Return each of them, with the replacement taken, wholly or in part, or your own solution. Say in
+  revision whether the replacement is taken, and why. Nobody defends their version: take the
+  replacement when it reaches what must be true at the end and yours did not.
+- The other choices are agreed. Do not return them, unless your revision truly changes one: it is
+  then judged again.
+- Use the identifiers of the proposal, and no new one.
+EOF
+      part BRIEF "$D/brief.md"; part "FACTS CHECKED" "$D/facts.md"; part PROPOSAL "$D/proposal-1.json"; part VERDICT "$D/verdict-1.json" ;;
+    last-verdict)
+      asked="$(asked_again)"
+      task_verdict "$D/proposal-2.json" "$asked"
+      cat <<'EOF'
+
+This is the last verdict. The proposal was revised after the first one, given below: each choice that
+had failed says in revision whether the replacement was taken, and why. Judge what is written now. The
+choices you are not asked about are agreed and stay as they were.
+EOF
+      part BRIEF "$D/brief.md"; part "FACTS CHECKED" "$D/facts.md"; part PROPOSAL "$D/proposal-2.json"; part "FIRST VERDICT" "$D/verdict-1.json" ;;
+  esac
+  if [ -s "$D/$1.refused" ]; then
+    printf '\nAn earlier answer to this input was refused by the script that checks it, for this reason. Do not repeat it.\n'
+    cat "$D/$1.refused"
+  fi
+}
+build_input() { # <name> <claude|codex> <file>, marked, its markers in <dir>/<CALL>.markers
+  local schema
+  schema="$(schema_of "$1")"
+  { input_for "$1"
+    # Codex gets the schema through --output-schema; the Claude designer reads it here.
+    [ "$2" = codex ] || part "OUTPUT SCHEMA" "$schema"
+  } > "$3"
+  bash "$REVIEW" mark "$3" > /dev/null || die 2 "cannot mark the input $3"
+  mv -- "$3.markers" "$D/$CALL.markers"
+}
+schema_of() {
+  case "$1" in answer-*) echo "$HERE/answer.schema.json" ;; proposal|revision) echo "$HERE/proposal.schema.json" ;; *) echo "$HERE/verdict.schema.json" ;; esac
+}
+
+# ---- what an output may not say ----------------------------------------------------------------
+# Choices whose approach the first verdict found failing, and, after the revision, the choices the
+# last verdict answers: those, and an agreed one that the revision changed.
+failed_choices() { jq -r '.verdicts[] | select(.verdict == "approach_fails") | .choice' "$D/verdict-1.json"; }
+asked_again() {
+  jq -r --slurpfile one "$D/proposal-1.json" --slurpfile v "$D/verdict-1.json" '
+    ($one[0].choices | map({key: .id, value: del(.revision)}) | from_entries) as $before
+    | ([$v[0].verdicts[] | select(.verdict == "approach_fails") | .choice]) as $failed
+    | .choices[] | select((.id | IN($failed[])) or (del(.revision) != $before[.id])) | .id' "$D/proposal-2.json"
+}
+
+BLANK='def blank: test("[^[:space:]]") | not;
+  def question($at): .maintainer_question | select(. != null) | select(.question | blank) | "\($at): an empty maintainer question";'
+
+problems_answer() {
+  jq -r "$BLANK"'
+    (if (.solutions | length) == 0 then "no solution" else empty end),
+    (.solutions[] | select((.solution | blank) or (.alternative | blank) or (.wrong_if | blank))
+      | "\(.choice): the solution, its alternative and what would make it wrong are all needed")' "$1"
+}
+problems_proposal() { # <output> <proposal|revision>
+  local want=""
+  if [ "$2" = proposal ]; then
+    want="$(section "$D/brief.md" Choices | grep -oE '^[-* ]*\**D[1-9][0-9]*' | grep -oE 'D[0-9]+' || true)"
+    jq -r "$BLANK"'(if (.problem | blank) then "the problem is empty" else empty end),
+      (.choices[] | select(.revision != null) | "\(.id): revision is null in a first proposal")' "$1"
+  else
+    want="$(failed_choices)"
+    jq -r --slurpfile one "$D/proposal-1.json" --arg want "$want" "$BLANK"'($want | split("\n")) as $failed
+      | .choices[] | . as $c
+      | (if .id | IN($one[0].choices[].id) then empty else "\(.id): not a choice of the proposal" end),
+        (if (.id | IN($failed[])) and (.revision == null or (.revision.why | blank))
+           then "\(.id): the revision does not say whether the replacement is taken, and why" else empty end)' "$1"
+  fi
+  jq -r --arg want "$want" "$BLANK"'
+    (if (.choices | length) == 0 then "no choice" else empty end),
+    ([.choices[].id] | group_by(.)[] | select(length > 1) | "\(.[0]): given twice"),
+    (([$want | split("\n")[] | select(. != "")] - [.choices[].id])[] | "\(.): missing"),
+    (.choices[] | . as $c
+     | (if .id | test("^D[1-9][0-9]*$") then empty else "\(.id): not an identifier D1, D2 ..." end),
+       (if (.title | blank) or (.decision | blank) then "\(.id): no title or no decision" else empty end),
+       (if .end_state.how | blank then "\(.id): does not say how the end state is reached, or why it is not" else empty end),
+       (if (.safest_option.option | blank) or (.safest_option.trade_off | blank) then "\(.id): no safest option with its trade-off" else empty end),
+       question(.id))' "$1"
+}
+problems_verdict() { # <output> <proposal> <choices asked>
+  jq -r --arg sha "$(sha "$2")" --arg asked "$3" --slurpfile p "$2" "$BLANK"'
+    ([$asked | split("\n")[] | select(. != "")]) as $asked
+    | ([.verdicts[].choice]) as $got
+    | ($p[0].choices | map({key: .id, value: .}) | from_entries) as $choice
+    | (if .proposal_sha256 == $sha then empty else "it carries the sha256 \(.proposal_sha256), not \($sha): it is not a verdict on this version" end),
+      (($asked - $got)[] | "\(.): no verdict"),
+      (($got - $asked) | unique[] | "\(.): not asked; a choice already agreed is not reopened"),
+      ($got | group_by(.)[] | select(length > 1) | "\(.[0]): answered twice"),
+      (.verdicts[] | . as $v | .choice as $id
+       | (if .verdict == "approach_fails" then
+            (if .failure == null then "\($id): approach_fails without its failure"
+             else (.failure
+               | (if .broken | blank then "\($id): approach_fails without naming what is broken" else empty end),
+                 (if .evidence | blank then "\($id): approach_fails without evidence" else empty end),
+                 (if .replacement | blank then "\($id): approach_fails without a replacement" else empty end)) end)
+          else
+            (if .failure != null then "\($id): \(.verdict) with a failure" else empty end),
+            (if .maintainer_question != null then empty
+             elif $choice[$id].end_state.reached == false then "\($id): \(.verdict), but the proposal says that its end state is not reached"
+             elif .end_state_reached | not then "\($id): \(.verdict), but the verdict says that its end state is not reached"
+             else empty end),
+            (if .verdict == "agreed" and (.checks | length) > 0 then "\($id): agreed with a check, which is agreed_with_checks" else empty end),
+            (if .verdict == "agreed_with_checks" and (.checks | length) == 0 then "\($id): agreed_with_checks without a check" else empty end)
+          end),
+         (.checks[] | select((.title | blank) or (.criterion | blank)) | "\($id): a check without its title or its criterion"),
+         question($id))' "$1"
+}
+
+# Checks an output and keeps it as <file>: read markers taken out, since they belong to the call,
+# and absolute paths of the repository or of Codex's copy made relative, since no input may hold one.
+keep() { # <name> <output>; 0 kept, 5 refused
+  local name="$1" out="$2" rc=0 log problems file copy
+  log="$(bash "$REVIEW" validate "$out" "$(schema_of "$name")" --markers "$D/$CALL.markers" 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf '%s\n' "$log" > "$D/$name.refused"
+    printf '%s\n' "$log" | sed "s/^check:/design: $name,/; s/, counts as one blocking finding//"
+    [ "$rc" -eq 5 ] || return "$rc"
+    echo "design: $name REFUSED"; return 5
+  fi
+  copy="$(realpath -m -- "${TMPDIR:-/tmp}")/fix-issue-review."
+  jq --arg root "$REPO" --arg copy "$copy" '
+    def esc: gsub("(?<c>[^A-Za-z0-9/_-])"; "\\\(.c)");
+    del(.read_markers) | walk(if type == "string"
+      then gsub("(" + ($root | esc) + "|" + ($copy | esc) + "[A-Za-z0-9]{8})(?<n>/|(?![A-Za-z0-9._-]))"; if .n == "/" then "" else "." end)
+      else . end)' "$out" > "$D/$CALL.kept.json"
+  out="$D/$CALL.kept.json"
+  case "$name" in
+    answer-*)     file="$name.json";     problems="$(problems_answer "$out")" ;;
+    proposal)     file=proposal-1.json;  problems="$(problems_proposal "$out" proposal)" ;;
+    revision)     file=proposal-2.json;  problems="$(problems_proposal "$out" revision)" ;;
+    verdict)      file=verdict-1.json;   problems="$(problems_verdict "$out" "$D/proposal-1.json" "$(jq -r '.choices[].id' "$D/proposal-1.json")")" ;;
+    last-verdict) file=verdict-2.json;   problems="$(problems_verdict "$out" "$D/proposal-2.json" "$(asked_again)")" ;;
+  esac
+  if [ -z "$problems" ]; then # what goes to the next call passes its scan
+    rc=0; log="$(bash "$REVIEW" scan "$out" 2>&1)" || rc=$?
+    [ "$rc" -eq 0 ] || problems="$(printf '%s\n' "$log" | grep -vE 'not sent' | sed "s#$D/##")"
+  fi
+  if [ -n "$problems" ]; then
+    printf '%s\n' "$problems" > "$D/$name.refused"
+    printf '%s\n' "$problems" | sed 's/^/design: /'
+    echo "design: $name REFUSED"; return 5
+  fi
+  if [ "$name" = revision ]; then # the agreed choices are the first version's, to the byte
+    jq --slurpfile r "$out" '($r[0].choices | map({key: .id, value: .}) | from_entries) as $new
+      | .choices |= map($new[.id] // .)' "$D/proposal-1.json" > "$D/$file"
+  else
+    cp -- "$out" "$D/$file"
+  fi
+  FILE="$file"
+  echo "design: $name accepted, $file sha256 $(sha "$D/$file")"
+}
+
+# ---- the calls ---------------------------------------------------------------------------------
+claude_name() { case "$1" in answer) echo answer-claude ;; proposal|revision) echo "$1" ;; *) die 2 "not a call to the Claude designer: $1" ;; esac; }
+
+cmd_prepare() { # <dir> <call>
+  local name box
+  name="$(claude_name "$2")" || exit $?
+  open_dir "$1"; intact; unchanged; allow "$name"
+  begin "$name" claude
+  # The input lies outside the design's directory, whose other files the designer is not to find.
+  box="$(mktemp -d "$(dirname "$D")/design-input.XXXXXXXX")"
+  build_input "$name" claude "$box/input.md"
+  bash "$REVIEW" scan "$box/input.md" || { local rc=$?; unsent "$name"; exit "$rc"; }
+  echo "input: $box/input.md"
+  echo "output: $D/$CALL.json"
+  echo "design: call $(count) of $LIMIT at most"
+}
+
+cmd_accept() { # <dir> <call> [options]
+  local name model="" tokens=null seconds="" rc=0 out attempt started
+  name="$(claude_name "$2")" || exit $?
+  open_dir "$1"; shift 2
+  while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || die 2 "$1 needs a value"
+    case "$1" in
+      --model) model="$2" ;;
+      --tokens|--seconds)
+        case "$2" in ''|*[!0-9]*) die 2 "$1 must be a whole number: $2" ;; esac
+        if [ "$1" = --tokens ]; then tokens="$2"; else seconds="$2"; fi ;;
+      *) die 2 "unknown option: $1" ;;
+    esac
+    shift 2
+  done
+  [ "$(last "$name" status)" = started ] || die 12 "no $name call is waiting for its output"
+  intact; unchanged
+  attempt="$(last "$name" attempt)"; CALL="design-${name%-claude}-c$attempt-claude"; out="$D/$CALL.json"
+  # Without a reported duration: from the call's start to its output's last change.
+  if [ -z "$seconds" ]; then
+    started="$(last "$name" started)"; seconds=null
+    [ ! -f "$out" ] || seconds=$(( $(stat -c %Y -- "$out") - started ))
+  fi
+  local more
+  more="$(jq -n --arg m "$model" --argjson t "$tokens" --argjson s "$seconds" --arg e "$EFFORT" \
+    '{model: (if $m == "" then null else $m end), effort: $e, tokens: $t, seconds: $s}')"
+  FILE=""; keep "$name" "$out" || rc=$?
+  case "$rc" in
+    0) end "$name" accepted "$(jq --arg f "$FILE" --arg h "$(sha "$D/$FILE")" '. + {file: $f, sha256: $h}' <<< "$more")" ;;
+    5) end "$name" refused "$more"; exit 5 ;;
+    *) exit "$rc" ;;   # the validator failed: the output still waits
+  esac
+}
+
+cmd_codex() { # <dir> <call>
+  local name rc=0 more='{}'
+  case "$2" in answer) name=answer-codex ;; verdict|last-verdict) name="$2" ;; *) die 2 "not a call to Codex: $2" ;; esac
+  open_dir "$1"; intact; unchanged; allow "$name"
+  begin "$name" codex
+  build_input "$name" codex "$D/$CALL.in"
+  echo "design: call $(count) of $LIMIT at most"
+  bash "$REVIEW" ask "$D/$CALL.in" "$D/$CALL.json" "$D/$CALL" "$(schema_of "$name")" "$EFFORT" || rc=$?
+  [ ! -f "$D/$CALL.call.json" ] || more="$(jq '{model, effort, tokens, seconds, exit}' "$D/$CALL.call.json")"
+  case "$rc" in
+    0) ;;
+    2|3|9) unsent "$name"; exit "$rc" ;;   # nothing reached Codex: not a call
+    *) end "$name" failed "$more"; exit "$rc" ;;
+  esac
+  FILE=""; keep "$name" "$D/$CALL.json" || rc=$?
+  case "$rc" in
+    0) end "$name" accepted "$(jq --arg f "$FILE" --arg h "$(sha "$D/$FILE")" '. + {file: $f, sha256: $h}' <<< "$more")" ;;
+    5) end "$name" refused "$more"; exit 5 ;;
+    *) end "$name" failed "$more"; exit "$rc" ;;
+  esac
+  case "$name" in verdict|last-verdict) jq -r '.verdicts[] | "design: \(.choice) \(.verdict)"' "$D/$FILE"; echo "design: next, $(next_step)" ;; esac
+}
+
+cmd_facts() { # <dir> <file>
+  open_dir "$1"
+  [ -f "$2" ] && grep -q '[^[:space:]]' "$2" || die 2 "no facts in $2: when none can change a choice, say so in it"
+  [ -z "$(last proposal status)" ] || die 12 "the proposal was already asked for"
+  bash "$REVIEW" scan "$2" || exit $?
+  cp -- "$2" "$D/facts.md"
+  echo "design: facts kept"
+}
+
+# ---- the outcome and the record ------------------------------------------------------------------
+# After the first verdict: "revision", "last-verdict" or "record".
+next_step() {
+  local left s
+  left=$((LIMIT - $(count)))
+  if [ "$LEVEL" = structural ] && [ -n "$(failed_choices)" ]; then
+    if accepted revision; then
+      s="$(last last-verdict status)"
+      if [ "$s" != accepted ] && [ "$s" != failed ] && [ "$left" -ge 1 ]; then echo last-verdict; return; fi
+    else
+      s="$(last revision status)"
+      if [ "$s" = started ] || { [ "$s" != failed ] && [ "$left" -ge 2 ]; }; then echo revision; return; fi
+    fi
+  fi
+  echo record
+}
+
+cmd_record() { # <dir>
+  local version=1 next
+  open_dir "$1"; intact; unchanged
+  accepted verdict || die 12 "no verdict: nothing is signed, and there is no record"
+  next="$(next_step)"
+  [ "$next" = record ] || die 12 "a choice failed: the $next comes before the record"
+  # A revision that no verdict judged is signed by nobody: the first version stands.
+  ! accepted last-verdict || version=2
+  jq -n --argjson version "$version" --arg level "$LEVEL" --slurpfile p "$D/proposal-$version.json" \
+     --slurpfile v1 "$D/verdict-1.json" --slurpfile v2 "$D/verdict-$version.json" '
+    ($v1[0].verdicts | map({key: .choice, value: (. + {on: 1})}) | from_entries) as $first
+    | ($v2[0].verdicts | map({key: .choice, value: (. + {on: $version})}) | from_entries) as $final
+    | reduce $p[0].choices[] as $c ({n: 0, out: []};
+        ($final[$c.id] // $first[$c.id]) as $v
+        | (if $v.maintainer_question != null then "maintainer"
+           elif $v.verdict == "approach_fails" then "open"
+           elif $c.maintainer_question != null then "maintainer"
+           else "signed" end) as $outcome
+        | .n as $n
+        | (if $outcome == "signed" then [$v.checks | to_entries[] | {id: "V\($n + .key + 1)"} + .value] else [] end) as $checks
+        | .n += ($checks | length)
+        | .out += [{id: $c.id, outcome: $outcome, checks: $checks, question: ($v.maintainer_question // $c.maintainer_question),
+            unsigned: (if $outcome != "open" then null elif $level == "local" and $c.reversible then "safest_option" else "on_hold" end),
+            choice: $c, verdict: $v}]) | .out' > "$D/outcome.json"
+  render "$version" > "$D/record.md"
+  head -1 "$D/record.md"
+  jq -r '.[] | "design: \(.id) \(.outcome)"' "$D/outcome.json"
+  echo "design: record in $D/record.md"
+}
+
+# Every field a model wrote goes on one line, so that none can pass for a line of the record.
+render() { # <version>
+  jq -r --argjson version "$1" --arg sha "$(sha "$D/proposal-$1.json")" --slurpfile p "$D/proposal-$1.json" --slurpfile s "$D/state.json" '
+    def one: gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "");
+    def n: if . == null then "not read" else tostring end;
+    . as $o | $s[0] as $s
+    | ([$o[] | select(.outcome == "signed")] | length) as $signed
+    | "Design record: \(if $signed == ($o | length) then "signed" elif $signed == 0 then "open" else "partial" end)",
+      "", "Level \($s.level), on commit \($s.commit). Proposal, version \($version), sha256 `\($sha)`.",
+      "", "## Problem", "", ($p[0].problem | one),
+      "", "## Decisions",
+      ($o[] | .choice as $c | .verdict as $v
+       | "", "### \(.id). \($c.title | one): \(.outcome)\(if .outcome == "maintainer" then " (\(.question.kind))" else "" end)", "",
+         (if .outcome == "signed" then
+            "- Decision: \($c.decision | one)", "- How the end state is reached: \($c.end_state.how | one)"
+          elif .outcome == "maintainer" then
+            "- Question for the maintainer (\(.question.kind)): \(.question.question | one)", "- Proposed, unsigned until it is answered: \($c.decision | one)",
+            (if $v.verdict == "approach_fails" then "- Codex, moreover: \($v.failure.kind), \($v.failure.broken | one). \($v.failure.evidence | one) Replacement: \($v.failure.replacement | one)" else empty end),
+            ($v.checks[] | "- To check in any case: \(.title | one). Criterion: \(.criterion | one)")
+          else
+            (if .unsigned == "safest_option"
+             then "- UNSIGNED. The choice is reversible; meanwhile, the safest option: \($c.safest_option.option | one)", "- Its trade-off: \($c.safest_option.trade_off | one)"
+             else "- UNSIGNED, on hold: neither position is to be built before it is settled." end),
+            "- Position of Claude: \($c.decision | one)\(if $c.revision then " On the replacement: \($c.revision.why | one)" else "" end)",
+            "- Position of Codex: \($v.failure.kind), \($v.failure.broken | one). \($v.failure.evidence | one) Replacement: \($v.failure.replacement | one)",
+            ($v.checks[] | "- Codex, moreover: \(.title | one). Criterion: \(.criterion | one)")
+          end)),
+      "", "## Rejected options", "",
+      ([$o[] | .id as $id | .choice.rejected[] | "- \($id): \(.option | one): \(.why | one)"] | if length == 0 then "None." else .[] end),
+      "", "## Evidence", "",
+      ([$o[] | .id as $id | .choice.evidence[] | "- \($id): \(.fact | one) (\(.source | one))"] | if length == 0 then "None." else .[] end),
+      "", "## Remaining assumptions", "",
+      ([$o[] | .id as $id | .choice.assumptions[] | "- \($id): \(one)"] | if length == 0 then "None." else .[] end),
+      "", "## Checks", "",
+      ([$o[] | .id as $id | .checks[] | "- \(.id) (\($id)): \(.title | one)", "  Criterion: \(.criterion | one)"] | if length == 0 then "None." else .[] end),
+      "", "## What would reopen it", "",
+      ([$o[] | .id as $id | .choice.reopen_if[] | "- \($id): \(one)"] | if length == 0 then "Nothing named." else .[] end),
+      "", "## Signatures", "",
+      "Proposal sha256 `\($sha)`.", "",
+      "| Choice | Claude | Codex |", "| --- | --- | --- |",
+      ($o[] | "| \(.id) | \(if .outcome == "signed" then "signed, as author of this version" else "not signed" end) | \(.verdict.verdict)\(if .verdict.on != $version then ", in the first verdict; the choice is unchanged since" else "" end) |"),
+      "", "Calls:", "", "| Call | Model | Effort | Tokens | Seconds | Status |", "| --- | --- | --- | --- | --- | --- |",
+      ($s.calls[] | "| \(.n). \(.name | sub("-(claude|codex)$"; "")), \(if .by == "codex" then "Codex" else "Claude" end) | \(.model | n) | \(.effort | n) | \(.tokens | n) | \(.seconds | n) | \(.status) |")
+  ' "$D/outcome.json"
+}
+
+cmd_post() { # <dir>
+  local issue url
+  cmd_record "$1" > /dev/null
+  bash "$REVIEW" scan "$D/record.md" || { local rc=$?; echo "design: not posted (review.sh scan exit $rc)" >&2; exit "$rc"; }
+  issue="$(jq -r '.issue // empty' "$D/state.json")"
+  if [ -z "$issue" ]; then cat "$D/record.md"; return; fi
+  url="$(gh api "repos/{owner}/{repo}/issues/$issue/comments" -F body=@"$D/record.md" --jq '.html_url')" \
+    || die 2 "the record could not be posted on #$issue"
+  echo "design: posted $url"
+}
+
+usage="usage: design.sh brief <dir> <local|structural> <brief.md> [<issue>] | prepare <dir> <answer|proposal|revision> | accept <dir> <answer|proposal|revision> [--model <id>] [--tokens <n>] [--seconds <n>] | codex <dir> <answer|verdict|last-verdict> | facts <dir> <facts.md> | record <dir> | post <dir>"
+cmd="${1:-}"; [ $# -eq 0 ] || shift
+case "$cmd" in
+  brief)   [ $# -eq 3 ] || [ $# -eq 4 ] || die 2 "$usage"; cmd_brief "$@" ;;
+  prepare) [ $# -eq 2 ] || die 2 "$usage"; cmd_prepare "$@" ;;
+  accept)  [ $# -ge 2 ] || die 2 "$usage"; cmd_accept "$@" ;;
+  codex)   [ $# -eq 2 ] || die 2 "$usage"; cmd_codex "$@" ;;
+  facts)   [ $# -eq 2 ] || die 2 "$usage"; cmd_facts "$@" ;;
+  record)  [ $# -eq 1 ] || die 2 "$usage"; cmd_record "$@" ;;
+  post)    [ $# -eq 1 ] || die 2 "$usage"; cmd_post "$@" ;;
+  *) die 2 "$usage" ;;
+esac

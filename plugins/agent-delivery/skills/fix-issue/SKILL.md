@@ -66,7 +66,34 @@ its ledger leaves open and for each direction of the maintainer in the issue bod
 in the conversation which comment it came from and what changed. Exit `1`: there is none.
 Exit `2`: the comments could not be read; stop and say so.
 
-If the diff can be described in one sentence, skip this step and say so.
+Then read the checks of the designs the issue implements, into the scratch directory `<dir>`
+(Agreement review, below; a design comes from the skill
+`/agent-delivery:design`):
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/design-checks.sh $ARGUMENTS > <dir>/design-checks.json
+```
+
+An issue names a design record and the checks it implements on a line of its body, one line
+per record, exactly:
+
+```
+Implements design: <record>, checks <V1, V2 ...>
+```
+
+`<record>` is the URL of the record's comment on an issue of this repository, or the path of a
+tracked file of the work tree that holds the record; for example
+`Implements design: docs/decisions/limits.md, checks V1, V3`. Exit `1`: there is no such line;
+go on without anything of what follows about designs. Exit `0`: these checks are obligations
+of this step; the plan says how each is met, and below, every `$R obligations` command ends with
+`--design <dir>/design-checks.json`. Exit `3` (a malformed line, an author who is neither the
+maintainer nor the agent, a record or a check that is not there) or `2`: declare the stop with
+reason `failure`, with the line printed, and stop for the maintainer. Never copy a check by hand.
+`design-checks.test.sh` tests the script.
+
+If the diff can be described in one sentence, skip the rest of this step and say so; with
+design checks, write the obligations all the same:
+`$R obligations --design <dir>/design-checks.json > <dir>/obligations.json`.
 
 Otherwise - the approach is uncertain, the change spans several files, or the code is
 unfamiliar - write a short plan in the conversation, never in a repository file: the
@@ -94,8 +121,8 @@ the repository root replaced by `.`, and post once more. Refused again, or exit 
 so in the conversation and in the declared stop if there is one; that alone does not stop
 the run. `run-plan.test.sh` tests the script.
 
-Keep the plan's verification obligations (`$R obligations`, Deciding): step 7
-checks each of them.
+Keep the plan's verification obligations (`$R obligations`, Deciding), the design's checks
+included: step 7 checks each of them.
 
 ## 3. Create the branch
 
@@ -485,7 +512,9 @@ without them, any unresolved identifier stops.
   in the ledger, and write the obligations with
   `$R obligations <outputs...> --carry <dir>/<step>-c2-claude.json <dir>/<step>-c2-codex.json`
   (each that passed `check`): each carried P1 becomes an obligation with `"origin": "plan-c2"`,
-  verified in step 7 like the others. This is not a third review of the plan.
+  verified in step 7 like the others. This is not a third review of the plan. With design checks
+  (step 2), either command ends with `--design <dir>/design-checks.json`: each check becomes an
+  obligation numbered after the others, with its criterion and an `"origin"` that names the design.
 - `revise` (first cycle only): revise the plan or the diff for each blocking finding and
   each unresolved obligation, and record the change in the ledger. In step 7, run step 6
   again, so that the second cycle carries the current verification output. Then run the

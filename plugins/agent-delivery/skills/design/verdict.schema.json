@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "verdict.schema.json",
+  "title": "Design verdict",
+  "description": "A co-designer's verdict on one exact version of a proposal, choice by choice, about the approach and never about details. Every property is required: an empty list is written as [], an absent value as null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "proposal_sha256",
+    "verdicts",
+    "read_markers"
+  ],
+  "properties": {
+    "proposal_sha256": {
+      "type": "string",
+      "description": "The sha256 the input gives for the proposal, copied exactly: you sign that version and no other."
+    },
+    "verdicts": {
+      "description": "One entry per choice the input asks about, and no other.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/verdict"
+      }
+    },
+    "read_markers": {
+      "description": "Every read marker of the input, in the order the input gives them, and nothing else: a marker is a line of its own of the form read-marker-<ten digits>.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "maintainer_question": {
+      "description": "A question that only the maintainer can answer. The kinds are the only ones: a technical question is the designers' to settle, never the maintainer's.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "question"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "business_rule: a rule of the business that no source gives, never guessed; irreversible: a consequence that cannot be undone; security: a serious security exposure to accept or not; spending: money; protected_path: a change to a path the repository protects.",
+          "enum": [
+            "business_rule",
+            "irreversible",
+            "security",
+            "spending",
+            "protected_path"
+          ]
+        },
+        "question": {
+          "type": "string",
+          "description": "The question, with what each answer would lead to."
+        }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "choice",
+        "verdict",
+        "reason",
+        "end_state_reached",
+        "checks",
+        "failure",
+        "maintainer_question"
+      ],
+      "properties": {
+        "choice": {
+          "type": "string",
+          "description": "The choice's identifier."
+        },
+        "verdict": {
+          "type": "string",
+          "description": "agreed: you would build it this way. agreed_with_checks: the approach stands, and each defect that can be corrected without changing it is a check. approach_fails: the end state is not reached, a constraint or an active decision is broken, or a fact the choice rests on is false. A preference or a detail is never approach_fails.",
+          "enum": [
+            "agreed",
+            "agreed_with_checks",
+            "approach_fails"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why, in a few sentences."
+        },
+        "end_state_reached": {
+          "description": "Whether the choice, built as written, reaches what must be true at the end. When false, the verdict is approach_fails, unless maintainer_question is set.",
+          "type": "boolean"
+        },
+        "checks": {
+          "description": "The checks, at least one with agreed_with_checks, none with agreed.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "title",
+              "criterion"
+            ],
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "What must be corrected or shown, in one line."
+              },
+              "criterion": {
+                "type": "string",
+                "description": "The evidence that shows it is met: a test and what it shows, or an observed output."
+              }
+            }
+          }
+        },
+        "failure": {
+          "description": "Set with approach_fails, null otherwise.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/failure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maintainer_question": {
+          "description": "null unless the choice needs an answer that only the maintainer can give. When the proposal asks one and you agree that it is the maintainer's, repeat it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maintainer_question"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "broken",
+        "evidence",
+        "replacement"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Which of the four it is.",
+          "enum": [
+            "end_state_not_reached",
+            "constraint_broken",
+            "decision_broken",
+            "false_fact"
+          ]
+        },
+        "broken": {
+          "type": "string",
+          "description": "The point of the end state, the constraint, the decision or the fact, named."
+        },
+        "evidence": {
+          "type": "string",
+          "description": "What shows it: what you read and where, or the sequence of events that leads to it."
+        },
+        "replacement": {
+          "type": "string",
+          "description": "A full replacement for this choice, that could be built as you write it."
+        }
+      }
+    }
+  }
+}

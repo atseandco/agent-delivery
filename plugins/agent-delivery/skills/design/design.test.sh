@@ -10,6 +10,7 @@ set -u
 HERE="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
 S="$HERE/design.sh"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+export TMPDIR="$W/tmp"; mkdir -p "$TMPDIR"   # Codex's copies too: review.test.sh counts those in /tmp
 pass=0; fail=0
 expect() { if [ "$2" = "$3" ]; then echo "PASS $1 (exit $3)"; pass=$((pass+1)); else echo "FAIL $1 (expected $2, got $3)"; fail=$((fail+1)); [ -f "$W/log" ] && tail -3 "$W/log" | sed 's/^/    /'; fi; }
 ok() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1"; fail=$((fail+1)); fi; }
@@ -82,10 +83,14 @@ claude() { # <dir> <call> [accept options]
   D accept "$d" "$c" "$@"
 }
 codex() { cat > "$W/codex.json"; D codex "$1" "$2"; }   # <dir> <call>, its answer on stdin
-start() { # <dir> <level> [<issue>]
-  brief > "$W/brief.md"; D brief "$1" "$2" "$W/brief.md" ${3:+"$3"}
-  answer | claude "$1" answer; answer | codex "$1" answer
-  printf 'Nothing to check: no fact changes a choice.\n' > "$W/facts.md"; D facts "$1" "$W/facts.md"
+start() { # <dir> <level> [<issue>]: up to the facts; made once per level and issue, then copied
+  local t="$W/started-$2-${3:-none}"
+  if [ ! -d "$t" ]; then
+    brief > "$W/brief.md"; D brief "$t" "$2" "$W/brief.md" ${3:+"$3"}
+    answer | claude "$t" answer; answer | codex "$t" answer
+    printf 'Nothing to check: no fact changes a choice.\n' > "$W/facts.md"; D facts "$t" "$W/facts.md"
+  fi
+  cp -r "$t" "$1"
 }
 c() { choice "$@" > "$W/c-$1.json"; }
 vv() { v "$@" > "$W/v-$1.json"; }
@@ -132,7 +137,7 @@ answer | codex "$W/d1" answer; expect "Codex's first answer" 0 $?
 body() { sed -n '/^===== BRIEF/,/^===== END OF BRIEF/p' "$1" | grep -vE '^read-marker-'; }
 ok "same brief in both inputs" '[ -n "$(body "$W/stdin")" ] && [ "$(body "$W/stdin")" = "$(body "$W/claude-stdin")" ]'
 other='co-designer|other (designer|answer|model)|another (designer|answer|model)|second (designer|answer|model)|Codex|Claude|both answers|two answers'
-ok "neither input tells of another answer" '! grep -qiE "$other" "$W/stdin" && ! grep -vE "CLAUDE\.md" "$W/claude-stdin" | grep -qiE "$other"'
+ok "neither input tells of another answer" '[ -s "$W/stdin" ] && ! cat "$W/stdin" "$W/claude-stdin" | sed "s/CLAUDE\.md//g" | grep -qiE "$other"'
 ok "the input sets AGENTS.md's review rules aside" 'grep -qF "You are not a reviewer" "$W/stdin"'
 ok "the input keeps AGENTS.md's rules on writing and secrets" 'grep -qF "never writing and never reading secrets" "$W/stdin"'
 ok "codex at effort high" 'grep -qxF "model_reasoning_effort=\"high\"" "$W/args"'

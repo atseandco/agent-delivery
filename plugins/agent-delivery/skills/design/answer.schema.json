@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "answer.schema.json",
+  "title": "Design answer",
+  "description": "A designer's answer to a brief: a solution per choice and the questions a design must face. Every property is required, so that the schema stays usable as a structured output: an empty list is written as [].",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "real_problem",
+    "existing_capability",
+    "from_scratch",
+    "team_of_one",
+    "model_for_later",
+    "solutions",
+    "facts_to_check",
+    "read_markers"
+  ],
+  "properties": {
+    "real_problem": {
+      "type": "string",
+      "description": "What is the real problem? Can this complexity be removed?"
+    },
+    "existing_capability": {
+      "type": "string",
+      "description": "Does a standard capability, or one already in the repository, solve it? Name it and where you read it."
+    },
+    "from_scratch": {
+      "type": "string",
+      "description": "What would you do from scratch?"
+    },
+    "team_of_one": {
+      "type": "string",
+      "description": "Is it reasonable for a team of one?"
+    },
+    "model_for_later": {
+      "type": "string",
+      "description": "Will this choice serve as a model for later ones? Which?"
+    },
+    "solutions": {
+      "description": "One entry per choice.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "choice",
+          "solution",
+          "alternative",
+          "wrong_if"
+        ],
+        "properties": {
+          "choice": {
+            "type": "string",
+            "description": "The identifier the brief gives the choice (D1, D2 ...), or D1 when it names none; when the subject is too broad for one choice, one entry per separate choice."
+          },
+          "solution": {
+            "type": "string",
+            "description": "Your solution, and how it reaches what must be true at the end."
+          },
+          "alternative": {
+            "type": "string",
+            "description": "The most serious alternative, and why you do not choose it."
+          },
+          "wrong_if": {
+            "type": "string",
+            "description": "What would make your solution wrong."
+          }
+        }
+      }
+    },
+    "facts_to_check": {
+      "description": "Only facts that can change a choice.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fact",
+          "changes",
+          "where"
+        ],
+        "properties": {
+          "fact": {
+            "type": "string",
+            "description": "A fact the solution rests on and that you could not establish yourself."
+          },
+          "changes": {
+            "type": "string",
+            "description": "What changes in the solution if it is false."
+          },
+          "where": {
+            "type": "string",
+            "description": "Where it can be checked: a file, a decision, a page of official documentation, or a small experiment."
+          }
+        }
+      }
+    },
+    "read_markers": {
+      "description": "Every read marker of the input, in the order the input gives them, and nothing else: a marker is a line of its own of the form read-marker-<ten digits>.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

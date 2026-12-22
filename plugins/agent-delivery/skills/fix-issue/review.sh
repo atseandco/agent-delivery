@@ -41,6 +41,9 @@
 #       with --carry, also the new P1s of the plan review's second cycle that are neither
 #       regressions nor escalated, numbered after the obligations, each with
 #       "origin": "plan-c2" and its finding's recommendation as criterion (ADR-ORG-012).
+#   review.sh obligations ... --design <design-checks.json>
+#       also the checks of the design records the issue implements, as design-checks.sh printed
+#       them (issue #11), numbered last, each with its criterion and origin.
 #   review.sh noids   <file>...                0 none, 10 a finding identifier found
 #       a plan (or breakdown file) given to the reviewers names no finding identifier, C<n>,
 #       X<n> or O<n> as a whole word (issue #422); each one found is named with its lines.
@@ -63,13 +66,19 @@
 #       unavailable, 7 validator failed, 8 the call exceeded minutes_per_codex_review
 #       (run_bounds of the repository profile, issues #370 and #460; AGENT_PROFILE overrides it, for tests),
 #       9 the input holds a path of the repository (issue #381).
+#   review.sh ask     <input> <output.json> <prefix> <schema.json> <effort>
+#       the same call to Codex for another skill (skills/design, issue #11), with that skill's
+#       output schema, a model_reasoning_effort, web search disabled, and the directory of
+#       <prefix> denied too; the output is not checked here. Exit codes of codex, 5 excepted.
+#   review.sh validate <output.json> <schema.json> [--markers <input.markers>]
+#       the output against a schema, then against the input's read markers: 0, 5 or 7 as check.
 #
 # Paths are resolved once, from the caller's directory. Every path this script writes or
 # validates (guard records, outputs, codex prefixes and inputs, identifiers files) must be
 # outside the repository (exit 2 otherwise). Two exceptions, both in .claude/logs/runs/, which
 # git ignores (RUN_LOG_DIR overrides the directory, for tests): after the guard comparison,
-# `codex` appends one line per call to codex-calls.jsonl, for the run record of issue #371; and
-# while it runs, it holds its review lock, reviews/codex.<pid>, which the run guards read
+# `codex` and `ask` append one line per call to codex-calls.jsonl, for the run record of issue #371,
+# written to <prefix>.call.json too; and while they run, they hold its review lock, reviews/codex.<pid>, which the run guards read
 # (hooks/run-guards.sh, issue #9).
 
 set -euo pipefail
@@ -180,16 +189,10 @@ cmd_compare() {
   fi
 }
 
-# A reviewer's output that is not JSON, or that the schema rejects, is the reviewer's
-# (5). A validator that cannot run at all is not (7): the step stops for the maintainer.
-# Beyond the schema (ADR-ORG-010): the verdict agrees with the blocking findings and the
-# resolutions, a P0 is never an obligation, and the resolutions answer exactly the
-# identifiers the input listed.
-cmd_check() {
-  local out="$1" ids="${2:-}" markers="${3:-}" rc=0 log arc=0 want got missing extra p0 nwant ngot
-  outside_repo "$out"
-  if [ -n "$ids" ]; then [ -f "$ids" ] || die 2 "no such identifiers file: $ids"; fi
-  if [ -n "$markers" ]; then [ -f "$markers" ] || die 2 "no such markers file: $markers"; fi
+# An output against a schema: 0, 5 when it is not JSON or the schema rejects it, 7 when the
+# validator itself cannot run.
+check_schema() {
+  local out="$1" schema="$2" rc=0 log arc=0
   [ -s "$out" ] || { echo "check: no output at $out"; return 5; }
   case "$out" in *.json) ;; *) die 2 "output must end in .json: $out" ;; esac
   echo "check: $(basename "$out") sha256 $(sha256sum "$out" | cut -c1-16)"
@@ -199,18 +202,51 @@ cmd_check() {
   fi
   echo "check: pnpm $(pnpm --version 2>/dev/null || echo unavailable), ajv-cli 5.0.0"
   log="$(cd "$REPO" && pnpm dlx ajv-cli@5.0.0 validate --spec=draft2020 --strict=true \
-        -s "$SCHEMA" -d "$out" 2>&1)" || arc=$?
+        -s "$schema" -d "$out" 2>&1)" || arc=$?
   printf '%s\n' "$log"
   if [ "$arc" -eq 0 ] && grep -qxF "$out valid" <<< "$log"; then
     :
   elif grep -qxF "$out invalid" <<< "$log"; then
-    echo "check: INVALID against $SCHEMA, counts as one blocking finding"
+    echo "check: INVALID against $schema, counts as one blocking finding"
     rc=5
   else
     echo "check: VALIDATOR FAILED (exit $arc), not the reviewer's output, STOP"
     return 7
   fi
-  [ "$rc" -eq 0 ] || return "$rc"
+  return "$rc"
+}
+
+check_markers() {
+  local out="$1" markers="$2" nwant ngot
+  nwant="$(grep -c . "$markers" || true)"; ngot="$(jq '.read_markers | length' "$out")"
+  if ! jq -e --argjson want "$(grep . "$markers" | jq -R . | jq -s .)" \
+       '.read_markers == $want' "$out" > /dev/null; then
+    echo "check: INVALID read markers: $ngot returned, $nwant in the input, not every one in order (ADR-ORG-013), counts as one blocking finding"
+    return 5
+  fi
+  echo "check: read markers: $ngot of $nwant"
+}
+
+cmd_validate() {
+  local out="$1" schema="$2" markers="$3"
+  outside_repo "$out"
+  [ -f "$schema" ] || die 2 "no such schema: $schema"
+  [ -z "$markers" ] || [ -f "$markers" ] || die 2 "no such markers file: $markers"
+  check_schema "$out" "$schema" || return $?
+  [ -z "$markers" ] || check_markers "$out" "$markers"
+}
+
+# A reviewer's output that is not JSON, or that the schema rejects, is the reviewer's
+# (5). A validator that cannot run at all is not (7): the step stops for the maintainer.
+# Beyond the schema (ADR-ORG-010): the verdict agrees with the blocking findings and the
+# resolutions, a P0 is never an obligation, and the resolutions answer exactly the
+# identifiers the input listed.
+cmd_check() {
+  local out="$1" ids="${2:-}" markers="${3:-}" want got missing extra p0
+  outside_repo "$out"
+  if [ -n "$ids" ]; then [ -f "$ids" ] || die 2 "no such identifiers file: $ids"; fi
+  if [ -n "$markers" ]; then [ -f "$markers" ] || die 2 "no such markers file: $markers"; fi
+  check_schema "$out" "$SCHEMA" || return $?
   if ! jq -e '(.verdict == "block") == ((.blocking_findings | length) > 0 or any(.resolutions[]; .status == "unresolved"))' "$out" > /dev/null; then
     echo "check: INCONSISTENT, verdict $(jq -r .verdict "$out") with $(jq '.blocking_findings | length' "$out") blocking finding(s) and $(jq '[.resolutions[] | select(.status == "unresolved")] | length' "$out") unresolved, counts as one blocking finding"
     return 5
@@ -220,15 +256,7 @@ cmd_check() {
     echo "check: INVALID, a P0 is always blocking, never an obligation (ADR-ORG-010): $(paste -sd';' <<< "$p0"), counts as one blocking finding"
     return 5
   fi
-  if [ -n "$markers" ]; then
-    nwant="$(grep -c . "$markers" || true)"; ngot="$(jq '.read_markers | length' "$out")"
-    if ! jq -e --argjson want "$(grep . "$markers" | jq -R . | jq -s .)" \
-         '.read_markers == $want' "$out" > /dev/null; then
-      echo "check: INVALID read markers: $ngot returned, $nwant in the input, not every one in order (ADR-ORG-013), counts as one blocking finding"
-      return 5
-    fi
-    echo "check: read markers: $ngot of $nwant"
-  fi
+  [ -z "$markers" ] || check_markers "$out" "$markers" || return $?
   want="$( { [ -z "$ids" ] || cut -f1 "$ids"; } | sed '/^[[:space:]]*$/d' | sort)"
   got="$(jq -r '.resolutions[].finding_id' "$out" | sort)"
   missing="$(comm -23 <(printf '%s\n' "$want" | sed '/^$/d') <(printf '%s\n' "$got" | sed '/^$/d') | paste -sd, -)"
@@ -253,12 +281,12 @@ cmd_ids() {
 
 # The obligations step 2 hands to step 7, from every step-2 output that passed check.
 cmd_obligations() {
-  local f carry=0 obl='[]' car='[]'
-  local -a plain=() carried=()
+  local f into=plain obl='[]' car='[]' des='[]'
+  local -a plain=() carried=() design=()
   for f in "$@"; do
-    if [ "$f" = --carry ]; then carry=1; continue; fi
+    case "$f" in --carry) into=carried; continue ;; --design) into=design; continue ;; esac
     [ -f "$f" ] || die 2 "no such output: $f"
-    if [ "$carry" = 1 ]; then carried+=("$f"); else plain+=("$f"); fi
+    case "$into" in plain) plain+=("$f") ;; carried) carried+=("$f") ;; design) design+=("$f") ;; esac
   done
   [ ${#plain[@]} -eq 0 ] || obl="$(jq -s '[.[].verification_obligations[]]' "${plain[@]}")"
   # ADR-ORG-012: a new P1 of the plan review's second cycle, neither a regression nor
@@ -266,7 +294,13 @@ cmd_obligations() {
   [ ${#carried[@]} -eq 0 ] || car="$(jq -s '[.[].blocking_findings[]
       | select(.priority == "P1" and (.regression | not) and .escalation == null)
       | {title, detail, location, basis, priority, criterion: .recommendation, origin: "plan-c2"}]' "${carried[@]}")"
-  jq -n --argjson a "$obl" --argjson b "$car" '$a + $b | to_entries | map({id: "O\(.key + 1)"} + .value)'
+  # issue #11: the checks of the design records the issue implements, from design-checks.sh
+  if [ ${#design[@]} -gt 0 ]; then
+    des="$(jq -es 'add | if all(.[]; (.title | type) == "string" and (.criterion | type) == "string" and (.origin | type) == "string")
+        then . else error("incomplete") end' "${design[@]}" 2>/dev/null)" \
+      || die 2 "not the output of design-checks.sh: ${design[*]}"
+  fi
+  jq -n --argjson a "$obl" --argjson b "$car" --argjson c "$des" '$a + $b + $c | to_entries | map({id: "O\(.key + 1)"} + .value)'
 }
 
 # The obligations a reviewer did not resolve at the diff review's first cycle, which its
@@ -560,21 +594,29 @@ make_copy() {
 
 # One line per Codex call for the run record (#371): when, which step and cycle the prefix
 # names (<step>-c<n>-codex), the exit code and the tokens Codex reported. A failure to log
-# never changes the review's result.
-log_call() { # prefix rc
-  local base step="" cycle="null" tokens="null" t
+# never changes the review's result. <prefix>.call.json keeps the same line for the caller.
+log_call() { # prefix rc seconds
+  local base step="" cycle="null" tokens="null" t line model effort
   base="$(basename "$1")"
   if [[ "$base" =~ ^(.+)-c([0-9]+)-codex$ ]]; then step="${BASH_REMATCH[1]}"; cycle="${BASH_REMATCH[2]}"; fi
   t="$(grep -A1 -m1 -E '^tokens used' "$1.stderr" 2>/dev/null | tail -1 | tr -cd '0-9' || true)"
   if [ -n "$t" ]; then tokens="$t"; fi
-  mkdir -p "$(dirname "$RUN_LOG")" 2>/dev/null \
-    && jq -cn --argjson at "$(date +%s)" --arg step "$step" --argjson cycle "$cycle" --argjson exit "$2" --argjson tokens "$tokens" \
-         '{at_epoch: $at, step: (if $step == "" then null else $step end), cycle: $cycle, exit: $exit, tokens: $tokens}' \
-         >> "$RUN_LOG" 2>/dev/null || echo "codex: call not logged for the run record"
+  model="$(grep -m1 -E '^model:' "$1.stderr" 2>/dev/null | sed 's/^model:[[:space:]]*//' || true)"
+  effort="$(grep -m1 -E '^reasoning effort:' "$1.stderr" 2>/dev/null | sed 's/^reasoning effort:[[:space:]]*//' || true)"
+  line="$(jq -cn --argjson at "$(date +%s)" --arg step "$step" --argjson cycle "$cycle" --argjson exit "$2" --argjson tokens "$tokens" \
+       --arg model "$model" --arg effort "$effort" --argjson seconds "$3" 'def opt: if . == "" then null else . end;
+       {at_epoch: $at, step: ($step | opt), cycle: $cycle, exit: $exit, tokens: $tokens,
+        model: ($model | opt), effort: ($effort | opt), seconds: $seconds}')" \
+    && printf '%s\n' "$line" > "$1.call.json" && mkdir -p "$(dirname "$RUN_LOG")" 2>/dev/null \
+    && printf '%s\n' "$line" >> "$RUN_LOG" 2>/dev/null || echo "codex: call not logged for the run record"
 }
 
-cmd_codex() {
-  local input="$1" out="$2" prefix="$3" ids="${4:-}" rc=0 wrc=0 p paths fs="" denied=""
+# The one path to Codex, for the review (cmd_codex) and for another skill (cmd_ask): everything
+# but the check of the output. The arguments after the schema go to codex exec as they are.
+DENY_ALSO=""   # one more directory to deny, set by cmd_ask
+run_codex() { # input out prefix schema [codex argument...]
+  local input="$1" out="$2" prefix="$3" schema="$4" rc=0 wrc=0 p paths more fs="" denied="" began seconds
+  shift 4
   outside_repo "$input"; outside_repo "$out"; outside_repo "$prefix"
   case "$out" in *.json) ;; *) die 2 "output must end in .json: $out" ;; esac
   rm -f -- "$out"
@@ -592,6 +634,10 @@ cmd_codex() {
   # a mount in mount_paths, both reaching here through pipefail) stops the run instead of
   # shortening the list.
   paths="$(repo_paths)" || die 2 "could not list the paths to deny for $REPO"
+  if [ -n "$DENY_ALSO" ]; then
+    more="$(mount_paths "$DENY_ALSO")" || die 2 "could not list the paths to deny for $DENY_ALSO"
+    paths="$(printf '%s\n%s\n' "$paths" "$more" | sed '/^$/d' | sort -u)"
+  fi
   while IFS= read -r p; do
     case "$p" in *[\"\\]*|*[[:cntrl:]]*) die 2 "refused, path unusable as a TOML key: $p" ;; esac
     fs="$fs${fs:+,}\"$p\"=\"deny\""; denied="$denied${denied:+, }$p"
@@ -607,16 +653,18 @@ cmd_codex() {
   cmd_guard "$prefix.before"
   make_copy "$(dirname "$prefix")"
   # The schema goes with the copy Codex reads, whatever the plugin's own location.
-  cp "$SCHEMA" "$COPY/.fix-issue-review-output.schema.json" || die 2 "cannot copy the output schema into the copy"
+  cp "$schema" "$COPY/.fix-issue-review-output.schema.json" || die 2 "cannot copy the output schema into the copy"
 
+  began="$(date +%s)"
   (cd "$COPY" && timeout --kill-after=10s "${minutes}m" \
       codex exec --ephemeral --ignore-user-config --skip-git-repo-check -C "$COPY" \
       -c "permissions.$PROFILE.extends=\":read-only\"" \
       -c "permissions.$PROFILE.filesystem={$fs}" \
-      -c "default_permissions=\"$PROFILE\"" \
+      -c "default_permissions=\"$PROFILE\"" "$@" \
       --output-schema "$COPY/.fix-issue-review-output.schema.json" -o "$out" - < "$input") \
       > "$prefix.stdout" 2> "$prefix.stderr" || rc=$?
-  echo "codex: exit $rc"
+  seconds=$(( $(date +%s) - began ))
+  echo "codex: exit $rc after $seconds s"
   cleanup_copy
   echo "copy: removed"
 
@@ -629,7 +677,7 @@ cmd_codex() {
   echo "codex: $(grep -m1 -E '^(sandbox|permissions):' "$prefix.stderr" || echo 'sandbox: not printed')"
   echo "codex: model $(grep -m1 -E '^model:' "$prefix.stderr" | sed 's/^model:[[:space:]]*//' || true)"
   echo "codex: tokens used $(grep -A1 -m1 -E '^tokens used' "$prefix.stderr" | tail -1 | tr -d '[:space:]' || true)"
-  log_call "$prefix" "$rc"
+  log_call "$prefix" "$rc" "$seconds"
 
   [ "$wrc" -eq 0 ] || return 4
   if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
@@ -641,11 +689,27 @@ cmd_codex() {
     tail -5 "$prefix.stderr" | sed 's/^/codex stderr: /'
     return 6
   fi
+}
+
+cmd_codex() {
+  local input="$1" out="$2" prefix="$3" ids="${4:-}"
+  run_codex "$input" "$out" "$prefix" "$SCHEMA"   # on its own, so that set -e stays on inside it
   if [ -f "$input.markers" ]; then
     cmd_check "$out" "$ids" "$input.markers" || return $?
   else
     cmd_check "$out" "$ids" || return $?
   fi
+}
+
+# A call for another skill. Its answers and its other files are in the prefix's directory, which
+# Codex must not read; it answers from its input and the copy, never from the web, so that what it
+# relies on is in the input or in the repository.
+cmd_ask() {
+  local input="$1" out="$2" prefix="$3" schema="$4" effort="$5"
+  [ -f "$schema" ] || die 2 "no such schema: $schema"
+  case "$effort" in ''|*[!a-z]*) die 2 "unusable effort: $effort" ;; esac
+  DENY_ALSO="$(dirname "$prefix")"
+  run_codex "$input" "$out" "$prefix" "$schema" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"'
 }
 
 case "${1:-}" in
@@ -678,7 +742,7 @@ case "${1:-}" in
              esac
            done
            cmd_idsfile "${idsfile_args[@]}" ;;
-  obligations) [ $# -ge 2 ] || die 2 "usage: obligations [<output.json>...] [--carry <output.json>...]"; shift; cmd_obligations "$@" ;;
+  obligations) [ $# -ge 2 ] || die 2 "usage: obligations [<output.json>...] [--carry <output.json>...] [--design <design-checks.json>]"; shift; cmd_obligations "$@" ;;
   pending)     [ $# -eq 3 ] || die 2 "usage: pending <obligations.json> <output.json|invalid>"
                if [ "$3" = invalid ]; then cmd_pending "$(abs "$2")" invalid; else cmd_pending "$(abs "$2")" "$(abs "$3")"; fi ;;
   noids)   [ $# -ge 2 ] || die 2 "usage: noids <file>..."; shift
@@ -687,5 +751,12 @@ case "${1:-}" in
            shift; cmd_decide "$@" ;;
   codex)   [ $# -eq 4 ] || [ $# -eq 5 ] || die 2 "usage: codex <input> <output.json> <prefix> [<ids>]"
            cmd_codex "$(abs "$2")" "$(abs "$3")" "$(abs "$4")" "${5:+$(abs "$5")}" ;;
-  *) die 2 "usage: review.sh scan|guard|compare|mark|check|ids|obligations|pending|idsfile|noids|decide|codex ..." ;;
+  ask)     [ $# -eq 6 ] || die 2 "usage: ask <input> <output.json> <prefix> <schema.json> <effort>"
+           cmd_ask "$(abs "$2")" "$(abs "$3")" "$(abs "$4")" "$(abs "$5")" "$6" ;;
+  validate) usage_validate="usage: validate <output.json> <schema.json> [--markers <input.markers>]"
+           case $# in 3) validate_markers="" ;;
+             5) [ "$4" = --markers ] || die 2 "$usage_validate"; validate_markers="$(abs "$5")" ;;
+             *) die 2 "$usage_validate" ;; esac
+           cmd_validate "$(abs "$2")" "$(abs "$3")" "$validate_markers" ;;
+  *) die 2 "usage: review.sh scan|guard|compare|mark|check|ids|obligations|pending|idsfile|noids|decide|codex|ask|validate ..." ;;
 esac
