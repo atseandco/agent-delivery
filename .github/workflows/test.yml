@@ -39,6 +39,9 @@ jobs:
       - name: Run bounds
         run: bash plugins/agent-delivery/hooks/run-bounds.test.sh
 
+      - name: Run guards
+        run: bash plugins/agent-delivery/hooks/run-guards.test.sh
+
       - name: Run records
         run: bash plugins/agent-delivery/hooks/run-record.test.sh
 

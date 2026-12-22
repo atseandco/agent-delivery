@@ -25,6 +25,17 @@ Exit `3`: the profile is missing or invalid, and the output names each key at fa
 for the maintainer, who fixes the profile in an issue he approves (ADR-ORG-009). Below,
 `profile.sh get <key>` reads one value.
 
+Then check that every file this skill reads exists in the work tree: the pull request
+template, `AGENTS.md`, `CLAUDE.md`, the decisions index, the issues convention and each
+verification rule's instructions file:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh files
+```
+
+Exit `3`: each missing file is named on a line `files: missing <path>`; declare the stop with
+reason `failure`, naming those files, and stop for the maintainer.
+
 ```bash
 gh issue view $ARGUMENTS
 ```
@@ -172,7 +183,9 @@ maintainer with the conflicting files listed. Declare this stop with reason `mai
 branch lacks (`git log --oneline HEAD..origin/main`); the next attempt plans again from
 the `Run plan:` comment.
 
-Push the branch. Before opening the pull request, list the protected paths the branch
+Push the branch alone, as one command (`git push -u origin <branch>`). The plugin's run guards
+fetch `origin/main` again and refuse the push of a commit that does not contain it (Guards of a
+run, below). Before opening the pull request, list the protected paths the branch
 changes (ADR-ORG-009 §4); `protected-paths.test.sh` tests the list:
 
 ```bash
@@ -277,6 +290,28 @@ commits, the pull request if any, the last step reached, and the `Run plan:` com
 posted, if any. The format of the comment is
 fixed in `declare-stop.sh`.
 `${CLAUDE_PLUGIN_ROOT}/hooks/run-bounds.test.sh` tests the hook, the count and the stop's arguments.
+
+## Guards of a run
+
+The plugin's hooks (`${CLAUDE_PLUGIN_ROOT}/hooks/run-guards.sh`) refuse, with a reason that
+begins "Run guard:", what a run must not do:
+
+- an edit of a file in the work tree while a reviewer runs (the `reviewer` subagent or
+  `review.sh codex`), and, meanwhile, any Bash command but the declared stop, `review.sh` and a
+  few read-only commands. Wait for the review to end: the refusal ends with it;
+- a push of a commit that does not contain `origin/main`, which the guard fetches itself just
+  before; rebase as step 9 says;
+- a bypass of Git hooks: `--no-verify`, `git commit -n`, a `core.hooksPath` override, a
+  `GIT_CONFIG_*` variable, a change under `.git/`. Fix what a hook reports instead.
+
+What a guard cannot read with certainty, it refuses: run the command alone, plainly, with no
+alias, wrapper, substitution or shell given a string. A message (`git commit -m`, `gh pr create
+--body`) given as `"$(cat <<'EOF' ... EOF)"`, its delimiter quoted, is plain text to the guards;
+any other substitution in it is not. When a refusal's reason says that the refused text may be a
+message, it is a retry, not a stop: write the message to a file in the scratch directory and run
+the same command with the file (`git commit -F <file>`, `gh pr create --body-file <file>`).
+Never look for another way to run a refused command, nor change a hook or a lock to get past one;
+if any other refusal is wrong, stop and say so.
 
 ## Agreement review (steps 2 and 7)
 
