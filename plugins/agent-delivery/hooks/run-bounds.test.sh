@@ -201,5 +201,36 @@ ok "attempts outside a work tree: the directory is in none" '! git -C "$W/no-tre
 expect "attempts outside a work tree" 2 $?
 ok "attempts outside a work tree: says why on stderr" '[ "$(cat "$W/34.err")" = "attempts: not inside a git work tree" ]'
 
+# 35-38. issue #17: step 1 found the repository's setup missing. The stop is declared with reason
+# setup and is not an attempt; a failure still is
+cm_file() { jq -n --rawfile b "$1" '{body: $b, user: {login: "bot"}}'; }
+PATH="$W/bin:$PATH" GH_BODY_COPY="$W/35.body" bash "$D" 270 setup - - "step 1, files: missing .github/pull_request_template.md; the maintainer fixes the repository, not the run" >"$W/35.out" 2>&1
+expect "declare-stop: setup accepted" 0 $?
+ok "declare-stop: setup on the first line" '[ "$(head -1 "$W/35.body" 2>/dev/null)" = "Run stopped: setup" ]'
+PATH="$W/bin:$PATH" GH_BODY_COPY="$W/36.body" bash "$D" 270 failure - - "step 6" >/dev/null 2>&1
+echo '[]' > "$W/t.json"
+[ -f "$W/35.body" ] && jq -s . <(cm_file "$W/35.body") <(cm_file "$W/35.body") > "$W/c.json"
+attempts >"$W/35.out"; expect "two declared setup stops: below the bound" 0 $?
+ok "two declared setup stops: the issue keeps its attempts" '[ -f "$W/35.body" ] && grep -qF "attempts: 0 on #270" "$W/35.out"'
+[ -f "$W/35.body" ] && jq -s . <(cm_file "$W/35.body") <(cm_file "$W/36.body") > "$W/c.json"
+attempts >"$W/36.out"; expect "a setup stop beside a failure" 0 $?
+ok "a setup stop beside a failure: the failure alone counts" '[ -f "$W/35.body" ] && grep -qF "attempts: 1 on #270" "$W/36.out"'
+bash "$D" 270 setup-x - - "x" 2>/dev/null; expect "declare-stop: setup-x refused" 2 $?
+# 39. without a readable profile every tool call is refused, except the stop that says so
+for b in "$W/missing.json" "$W/no-bounds.json"; do
+  echo '{}' > "$W/no-bounds.json"; n="${b##*/}"
+  for c in "$D 270 setup - - \"step 1, no profile\"" "bash $D 270 setup - - \"step 1, no profile\"" "bash \"$D\" 270 setup - - x"; do
+    hook pre-tool-use "$(tool s2 Bash "$c")" "$b" >"$W/39.out" 2>&1; expect "unreadable profile ($n), setup stop declared: ${c/$D/declare-stop.sh}" 0 $?
+    ok "unreadable profile ($n): no decision" '[ ! -s "$W/39.out" ]'
+  done
+  for c in "$D 270 failure - - x" "$D 270 setup - - x; git push" "$D 270 setup - - \"\$(git push)\"" "$D x 270 setup - - x" \
+           "echo $D 270 setup - - x" "/tmp/declare-stop.sh 270 setup - - x" "$D 270 setup-x - - x"; do
+    hook pre-tool-use "$(tool s2 Bash "$c")" "$b" >/dev/null 2>&1; expect "unreadable profile ($n), refused: ${c/$D/declare-stop.sh}" 2 $?
+  done
+  hook pre-tool-use "$(tool s2 Edit "$D 270 setup - - x")" "$b" >/dev/null 2>&1; expect "unreadable profile ($n), another tool refused" 2 $?
+done
+hook pre-tool-use "$(tool s2 Bash 'ls')" "$W/missing.json" 2>"$W/39.err" >/dev/null
+ok "unreadable profile: the refusal gives the command that declares the stop" 'grep -qF "$D <issue> setup - -" "$W/39.err"'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

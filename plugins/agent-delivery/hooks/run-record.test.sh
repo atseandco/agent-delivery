@@ -128,5 +128,15 @@ rr expansion <<<'{"session_id":"s9","command_name":"fix-issue","command_args":"2
 ok "granted: the recorded limit is the granted one" '[ "$(jq -r .attempt_limit "$(ls "$L"/run-s9-*.json | head -1)")" = 3 ]'
 echo '[]' > "$G/comments.json"
 
+# 13. A run stopped at step 1 on the repository's setup is recorded with that reason, even when the
+#     profile is the missing file (issue #17)
+rr0() { CLAUDE_PROJECT_DIR="$P" RUN_LOG_DIR="$L" AGENT_PROFILE="$W/missing.json" PATH="$W/bin:$PATH" bash "$RR" "$@"; }
+rm -f "$L"/run-*.json; n="$(ls "$G/posts" | wc -l)"
+rr0 expansion <<<'{"session_id":"s10","command_name":"fix-issue","command_args":"277"}'; expect "setup stop: run starts without a profile" 0 $?
+s10="$(jq -r .started_at "$(runfile)")"
+jq -n --arg t "$s10" '[{body: "Run stopped: setup\n\n- Value: -", created_at: $t}]' > "$G/comments.json"
+rr0 session-end <<<'{"session_id":"s10","reason":"other"}'; expect "setup stop: session-end" 0 $?
+ok "setup stop: recorded with its reason" 'head -1 "$G/posts/$n.md" | grep -qE "^Run record: stopped \(setup\) on #277"'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

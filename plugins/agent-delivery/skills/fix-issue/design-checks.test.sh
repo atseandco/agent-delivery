@@ -106,5 +106,17 @@ issue "Implements design: docs/link.md, checks V1"; run; expect "a link out of t
 issue "Implements design: docs/decision.md, checks V1"$'\n'"Implements design: $URL, checks V2"; run; expect "two designs" 0 $?
 ok "both designs' checks" '[ "$(jq -r "map(.origin) | join(\",\")" "$W/out")" = "design docs/decision.md V1,design $URL V2" ]'
 
+# --out: the same array in a file, so that the skill needs no redirection (issue #17)
+runo() { rm -f "$W/o.json"; (cd "$P" && PATH="$W/bin:$PATH" bash "$S" "$@") > "$W/out" 2> "$W/err"; }
+record > "$W/record.md"; comment maint; issue "Implements design: $URL, checks V1, V2"
+run; cp "$W/out" "$W/stdout.json"
+runo 363 --out "$W/o.json"; expect "--out" 0 $?
+ok "--out: the file holds what stdout would, and stdout nothing" '[ ! -s "$W/out" ] && cmp -s "$W/o.json" "$W/stdout.json"'
+runo 363 --out "$P/o.json"; expect "--out inside the work tree: refused" 2 $?
+ok "--out inside the work tree: nothing written" '[ ! -e "$P/o.json" ]'
+runo 363 --out; expect "--out without a file" 2 $?
+issue "## Goal"; runo 363 --out "$W/o.json"; expect "--out, no design line" 1 $?
+ok "--out, no design line: no file" '[ ! -e "$W/o.json" ]'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

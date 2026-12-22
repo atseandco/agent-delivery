@@ -75,5 +75,12 @@ ok "one script runs codex: review.sh" '[ "$runs" = skills/fix-issue/review.sh ]'
 ok "SKILL.md: fix-issue's step 2 reads the design's checks" 'sed -n "/^## 2\./,/^## 3\./p" "$PLUG/skills/fix-issue/SKILL.md" | grep -qF "design-checks.sh"'
 ok "SKILL.md: the design line's exact format" 'grep -qF "Implements design: <record>, checks <V1, V2 ...>" "$PLUG/skills/fix-issue/SKILL.md"'
 
+# 9. A missing setup and what a pull request asks to weigh (issue #17)
+section() { sed -n "/^## $1\./,/^## $2\./p" "$PLUG/skills/fix-issue/SKILL.md"; }
+ok "SKILL.md: step 1 declares a missing setup as setup, never as failure" 'section 1 2 | grep -qF "reason \`setup\`" && ! section 1 2 | grep -qF "\`failure\`"'
+ok "SKILL.md: step 9 says what to weigh" 'section 9 10 | grep -qF "To weigh before merging"'
+ok "README: names every file the check requires, and the reference template" \
+  '(for f in .claude/agent-profile.json .github/pull_request_template.md AGENTS.md CLAUDE.md decisions_index issues.convention instructions templates/pull_request_template.md "profile.sh files"; do grep -qF -- "$f" "$ROOT/README.md" || exit 1; done)'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

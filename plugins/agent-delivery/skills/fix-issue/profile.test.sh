@@ -120,6 +120,8 @@ cp "$W/valid.json" "$F/.claude/agent-profile.json"
 for f in .github/pull_request_template.md docs/decisions/index.md docs/issues-convention.md apps/api/CLAUDE.md AGENTS.md CLAUDE.md; do
   echo x > "$F/$f"
 done
+TPL="$F/.github/pull_request_template.md"
+printf '## Summary\n\n## Verification\n\n## Review\n\n## Closing\n' > "$TPL"
 files() { local rc=0; ( cd "$F/sub" && env -u AGENT_PROFILE bash "$P" files ) > "$W/out" 2> "$W/err" || rc=$?; echo "$rc"; }
 expect "files: all present" 0 "$(files)"
 ok "files: says so" 'grep -qF "files: present" "$W/out"'
@@ -141,6 +143,45 @@ expect "files: the profile's own decisions index" 3 "$(files)"
 ok "files: names the profile's path" 'grep -qF "files: missing docs/none.md" "$W/err"'
 jq '.extra = 1' "$W/valid.json" > "$F/.claude/agent-profile.json"
 expect "files: an invalid profile" 3 "$(files)"
+
+# 9. files: the pull request template holds the headings the skill relies on (issue #17)
+cp "$W/valid.json" "$F/.claude/agent-profile.json"; cp "$TPL" "$W/tpl.md"
+expect "template: the three headings" 0 "$(files)"
+for h in Verification Review Closing; do
+  grep -vxF "## $h" "$W/tpl.md" > "$TPL"
+  expect "template: without ## $h" 3 "$(files)"
+  ok "template: ## $h named, and it alone" \
+    '[ "$(grep -c "^files: " "$W/err")" = 1 ] && grep -qxF "files: missing heading \"## $h\" in .github/pull_request_template.md" "$W/err"'
+done
+printf '### Verification\n## Reviewers\nSee ## Closing\n' > "$TPL"
+expect "template: headings that only look like them" 3 "$(files)"
+ok "template: each of the three named" '[ "$(grep -c "^files: missing heading" "$W/err")" = 3 ]'
+sed 's/$/  \r/' "$W/tpl.md" > "$TPL"
+expect "template: CRLF and trailing spaces" 0 "$(files)"
+rm "$TPL"
+expect "template: missing" 3 "$(files)"
+ok "template: missing, its headings not named too" '[ "$(grep -c "^files: " "$W/err")" = 1 ]'
+REF="$HERE/../../templates/pull_request_template.md"
+cp "$REF" "$TPL" 2>/dev/null
+expect "template: the plugin's reference passes" 0 "$(files)"
+ok "reference template: its headings, in order" \
+  '[ "$(grep "^## " "$REF" 2>/dev/null | paste -sd"|" -)" = "## Summary|## To weigh before merging|## Problem solved|## Verification|## Review|## Closing" ]'
+ok "reference template: one box, unticked, under Review" \
+  '[ "$(grep -cE "^- \[.\]" "$REF" 2>/dev/null)" = 1 ] && sed -n "/^## Review/,/^## Closing/p" "$REF" | grep -qE "^- \[ \]"'
+
+# 10. verify <ref>: the paths changed since a commit, without a pipe (issue #17)
+V="$W/verify"; git init -q -b main "$V"; mkdir -p "$V/.claude" "$V/apps/api" "$V/sub"
+cp "$W/valid.json" "$V/.claude/agent-profile.json"; echo a > "$V/apps/api/a.cs"
+git -C "$V" add -A; git -C "$V" -c user.name=t -c user.email=t@example.invalid commit -q -m one
+ver() { local rc=0; ( cd "$V/sub" && env -u AGENT_PROFILE bash "$P" verify "$@" < /dev/null ) > "$W/out" 2> "$W/err" || rc=$?; echo "$rc"; }
+expect "verify main: nothing changed" 0 "$(ver main)"
+ok "verify main: nothing changed, nothing printed" '[ ! -s "$W/out" ]'
+echo b > "$V/apps/api/a.cs"
+expect "verify main: a change of the work tree" 0 "$(ver main)"
+ok "verify main: its rule" '[ "$(jq -r .instructions "$W/out")" = "apps/api/CLAUDE.md" ]'
+expect "verify: an unknown commit" 2 "$(ver no-such-ref)"
+expect "verify: an option in place of a commit" 2 "$(ver --stat)"
+expect "verify: two arguments" 2 "$(ver main main)"
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
