@@ -272,5 +272,31 @@ done
 ok "SKILL.md: a refusal of a message's text is a retry, not a stop" \
   'sed -n "/^## Guards of a run/,/^## Agreement review/p" "$PLUG/skills/fix-issue/SKILL.md" | grep -qF "retry, not a stop"'
 
+# ---------------------------------------------------------------------------------------------
+# 6. A word that holds a newline: no word after it is lost
+# ---------------------------------------------------------------------------------------------
+for c in $'git commit -m "a\n\nb" --no-verify' \
+         $'git commit -m "a\nb" -n' \
+         "git commit -m $(hd "'" $'a\nb') --no-verify" \
+         $'git commit -m "a\nb" -c core.hooksPath=/dev/null'; do
+  denied "bypass after a message of several lines: $(head -n 1 <<<"$c") ..." "$(tool s1 Bash "$(bash_in "$c")")" "hook"
+done
+allowed "a message of several lines, then an ordinary option" "$(tool s1 Bash "$(bash_in $'git commit -m "a\n\nb" --signoff')")"
+allowed "a here-document message of several lines, then an ordinary option" "$(tool s1 Bash "$(bash_in "git commit -m $(hd "'" $'a\nb') -q")")"
+# Directly: the words of each simple command, as the guards read them, one JSON array per line
+words() { hook words "$(tool s1 Bash "$(bash_in "$1")")"; }
+words $'git commit -m "a\n\nb" --no-verify; echo "x\ny" ok' > "$W/6.out"; expect "words" 0 $?
+ok "words: none lost after a word that holds newlines" \
+  '[ "$(cat "$W/6.out")" = "$(printf "%s\n" "[\"git\",\"commit\",\"-m\",\"a\\n\\nb\",\"--no-verify\"]" "[\"echo\",\"x\\ny\",\"ok\"]")" ]'
+words "git commit -m $(hd "'" $'a\nb') --no-verify" > "$W/6.out"
+ok "words: none lost after a here-document message" \
+  '[ "$(cat "$W/6.out")" = "[\"git\",\"commit\",\"-m\",\"a\\nb\",\"--no-verify\"]" ]'
+words 'git commit -m "" --no-verify' > "$W/6.out"
+ok "words: an empty word is kept" '[ "$(cat "$W/6.out")" = "[\"git\",\"commit\",\"-m\",\"\",\"--no-verify\"]" ]'
+# The guards' own separators cannot come from the command
+for b in 1c 1d 1e 1f; do
+  denied "a command holding the control byte 0x$b" "$(tool s1 Bash "$(bash_in "git commit -m x $(printf "\\x$b") --no-verify")")" "cannot"
+done
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
