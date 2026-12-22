@@ -236,5 +236,41 @@ for e in SessionStart:session-start SubagentStart:subagent-start SubagentStop:su
     "jq -e --arg e '${e%%:*}' --arg m '${e#*:}' '[.hooks[\$e][]?.hooks[] | select(.command | endswith(\"run-guards.sh\\\" \" + \$m))] | length == 1' '$PLUG/hooks/hooks.json' >/dev/null"
 done
 
+# ---------------------------------------------------------------------------------------------
+# 5. A message given by a here-document whose delimiter is quoted is plain text
+# ---------------------------------------------------------------------------------------------
+# hd <quote> <text>: the substitution Claude Code writes for a message, $(cat <<'EOF' ... EOF), in
+# double quotes; <quote> is ', " or nothing (an unquoted delimiter, which the shell expands)
+hd() { printf '"$(cat <<%sEOF%s\n%s\nEOF\n)"' "$1" "$1" "$2"; }
+MSG=$'feat: send push notifications\n\nRun git push alone; never --no-verify, never core.hooksPath.\nLiteral here: $(git push origin main), `git push`, a ) alone:\n)'
+for c in "git commit -m $(hd "'" "$MSG")" \
+         "git commit -q -m $(hd '"' "$MSG")" \
+         "git commit -m $(hd "'" "$MSG") -m $(hd "'" "Second paragraph about push.")" \
+         "gh pr create --title \"feat: send push notifications\" --body $(hd "'" "$MSG")" \
+         "gh pr create --base main --title t -b $(hd "'" "$MSG")" \
+         "git commit -m \"explain core.hooksPath and git push\""; do
+  allowed "message as plain text: $(head -n 1 <<<"$c")" "$(tool s1 Bash "$(bash_in "$c")")"
+done
+# ...only that form: an unquoted delimiter, another command, a shell, eval or a wrapper stays refused
+msgfile="git commit -F|--body-file"
+denied "message, unquoted delimiter: git commit" "$(tool s1 Bash "$(bash_in "git commit -m $(hd "" "$MSG")")")" "$msgfile"
+denied "message, unquoted delimiter: gh pr create" "$(tool s1 Bash "$(bash_in "gh pr create --title t --body $(hd "" "$MSG")")")" "$msgfile"
+denied "message, another command in the substitution" "$(tool s1 Bash "$(bash_in "git commit -m \"\$(echo send push notifications from git)\"")")" "$msgfile"
+denied "message, a second substitution after the here-document" \
+  "$(tool s1 Bash "$(bash_in "git commit -m \"\$(cat <<'EOF'
+x
+EOF
+)\$(git push origin feat/a)\"")")" "push"
+for c in "bash -c $(hd "'" "git push origin main")" \
+         "eval $(hd "'" "git push origin main")" \
+         "timeout 60 sh -c $(hd "'" "git commit --no-verify -m x")" \
+         "echo $(hd "'" "git push origin main") | bash" \
+         "git rebase --exec $(hd "'" "git push origin main") main" \
+         "git commit -m $(hd "'" "$MSG") && git push origin feat/a"; do
+  denied "text that would run: $(head -n 1 <<<"$c")" "$(tool s1 Bash "$(bash_in "$c")")"
+done
+ok "SKILL.md: a refusal of a message's text is a retry, not a stop" \
+  'sed -n "/^## Guards of a run/,/^## Agreement review/p" "$PLUG/skills/fix-issue/SKILL.md" | grep -qF "retry, not a stop"'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
