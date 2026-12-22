@@ -54,7 +54,9 @@ REPO="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2> /dev/null || true
 [ -n "$REPO" ] || die 2 "not inside a git work tree"
 REPO="$(realpath "$REPO")"
 
-sha() { sha256sum -- "$1" | cut -d' ' -f1; }
+CALL_PREFIX=design
+# The state of the calls, their order of refusal and repeat, and what both skills do with an output
+. "$HERE/calls.sh"
 
 # ---- state ------------------------------------------------------------------------------------
 # <dir>/state.json: level, issue, commit, brief_sha256, facts_sha256 once the facts are kept, posted
@@ -66,17 +68,6 @@ open_dir() { # <dir> -> D, LEVEL, LIMIT
   LEVEL="$(jq -r .level "$D/state.json")"
   if [ "$LEVEL" = local ]; then LIMIT=4; else LIMIT=6; fi
 }
-update() { # jq arguments: rewrites the state, one writer at a time
-  ( flock 9; jq "$@" "$D/state.json" > "$D/state.json.tmp" && mv "$D/state.json.tmp" "$D/state.json" ) 9> "$D/state.lock"
-}
-count() { jq '[.calls[] | select(.status != "refused")] | length' "$D/state.json"; } # what the limit counts
-last() { # <name> <field>: of the last call of that name, empty when none
-  jq -r --arg n "$1" --arg f "$2" '[.calls[] | select(.name == $n)] | last // {} | .[$f] // empty' "$D/state.json"
-}
-accepted() { [ "$(last "$1" status)" = accepted ]; }
-refusals() { jq --arg n "$1" '[.calls[] | select(.name == $n and .status == "refused")] | length' "$D/state.json"; }
-ended() { [ "$(last "$1" status)" = failed ] || [ "$(refusals "$1")" -ge 2 ]; } # never to be accepted
-
 # Every accepted file is still the one that was accepted. A proposal is what both designers sign, and
 # it rests on the brief and the facts.
 intact() { # [facts]: leaves the facts out, when they are about to be replaced
@@ -91,15 +82,6 @@ intact() { # [facts]: leaves the facts out, when they are about to be replaced
   done < <(jq -r --arg skip "${1:-}" '["brief.md", .brief_sha256 // "none"],
     (if .facts_sha256 != null and $skip != "facts" then ["facts.md", .facts_sha256] else empty end),
     (.calls[] | select(.status == "accepted") | [.file, .sha256]) | @tsv' "$D/state.json")
-}
-
-# The skill changes nothing in the repository, and both designers read one state of it.
-unchanged() {
-  local now="$D/guard.$$" rc=0
-  bash "$REVIEW" guard "$now" > /dev/null || die 2 "cannot fingerprint the work tree"
-  bash "$REVIEW" compare "$D/guard.start" "$now" || rc=$?
-  [ "$rc" -eq 0 ] || exit "$rc"
-  rm -f -- "$now"
 }
 
 # Is the call allowed now? Sets NEED, the files it needs, on the way.
@@ -134,20 +116,6 @@ allow() { # <name>
     die 12 "limit of $LIMIT calls at level $LEVEL: $used made, $base needed to finish"
   fi
 }
-
-begin() { # <name> <claude|codex> -> CALL, its file prefix
-  local attempt step
-  attempt=$(( $(jq --arg n "$1" '[.calls[] | select(.name == $n)] | length' "$D/state.json") + 1 ))
-  step="${1%-claude}"; step="${step%-codex}"
-  CALL="design-$step-c$attempt-$2"
-  update --arg n "$1" --arg by "$2" --argjson a "$attempt" --argjson at "$(date +%s)" \
-    '.calls += [{n: ((.calls | length) + 1), name: $n, by: $by, attempt: $a, status: "started", started: $at}]'
-}
-end() { # <name> <status> [<json to add>]
-  update --arg n "$1" --arg s "$2" --argjson more "${3:-"{}"}" \
-    '(.calls | map(.name) | rindex($n)) as $i | .calls[$i] += ({status: $s} + $more)'
-}
-unsent() { update --arg n "$1" '(.calls | map(.name) | rindex($n)) as $i | del(.calls[$i])'; }
 
 # ---- the brief --------------------------------------------------------------------------------
 END_STATE="What must be true at the end"
@@ -210,8 +178,6 @@ their priorities, what blocks, approve or block, and the output format it names.
 - Answer with one JSON document that follows the output schema, with no code fence and no text around it.
 EOF
 }
-part() { printf '\n===== %s =====\n' "$1"; cat -- "$2"; printf '\n===== END OF %s =====\n' "$1"; }
-
 task_answer() {
   rules "the designer"
   cat <<'EOF'
@@ -311,10 +277,7 @@ choices you are not asked about are agreed and stay as they were.
 EOF
       part BRIEF "$D/brief.md"; part "FACTS CHECKED" "$D/facts.md"; part PROPOSAL "$D/proposal-2.json"; part "FIRST VERDICT" "$D/verdict-1.json" ;;
   esac
-  if [ -s "$D/$1.refused" ]; then
-    printf '\nAn earlier answer to this input was refused by the script that checks it, for this reason. Do not repeat it.\n'
-    cat "$D/$1.refused"
-  fi
+  refusal "$1"
 }
 build_input() { # <name> <claude|codex> <file>, marked, its markers in <dir>/<CALL>.markers
   local schema
@@ -323,8 +286,7 @@ build_input() { # <name> <claude|codex> <file>, marked, its markers in <dir>/<CA
     # Codex gets the schema through --output-schema; the Claude designer reads it here.
     [ "$2" = codex ] || part "OUTPUT SCHEMA" "$schema"
   } > "$3"
-  bash "$REVIEW" mark "$3" > /dev/null || die 2 "cannot mark the input $3"
-  mv -- "$3.markers" "$D/$CALL.markers"
+  mark_input "$3"
 }
 schema_of() {
   case "$1" in answer-*) echo "$HERE/answer.schema.json" ;; proposal|revision) echo "$HERE/proposal.schema.json" ;; *) echo "$HERE/verdict.schema.json" ;; esac
@@ -407,20 +369,8 @@ problems_verdict() { # <output> <proposal> <choices asked>
 # Checks an output and keeps it as <file>: read markers taken out, since they belong to the call,
 # and absolute paths of the repository or of Codex's copy made relative, since no input may hold one.
 keep() { # <name> <output>; 0 kept, 5 refused
-  local name="$1" out="$2" rc=0 log problems file copy
-  log="$(bash "$REVIEW" validate "$out" "$(schema_of "$name")" --markers "$D/$CALL.markers" 2>&1)" || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    printf '%s\n' "$log" > "$D/$name.refused"
-    printf '%s\n' "$log" | sed "s/^check:/design: $name,/; s/, counts as one blocking finding//"
-    [ "$rc" -eq 5 ] || return "$rc"
-    echo "design: $name REFUSED"; return 5
-  fi
-  copy="$(realpath -m -- "${TMPDIR:-/tmp}")/fix-issue-review."
-  jq --arg root "$REPO" --arg copy "$copy" '
-    def esc: gsub("(?<c>[^A-Za-z0-9/_-])"; "\\\(.c)");
-    del(.read_markers) | walk(if type == "string"
-      then gsub("(" + ($root | esc) + "|" + ($copy | esc) + "[A-Za-z0-9]{8})(?<n>/|(?![A-Za-z0-9._-]))"; if .n == "/" then "" else "." end)
-      else . end)' "$out" > "$D/$CALL.kept.json"
+  local name="$1" out="$2" problems file
+  validated "$name" "$out" "$(schema_of "$name")" || return $?
   out="$D/$CALL.kept.json"
   case "$name" in
     answer-*)     file="$name.json";     problems="$(problems_answer "$out")" ;;
@@ -429,15 +379,7 @@ keep() { # <name> <output>; 0 kept, 5 refused
     verdict)      file=verdict-1.json;   problems="$(problems_verdict "$out" "$D/proposal-1.json" "$(jq -r '.choices[].id' "$D/proposal-1.json")")" ;;
     last-verdict) file=verdict-2.json;   problems="$(problems_verdict "$out" "$D/proposal-2.json" "$(asked_again)")" ;;
   esac
-  if [ -z "$problems" ]; then # what goes to the next call passes its scan
-    rc=0; log="$(bash "$REVIEW" scan "$out" 2>&1)" || rc=$?
-    [ "$rc" -eq 0 ] || problems="$(printf '%s\n' "$log" | grep -vE 'not sent' | sed "s#$D/##")"
-  fi
-  if [ -n "$problems" ]; then
-    printf '%s\n' "$problems" > "$D/$name.refused"
-    printf '%s\n' "$problems" | sed 's/^/design: /'
-    echo "design: $name REFUSED"; return 5
-  fi
+  sendable "$name" "$out" "$problems" || return $?
   if [ "$name" = revision ]; then # the agreed choices are the first version's, to the byte
     jq --slurpfile r "$out" '($r[0].choices | map({key: .id, value: .}) | from_entries) as $new
       | .choices |= map($new[.id] // .)' "$D/proposal-1.json" > "$D/$file"
@@ -472,59 +414,25 @@ cmd_prepare() { # <dir> <call>
 }
 
 cmd_accept() { # <dir> <call> [options]
-  local name model="" tokens=null seconds="" rc=0 out attempt started
+  local name out attempt more
   name="$(claude_name "$2")" || exit $?
   open_dir "$1"; shift 2
-  while [ $# -gt 0 ]; do
-    [ $# -ge 2 ] || die 2 "$1 needs a value"
-    case "$1" in
-      --model) model="$2" ;;
-      --tokens|--seconds)
-        case "$2" in ''|*[!0-9]*) die 2 "$1 must be a whole number: $2" ;; esac
-        if [ "$1" = --tokens ]; then tokens="$2"; else seconds="$2"; fi ;;
-      *) die 2 "unknown option: $1" ;;
-    esac
-    shift 2
-  done
+  reported "$@"
   [ "$(last "$name" status)" = started ] || die 12 "no $name call is waiting for its output"
   intact; unchanged
   attempt="$(last "$name" attempt)"; CALL="design-${name%-claude}-c$attempt-claude"; out="$D/$CALL.json"
-  # Without a reported duration: from the call's start to its output's last change.
-  if [ -z "$seconds" ]; then
-    started="$(last "$name" started)"; seconds=null
-    [ ! -f "$out" ] || seconds=$(( $(stat -c %Y -- "$out") - started ))
-  fi
-  local more
-  more="$(jq -n --arg m "$model" --argjson t "$tokens" --argjson s "$seconds" --arg e "$EFFORT" \
-    '{model: (if $m == "" then null else $m end), effort: $e, tokens: $t, seconds: $s}')"
-  FILE=""; keep "$name" "$out" || rc=$?
-  case "$rc" in
-    0) end "$name" accepted "$(jq --arg f "$FILE" --arg h "$(sha "$D/$FILE")" '. + {file: $f, sha256: $h}' <<< "$more")" ;;
-    5) end "$name" refused "$more"; exit 5 ;;
-    *) exit "$rc" ;;   # the validator failed: the output still waits
-  esac
+  more="$(measured "$name" "$out")"
+  settle "$name" "$out" "$more" waits   # the validator failed: the output still waits
 }
 
 cmd_codex() { # <dir> <call>
-  local name rc=0 more='{}'
+  local name
   case "$2" in answer) name=answer-codex ;; verdict|last-verdict) name="$2" ;; *) die 2 "not a call to Codex: $2" ;; esac
   open_dir "$1"; intact; unchanged; allow "$name"
   begin "$name" codex
   build_input "$name" codex "$D/$CALL.in"
   announce "$name"
-  bash "$REVIEW" ask "$D/$CALL.in" "$D/$CALL.json" "$D/$CALL" "$(schema_of "$name")" "$EFFORT" || rc=$?
-  [ ! -f "$D/$CALL.call.json" ] || more="$(jq '{model, effort, tokens, seconds, exit}' "$D/$CALL.call.json")"
-  case "$rc" in
-    0) ;;
-    2|3|9) unsent "$name"; exit "$rc" ;;   # nothing reached Codex: not a call
-    *) end "$name" failed "$more"; exit "$rc" ;;
-  esac
-  FILE=""; keep "$name" "$D/$CALL.json" || rc=$?
-  case "$rc" in
-    0) end "$name" accepted "$(jq --arg f "$FILE" --arg h "$(sha "$D/$FILE")" '. + {file: $f, sha256: $h}' <<< "$more")" ;;
-    5) end "$name" refused "$more"; exit 5 ;;
-    *) end "$name" failed "$more"; exit "$rc" ;;
-  esac
+  ask_codex "$name" "$(schema_of "$name")"
   case "$name" in verdict|last-verdict) jq -r '.verdicts[] | "design: \(.choice) \(.verdict)"' "$D/$FILE"; echo "design: next, $(next_step)" ;; esac
 }
 

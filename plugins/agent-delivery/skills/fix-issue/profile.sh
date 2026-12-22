@@ -20,8 +20,8 @@
 #   profile.sh regex <glob>     prints the anchored ERE of a glob, as the other commands match it
 #
 # The profile is AGENT_PROFILE, or else .claude/agent-profile.json at the root of the git work
-# tree. Its format is "agent-profile/1"; every key is required, no other is accepted, and "$comment"
-# is allowed at its top level and in each table entry:
+# tree. Its format is "agent-profile/1"; every key but business_process is required, no other is
+# accepted, and "$comment" is allowed at its top level and in each table entry:
 #   repository          "<owner>/<name>"
 #   logins              { agent, maintainer }: the GitHub logins whose comments the tooling trusts
 #   decisions_index     path of the decisions index the plan and the reviews check
@@ -31,6 +31,10 @@
 #   verification        [ { paths: [glob], instructions: path } | { paths: [glob], commands: [cmd] } ]
 #   run_bounds          { attempts_per_issue, main_moved_free_stops_per_issue, minutes_per_run,
 #                         minutes_per_codex_review }: integers, 0 or more
+#   business_process    optional, read by skills/design-bp only (issue #12): { directory: path of the
+#                         Business Processes, domain: path of the domain files, situations: [each
+#                         one always examined], forbidden_terms: [each term the business documents
+#                         may not contain, whatever its case] }, at least one situation
 # Paths are relative to the work tree's root, never absolute and never through "..". In a glob,
 # "**" alone is any path, "**/" any number of directories, a trailing "/**" anything below the
 # directory, "*" anything within one path segment.
@@ -60,7 +64,7 @@ problems() {
     def need($k; $at): ($k - keys)[] | "\($at)\(.): missing";
     if type != "object" then "(root): not an object" else
     ["schema","repository","logins","decisions_index","issues","protected_paths","verification","run_bounds"] as $top
-    | only($top; ""), need($top; ""),
+    | only($top + ["business_process"]; ""), need($top; ""),
       (if has("schema") and .schema != "agent-profile/1" then "schema: \(.schema | tojson), expected \"agent-profile/1\"" else empty end),
       (if has("repository") and (.repository | type == "string" and test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$") | not) then "repository: not \"<owner>/<name>\"" else empty end),
       (.logins // null | if . == null then empty elif type != "object" then "logins: not an object" else
@@ -98,7 +102,14 @@ problems() {
          ["attempts_per_issue","main_moved_free_stops_per_issue","minutes_per_run","minutes_per_codex_review"] as $b
          | only($b; "run_bounds."), need($b; "run_bounds."),
            (to_entries[] | select(.key != "$comment" and (.value | nat | not)) | "run_bounds.\(.key): not an integer, 0 or more")
-       end)
+       end),
+      (if has("business_process") | not then empty else .business_process | if type != "object" then "business_process: not an object" else
+         ["directory","domain","situations","forbidden_terms"] as $b
+         | only($b; "business_process."), need($b; "business_process."),
+           (("directory","domain") as $k | select(has($k) and (.[$k] | rel | not)) | "business_process.\($k): not a relative path inside the work tree"),
+           (if has("situations") and (.situations | strs and length > 0 | not) then "business_process.situations: not a non-empty list of situations" else empty end),
+           (if has("forbidden_terms") and (.forbidden_terms | strs | not) then "business_process.forbidden_terms: not a list of terms" else empty end)
+         end end)
     end' "$1"
 }
 

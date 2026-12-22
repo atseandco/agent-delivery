@@ -267,7 +267,7 @@ ok "not done: one of them is a draft there" '[ "$(mode)" != done ]'
 
 # ---- 9. a secret never leaves --------------------------------------------------------------------
 reset; D="$W/d3"; cp -r "$W/d2" "$D"; rm -f "$D"/decisions-*; jq 'del(.posted)' "$W/d2/state.json" > "$D/state.json"
-jq --arg s "gh""p_$(printf 'a%.0s' $(seq 36))" '.summary = $s' "$W/dec.json" > "$W/x.json"; B decisions 7 "$D" "$W/x.json"; B post 7 "$D" decisions; expect "a secret shape is not posted" 3 $?
+jq --arg s "gh""p_$(printf 'a%.0s' $(seq 36))" '.summary = $s | .bp = "BP-009" | .paths = ["docs/bp/BP-009-x/process.md", "docs/bp/BP-009-x/acceptance.md"]' "$W/dec.json" > "$W/x.json"; B decisions 7 "$D" "$W/x.json"; B post 7 "$D" decisions; expect "a secret shape is not posted" 3 $?
 ok "nothing on the issue" '[ "$(jq ".comments[\"7\"] | length" "$GH_STUB")" = 0 ]'
 
 echo "== $pass passed, $fail failed"

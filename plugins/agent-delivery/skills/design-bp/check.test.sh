@@ -156,8 +156,8 @@ applies: [BP-003, INV-ACCESS-01]
 
 **BP003-AC-02 — Too late**
 - Given an invitation of eight days (BP003-D1)
-- When Awa opens it
-- Then she is told it has expired
+- When, signed in, Awa opens it
+- Then, at once, she is told it has expired
 X
 jq -n '{rules: [
     {id: "BP003-R1", sources: ["Q1", "docs/domain/access.md#INV-ACCESS-02"], scenarios: ["BP003-AC-01", "BP003-AC-03"], not_covered: null},
@@ -199,7 +199,7 @@ bad "a rule of another process" process 's/BP003-R2 —/BP001-R2 —/' "BP001-R2
 bad "a scenario twice" acceptance 's/BP003-AC-02 — /BP003-AC-01 — /' "BP003-AC-01 — Too" "BP003-AC-01"
 bad "a scenario of one digit" acceptance 's/BP003-AC-02 — /BP003-AC-2 — /' "BP003-AC-2 " "malformed"
 bad "a scenario without When" acceptance '/^- When they try/d' "BP003-AC-03 — " "When"
-bad "a scenario without Then" acceptance '/^- Then she is told/d' "BP003-AC-02 — " "Then"
+bad "a scenario without Then" acceptance '/^- Then, at once/d' "BP003-AC-02 — " "Then"
 bad "a scenario without Given" acceptance '/^- Given a member/d' "BP003-AC-03 — " "Given"
 bad "a scenario without identifier" acceptance 's/^\*\*BP003-AC-03 — .*/**A member cannot invite**/' "**A member cannot" "identifier"
 bad "a citation of a rule that does not exist" acceptance 's/(BP003-D1)/(BP003-D4)/' "BP003-D4" "BP003-D4"
