@@ -6,6 +6,10 @@
 # repository, so that the tooling itself names no repository.
 #
 #   profile.sh check            checks the profile; /fix-issue runs it before step 1
+#   profile.sh files            checks that every file the skill reads exists in the work tree:
+#                               .github/pull_request_template.md, AGENTS.md, CLAUDE.md, the
+#                               decisions index, the issues convention and each verification
+#                               instructions file; names each missing one (issue #9)
 #   profile.sh get <key>        prints a value (a dotted path): a string raw, anything else JSON
 #   profile.sh patterns         prints the protected-path table, "<class> <glob>" per line
 #   profile.sh verify           reads changed paths on stdin, prints each verification rule
@@ -120,6 +124,17 @@ case "${1:-}" in
   check)
     [ $# -eq 1 ] || die 2 "usage: profile.sh check"
     load; echo "profile: valid ($PROFILE)" ;;
+  files)
+    [ $# -eq 1 ] || die 2 "usage: profile.sh files"
+    load
+    top="$(git rev-parse --show-toplevel 2> /dev/null)" || die 3 "not inside a git work tree, where the files are checked"
+    missing=0
+    while IFS= read -r f; do
+      if [ ! -f "$top/$f" ]; then echo "files: missing $f" >&2; missing=$((missing + 1)); fi
+    done < <(jq -r '[".github/pull_request_template.md", "AGENTS.md", "CLAUDE.md", .decisions_index, .issues.convention,
+                     (.verification[] | .instructions // empty)] | unique[]' "$PROFILE")
+    [ "$missing" -eq 0 ] || die 3 "$missing file(s) the skill reads missing from $top; stop for the maintainer"
+    echo "files: present ($top)" ;;
   get)
     [ $# -eq 2 ] || die 2 "usage: profile.sh get <key>"
     load
@@ -145,5 +160,5 @@ case "${1:-}" in
   regex)
     [ $# -eq 2 ] || die 2 "usage: profile.sh regex <glob>"
     to_regex "$2"; echo ;;
-  *) die 2 "usage: profile.sh check | get <key> | patterns | verify | regex <glob>" ;;
+  *) die 2 "usage: profile.sh check | files | get <key> | patterns | verify | regex <glob>" ;;
 esac

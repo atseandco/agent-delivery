@@ -55,8 +55,8 @@
 #       escalated is carried to step 7 as an obligation ("carried: " lines); an escalated
 #       finding stops the plan and the diff at either cycle (ADR-ORG-012).
 #   review.sh codex   <input> <output.json> <prefix> [<ids>]
-#       scan, copy of the working tree, auth record, guard, codex exec on the copy under a
-#       permission profile that denies the repository, guard, check (with <ids>, and
+#       scan, review lock, copy of the working tree, auth record, guard, codex exec on the copy
+#       under a permission profile that denies the repository, guard, lock released, check (with <ids>, and
 #       with --markers <input>.markers when `mark` marked the input).
 #       0 approve or block (read the verdict), 2 refused (a .codex/ entry, an unusable
 #       path, unreadable run bounds), 3 secret, 4 write, 5 invalid, 6 second reviewer
@@ -66,9 +66,11 @@
 #
 # Paths are resolved once, from the caller's directory. Every path this script writes or
 # validates (guard records, outputs, codex prefixes and inputs, identifiers files) must be
-# outside the repository (exit 2 otherwise). One exception: after the guard comparison,
-# `codex` appends one line per call to .claude/logs/runs/codex-calls.jsonl, ignored by git,
-# for the run record of issue #371 (RUN_LOG_DIR overrides the directory, for tests).
+# outside the repository (exit 2 otherwise). Two exceptions, both in .claude/logs/runs/, which
+# git ignores (RUN_LOG_DIR overrides the directory, for tests): after the guard comparison,
+# `codex` appends one line per call to codex-calls.jsonl, for the run record of issue #371; and
+# while it runs, it holds its review lock, reviews/codex.<pid>, which the run guards read
+# (hooks/run-guards.sh, issue #9).
 
 set -euo pipefail
 
@@ -465,6 +467,23 @@ PROFILE="fix-issue-review"
 COPY=""; LIST=""
 cleanup_copy() { rm -rf -- ${COPY:+"$COPY"} ${LIST:+"$LIST"}; COPY=""; LIST=""; }
 
+# The review lock of the run guards (hooks/run-guards.sh, issue #9): while this file exists and
+# this process runs, the hook refuses edits in the work tree. It holds the pid, then the process's
+# start time, so that a pid taken again by another process is not this review. It is removed on
+# every exit; one left by a killed process ends with that process.
+LOCK=""
+release_lock() { rm -f -- ${LOCK:+"$LOCK"}; LOCK=""; }
+on_exit() { cleanup_copy; release_lock; }
+take_lock() {
+  local dir="${RUN_LOG_DIR:-$REPO/.claude/logs/runs}/reviews"
+  mkdir -p "$dir" || die 2 "cannot create the review lock directory $dir"
+  LOCK="$dir/codex.$$"
+  trap on_exit EXIT
+  { echo "$$"; ps -o lstart= -p "$$" 2>/dev/null | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'; } > "$LOCK" \
+    || die 2 "cannot write the review lock $LOCK"
+  echo "lock: review lock taken ($(basename "$LOCK"))"
+}
+
 unescape() { printf '%b' "${1//\\/\\0}"; }            # mountinfo octal escapes (\040)
 under() { [ "$2" = / ] || [ "$1" = "$2" ] || case "$1" in "$2"/*) true ;; *) false ;; esac; }
 strip() { if [ "$2" = / ]; then [ "$1" = / ] || printf '%s' "$1"; else printf '%s' "${1#"$2"}"; fi; }
@@ -523,7 +542,7 @@ repo_paths() {
 make_copy() {
   local scratch="$1"
   COPY="$(mktemp -d "${TMPDIR:-/tmp}/fix-issue-review.XXXXXXXX")"; LIST="$(mktemp)"
-  trap cleanup_copy EXIT
+  trap on_exit EXIT
   outside_repo "$COPY"
   case "$COPY/" in "$scratch"/*) die 2 "refused, copy inside the scratch directory: $COPY" ;; esac
   # One listing, checked and then archived as it is.
@@ -582,8 +601,9 @@ cmd_codex() {
   echo "codex: $(codex --version 2>&1 | grep -m1 -E '^codex-cli' || echo 'version unknown')"
   auth_record
   echo "permissions: profile $PROFILE extends :read-only, no --sandbox; denied: $denied"
-  # The guard comes first, so that an edit made while the copy is taken shows in the
-  # comparison after the run.
+  # The lock, then the guard, come first, so that the run guards refuse an edit during the
+  # review and the comparison after the run shows one made while the copy is taken.
+  take_lock
   cmd_guard "$prefix.before"
   make_copy "$(dirname "$prefix")"
   # The schema goes with the copy Codex reads, whatever the plugin's own location.
@@ -602,6 +622,8 @@ cmd_codex() {
 
   cmd_guard "$prefix.after"
   cmd_compare "$prefix.before" "$prefix.after" || wrc=$?
+  release_lock
+  echo "lock: review lock released"
 
   echo "codex: $(grep -m1 -E '^workdir:' "$prefix.stderr" || echo 'workdir: not printed')"
   echo "codex: $(grep -m1 -E '^(sandbox|permissions):' "$prefix.stderr" || echo 'sandbox: not printed')"

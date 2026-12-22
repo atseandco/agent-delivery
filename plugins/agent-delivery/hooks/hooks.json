@@ -4,6 +4,7 @@
       {
         "hooks": [
           { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-bounds.sh\" session-start" },
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-guards.sh\" session-start" },
           { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-record.sh\" session-start", "async": true }
         ]
       }
@@ -12,7 +13,22 @@
       {
         "matcher": "*",
         "hooks": [
-          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-bounds.sh\" pre-tool-use" }
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-bounds.sh\" pre-tool-use" },
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-guards.sh\" pre-tool-use", "timeout": 120, "onFailure": "block" }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-guards.sh\" subagent-start" }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-guards.sh\" subagent-stop" }
         ]
       }
     ],
