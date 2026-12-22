@@ -28,7 +28,10 @@
 # What a guard cannot decide, it refuses, and says why. A shell command can write files or run
 # git in ways no hook can fully read: the Bash guards recognise simple commands, and refuse a
 # command that hides one from them (a substitution, a shell or wrapper given a string, a git
-# alias). An unreadable input or a missing tool exits 2, which refuses the call.
+# alias). One substitution is plain text: a message's value given as $(cat <<'DELIM' ... DELIM),
+# its delimiter quoted (quoted_cat, message_values). A refusal that may come from a message's text
+# says to pass the message through a file. An unreadable input or a missing tool exits 2, which
+# refuses the call.
 
 set -uo pipefail
 export LC_ALL=C GIT_TERMINAL_PROMPT=0
@@ -42,6 +45,7 @@ REVIEW_SCRIPT="$PLUGIN/skills/fix-issue/review.sh"
 REVIEWER="agent-delivery:reviewer"
 SEP=$'\x1e'   # separates simple commands in WORDS
 TGT=$'\x1f'   # marks a redirection's target in WORDS
+DAT=$'\x1c'   # marks a word that holds the text of a quoted here-document, below
 
 fail() { echo "run-guards: $1" >&2; exit 2; }
 deny() {
@@ -106,18 +110,53 @@ read_locks() {
 # ---------------------------------------------------------------------------------------------
 # Bash commands, read as the shell would split them, as far as a hook can
 # ---------------------------------------------------------------------------------------------
-# tokenize <command>: WORDS gets the words, with SEP between simple commands and TGT before the
-# target of a redirection; OPAQUE=1 when the command holds text the shell would run that is not
-# split here (a command or process substitution, an unterminated quote); HEREDOCS gets the
+# quoted_cat <command> <index>: at <index>, the one substitution read as plain text,
+#   $(cat <<'DELIM'      (or <<"DELIM", <<-'DELIM')
+#   ...
+#   DELIM
+#   )
+# The delimiter is quoted, so the shell expands nothing in the body: the substitution gives the
+# body as it is, trailing newlines removed. Sets QC_TEXT to it and QC_END to the index of the
+# closing parenthesis; returns 1 for any other text.
+QC_HEAD='^\$\(cat[[:blank:]]+<<(-?)[[:blank:]]*('"'"'([A-Za-z_][A-Za-z0-9_]*)'"'"'|"([A-Za-z_][A-Za-z0-9_]*)")[[:blank:]]*'$'\n'
+quoted_cat() {
+  local s="$1" i="$2" n=${#1} rest delim strip pos line body="" end
+  rest="${s:i}"
+  [[ "$rest" =~ $QC_HEAD ]] || return 1
+  strip="${BASH_REMATCH[1]}"; delim="${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
+  pos=$((i + ${#BASH_REMATCH[0]}))
+  while [ "$pos" -lt "$n" ]; do
+    rest="${s:pos}"
+    [[ "$rest" == *$'\n'* ]] || return 1
+    line="${rest%%$'\n'*}"; end=$((pos + ${#line} + 1))
+    [ -n "$strip" ] && line="${line#"${line%%[!$'\t']*}"}"
+    if [ "$line" = "$delim" ]; then
+      while [[ "${s:end:1}" == [\ $'\t'$'\n'] ]]; do end=$((end+1)); done
+      [ "${s:end:1}" = ")" ] || return 1
+      while [[ "$body" == *$'\n' ]]; do body="${body%$'\n'}"; done
+      QC_TEXT="$body"; QC_END=$end
+      return 0
+    fi
+    body+="$line"$'\n'; pos=$end
+  done
+  return 1
+}
+
+# tokenize <command>: WORDS gets the words, with SEP between simple commands, TGT before the
+# target of a redirection and DAT before a word that holds a quoted here-document's text
+# (quoted_cat); OPAQUE=1 when the command holds text the shell would run that is not split here
+# (any other command or process substitution, an unterminated quote); HEREDOCS gets the
 # here-documents' text.
 tokenize() {
-  local s="$1" n=${#1} i=0 c nx w="" inw=0 q="" target=0 hd_pending="" hd_strip=0 line rest pos body
+  local s="$1" n=${#1} i=0 c nx w="" inw=0 q="" target=0 data=0 hd_pending="" hd_strip=0 line rest pos body
   WORDS=(); OPAQUE=0; HEREDOCS=""
   flush() {
     if [ "$inw" -eq 1 ]; then
-      if [ "$target" -eq 1 ]; then WORDS+=("$TGT$w"); target=0; else WORDS+=("$w"); fi
+      if [ "$target" -eq 1 ]; then WORDS+=("$TGT$w"); target=0; [ "$data" -eq 1 ] && OPAQUE=1
+      elif [ "$data" -eq 1 ]; then WORDS+=("$DAT$w")
+      else WORDS+=("$w"); fi
     fi
-    w=""; inw=0
+    w=""; inw=0; data=0
   }
   sep() { flush; [ "${#WORDS[@]}" -gt 0 ] && [ "${WORDS[-1]}" != "$SEP" ] && WORDS+=("$SEP"); return 0; }
   while [ "$i" -lt "$n" ]; do
@@ -127,6 +166,8 @@ tokenize() {
     elif [ "$q" = '"' ]; then
       if [ "$c" = '"' ]; then q=""
       elif [ "$c" = '\' ] && [[ "$nx" == [\"\\\$\`] ]]; then w+="$nx"; i=$((i+1))
+      elif [ "$c" = '$' ] && [ "$nx" = "(" ] && quoted_cat "$s" "$i"; then
+        w+="$QC_TEXT"; data=1; i=$QC_END
       else
         if [ "$c" = '`' ] || { [ "$c" = '$' ] && [ "$nx" = "(" ]; }; then OPAQUE=1; fi
         w+="$c"
@@ -247,6 +288,26 @@ git_dir() {
   printf '%s' "$base"
 }
 
+# message_values: in SEG, the indexes of the words that are a message's text, " i j ", in MSGV:
+# the value of -m or --message of git commit, tag, merge or notes, and of --body, -b, --title or
+# -t of gh. Such a word is data, never run: the word checks below leave it out, and it is the
+# only place a quoted here-document's text is read as plain text. MSG_HINT=1 when there is one.
+message_values() {
+  local k opts=""
+  MSGV=" "
+  parse_git
+  if [ "$GIT_AT" -ge 0 ]; then
+    case "$GIT_SUB" in commit|tag|merge|notes) opts=" -m --message " ;; esac
+  elif [ "$PROG" = gh ]; then
+    opts=" --body -b --title -t "
+  fi
+  [ -n "$opts" ] || return 0
+  for ((k = 1; k < ${#SEG[@]}; k++)); do
+    if [[ "$opts" == *" ${SEG[k-1]} "* ]]; then MSGV+="$k "; MSG_HINT=1; fi
+  done
+}
+MSG_FILE="If that text is a message, write it to a file in the scratch directory and pass the file instead (git commit -F <file>, gh pr create --body-file <file>): a retry, not a stop."
+
 RUNNERS=' bash sh zsh dash ksh fish eval source . xargs env command exec nohup time timeout nice ionice stdbuf sudo doas watch ssh parallel find '
 MAY_PUSH='(^|[^[:alnum:]_.-])git[^[:alnum:]_.-](.*[^[:alnum:]_-])?push([^[:alnum:]_-]|$)'
 
@@ -300,7 +361,7 @@ check_config_args() { # GIT_ARGS of git config that touch hooksPath or an includ
 }
 
 guard_hooks_bash() {
-  local k w low config_read
+  local k w x low config_read
   for ((k = 0; k < NSEG; k++)); do
     seg "$k"; parse_git
     config_read=0
@@ -323,8 +384,10 @@ guard_hooks_bash() {
         config) check_config_args; config_read=1 ;;
       esac
     fi
-    for w in "${SEG[@]}"; do
-      low="${w,,}"
+    message_values
+    for ((x = 0; x < ${#SEG[@]}; x++)); do
+      [[ "$MSGV" == *" $x "* ]] && continue
+      w="${SEG[x]}"; low="${w,,}"
       case "$low" in
         *hookspath*) [ "$config_read" -eq 1 ] || deny "Git hooks. The command names core.hooksPath (\`${w#"$TGT"}\`) outside a read through \`git config\`. $HOOKS_WHY." ;;
       esac
@@ -343,7 +406,7 @@ guard_hooks_bash() {
   if [ "$RUNS_TEXT" -eq 1 ] || [ "$OPAQUE" -eq 1 ]; then
     local text="${CMD,,}"$'\n'"${HEREDOCS,,}"
     [[ "$text" == *--no-veri* || "$text" == *hookspath* ]] \
-      && deny "Git hooks. The command runs text this guard cannot read as git commands, and that text names --no-verify or core.hooksPath. $HOOKS_WHY."
+      && deny "Git hooks. The command runs text this guard cannot read as git commands (a shell, a wrapper or a substitution), and that text names --no-verify or core.hooksPath. $HOOKS_WHY.${MSG_HINT:+ $MSG_FILE}"
   fi
 }
 
@@ -362,7 +425,7 @@ guard_push() {
   # A shell, a wrapper or a substitution may run git push from text that is not split here.
   if [ "$RUNS_TEXT" -eq 1 ] || [ "$OPAQUE" -eq 1 ]; then
     local text="$CMD"$'\n'"$HEREDOCS"
-    [[ "$text" =~ $MAY_PUSH ]] && push_undecided "The command runs text through a shell, a wrapper or a substitution, and that text holds git and push"
+    [[ "$text" =~ $MAY_PUSH ]] && deny "push. The command runs text through a shell, a wrapper or a substitution, and that text holds git and push, so this guard cannot tell what is pushed.${MSG_HINT:+ $MSG_FILE} Otherwise: $PUSH_ALONE"
   fi
   [ "$found" -ge 0 ] || return 0
   [ "$NSEG" -eq 1 ] || push_undecided "\`git push\` is chained with other commands"
@@ -501,10 +564,15 @@ fi
 if [ "$tool" = Bash ]; then
   CMD="$(jq -r '.tool_input.command // empty' <<<"$input")"
   tokenize "$CMD"; split_segments
-  RUNS_TEXT=0
+  RUNS_TEXT=0; MSG_HINT=""
   for ((k = 0; k < NSEG; k++)); do
-    seg "$k"; parse_git
+    seg "$k"; message_values
     [ -n "$PROG" ] && [[ "$RUNNERS" == *" $PROG "* ]] && RUNS_TEXT=1
+    # A quoted here-document's text is plain text only as a message's value; anywhere else it
+    # may be run, as any other substitution.
+    for ((x = 0; x < ${#SEG[@]}; x++)); do
+      [[ "${SEG[x]}" == "$DAT"* ]] && ! [[ "$MSGV" == *" $x "* ]] && OPAQUE=1
+    done
   done
   guard_hooks_bash
 fi

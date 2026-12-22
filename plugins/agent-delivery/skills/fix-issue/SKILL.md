@@ -305,9 +305,13 @@ begins "Run guard:", what a run must not do:
   `GIT_CONFIG_*` variable, a change under `.git/`. Fix what a hook reports instead.
 
 What a guard cannot read with certainty, it refuses: run the command alone, plainly, with no
-alias, wrapper, substitution or shell given a string. Never look for another way to run a
-refused command, nor change a hook or a lock to get past one; if the refusal is wrong, stop
-and say so.
+alias, wrapper, substitution or shell given a string. A message (`git commit -m`, `gh pr create
+--body`) given as `"$(cat <<'EOF' ... EOF)"`, its delimiter quoted, is plain text to the guards;
+any other substitution in it is not. When a refusal's reason says that the refused text may be a
+message, it is a retry, not a stop: write the message to a file in the scratch directory and run
+the same command with the file (`git commit -F <file>`, `gh pr create --body-file <file>`).
+Never look for another way to run a refused command, nor change a hook or a lock to get past one;
+if any other refusal is wrong, stop and say so.
 
 ## Agreement review (steps 2 and 7)
 
