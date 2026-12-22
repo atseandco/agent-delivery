@@ -52,7 +52,7 @@ check() { # <command> <script> <its usage error>
 check agent-delivery-review review.sh \
   'review.sh: usage: review.sh scan|guard|compare|mark|check|ids|obligations|pending|idsfile|noids|decide|codex|ask|validate ...'
 check agent-delivery-profile profile.sh \
-  'profile: usage: profile.sh check | files | get <key> | patterns | verify | regex <glob>'
+  'profile: usage: profile.sh check | files | get <key> | patterns | verify [<ref>] | regex <glob>'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -21,9 +21,13 @@ designer's answer in its place.
   `structural`, plus one repeat of a refused output for each call.
 - `local`: a choice that touches one place and is easy to undo. `structural`: anything else.
 
-Below, `S=${CLAUDE_PLUGIN_ROOT}/skills/design/design.sh`, run from the repository root, and `<dir>` is
-the design's directory, outside the repository: a new directory in the session's scratchpad if one is
-given, otherwise under `mktemp -d`. Name it in the conversation. `design.sh`'s header describes every
+Each snippet below that runs one of the plugin's scripts is one complete command: the script's full
+path, no variable, no `cd`, no operator. Run it from the repository root as it is written, on one line,
+alone in its Bash call; only fill in each `<...>`, and keep or leave out each `[...]`. Never put the path
+in a variable, chain two commands, pipe or redirect: the run guards refuse what they cannot read.
+
+`<dir>` is the design's directory, outside the repository: a new directory in the session's scratchpad
+if one is given, otherwise under `mktemp -d`. Name it in the conversation. `design.sh`'s header describes every
 command and exit code; `design.test.sh` tests them.
 
 ## 1. Brief
@@ -49,7 +53,7 @@ If the sources do not say what must be true at the end, or give only a wish that
 ask the maintainer now, before any model call. Never write it for them.
 
 ```bash
-$S brief <dir> <local|structural> <brief.md> [<issue number>]
+${CLAUDE_PLUGIN_ROOT}/skills/design/design.sh brief <dir> <local|structural> <brief.md> [<issue number>]
 ```
 
 Exit `10`: the brief lacks what the line names; find it in the sources or ask the maintainer.
@@ -60,18 +64,26 @@ Claude's, then Codex's. Neither prompt says that there is another.
 
 A call to the Claude designer is always these three steps, `<call>` being `answer` here:
 
-1. `$S prepare <dir> <call>`. It prints `input:` and `output:`.
+1. Prepare its input. It prints `input:` and `output:`:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/design/design.sh prepare <dir> <call>
+   ```
+
 2. Start a new `agent-delivery:designer` subagent, never one that already answered, with this prompt
    and nothing else: "Your input is the file `<input>`. Read all of it, in order, with as many Read
    calls as it takes, before you answer."
-3. Write its final message, verbatim, to `<output>`, then
-   `$S accept <dir> <call> --model <id> --tokens <n> --seconds <n>`, with the values Claude Code
-   reports for the subagent; leave out an option whose value it does not report, never estimate it.
+3. Write its final message, verbatim, to `<output>`, then run this, with the values Claude Code
+   reports for the subagent; leave out an option whose value it does not report, never estimate it:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/design/design.sh accept <dir> <call> [--model <id>] [--tokens <n>] [--seconds <n>]
+   ```
 
 A call to Codex is one command, run in the background (it can outlast the Bash tool's time limit):
 
 ```bash
-$S codex <dir> answer
+${CLAUDE_PLUGIN_ROOT}/skills/design/design.sh codex <dir> answer
 ```
 
 While it runs, the plugin's run guards refuse edits of the work tree and most commands: wait for it.
@@ -86,7 +98,7 @@ its source (a path relative to the repository root, a URL, or the command and it
 no preference between the answers. When no fact can change a choice, say so in the file.
 
 ```bash
-$S facts <dir> <facts.md>
+${CLAUDE_PLUGIN_ROOT}/skills/design/design.sh facts <dir> <facts.md>
 ```
 
 ## 4. One proposal
@@ -95,19 +107,34 @@ The Claude designer's three steps (section 2), with a new subagent and the call 
 
 ## 5. Codex's verdict
 
-`$S codex <dir> verdict`, in the background. The script gives Codex the sha256 of the proposal and
+In the background:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/design/design.sh codex <dir> verdict
+```
+
+The script gives Codex the sha256 of the proposal and
 refuses a verdict that carries another one. Its last line says what comes next: `revision` or `record`.
 
 ## 6. One revision, at level structural and only when a choice fails
 
 When the script says `revision`: the Claude designer's three steps with a new subagent and the call
-`revision`, then `$S codex <dir> last-verdict`, in the background.
+`revision`, then, in the background:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/design/design.sh codex <dir> last-verdict
+```
 
 ## 7. Record
 
 ```bash
-$S record <dir>
-$S post <dir>
+${CLAUDE_PLUGIN_ROOT}/skills/design/design.sh record <dir>
+```
+
+Then:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/design/design.sh post <dir>
 ```
 
 `record` computes the outcome of each choice and writes the whole record, `<dir>/record.md`. `post`

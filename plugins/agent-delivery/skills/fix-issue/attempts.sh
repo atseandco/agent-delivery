@@ -4,9 +4,10 @@
 #
 #   - a pull request of this repository, closed without merge, whose body closes the issue
 #     (Close, Closes, Closed, Fix, Fixes, Fixed, Resolve, Resolves, Resolved #<issue>);
-#   - a declared stop on the issue (declare-stop.sh), whatever its reason except "attempts"
-#     and "reviewer-unavailable": a reviewer that could not run is a fault of the tooling,
-#     not of the run (issue #445);
+#   - a declared stop on the issue (declare-stop.sh), whatever its reason except "attempts",
+#     "reviewer-unavailable" and "setup": a reviewer that could not run is a fault of the
+#     tooling (issue #445), a missing profile or file one of the repository (issue #17), and
+#     neither is one of the run;
 #   - a declared stop with reason "main-moved", beyond the first
 #     main_moved_free_stops_per_issue of them: a rebase conflict at step 9 comes from merges
 #     by others, not from the run, but an issue must not be relaunched without end on it

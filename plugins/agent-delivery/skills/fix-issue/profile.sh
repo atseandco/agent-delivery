@@ -9,10 +9,13 @@
 #   profile.sh files            checks that every file the skill reads exists in the work tree:
 #                               .github/pull_request_template.md, AGENTS.md, CLAUDE.md, the
 #                               decisions index, the issues convention and each verification
-#                               instructions file; names each missing one (issue #9)
+#                               instructions file; names each missing one (issue #9), and each
+#                               heading the skill relies on that the template lacks (issue #17):
+#                               "## Verification", "## Review", "## Closing"
 #   profile.sh get <key>        prints a value (a dotted path): a string raw, anything else JSON
 #   profile.sh patterns         prints the protected-path table, "<class> <glob>" per line
-#   profile.sh verify           reads changed paths on stdin, prints each verification rule
+#   profile.sh verify [<ref>]   reads changed paths on stdin, or with <ref> takes those of
+#                               `git diff --name-only <ref>`; prints each verification rule
 #                               they trigger, one JSON object per line, in the profile's order
 #   profile.sh regex <glob>     prints the anchored ERE of a glob, as the other commands match it
 #
@@ -133,7 +136,14 @@ case "${1:-}" in
       if [ ! -f "$top/$f" ]; then echo "files: missing $f" >&2; missing=$((missing + 1)); fi
     done < <(jq -r '[".github/pull_request_template.md", "AGENTS.md", "CLAUDE.md", .decisions_index, .issues.convention,
                      (.verification[] | .instructions // empty)] | unique[]' "$PROFILE")
-    [ "$missing" -eq 0 ] || die 3 "$missing file(s) the skill reads missing from $top; stop for the maintainer"
+    template=".github/pull_request_template.md"
+    if [ -f "$top/$template" ]; then
+      for h in "## Verification" "## Review" "## Closing"; do
+        grep -qE "^$h[[:space:]]*\$" -- "$top/$template" \
+          || { echo "files: missing heading \"$h\" in $template" >&2; missing=$((missing + 1)); }
+      done
+    fi
+    [ "$missing" -eq 0 ] || die 3 "$missing file(s) or heading(s) the skill relies on missing from $top; stop for the maintainer"
     echo "files: present ($top)" ;;
   get)
     [ $# -eq 2 ] || die 2 "usage: profile.sh get <key>"
@@ -143,8 +153,12 @@ case "${1:-}" in
   patterns)
     load; jq -r '.protected_paths[] | .class as $c | .patterns[] | "\($c) \(.)"' "$PROFILE" ;;
   verify)
+    [ $# -le 2 ] || die 2 "usage: profile.sh verify [<ref>]"
     load
-    changed="$(cat)"
+    if [ $# -eq 2 ]; then
+      git rev-parse -q --verify --end-of-options "$2^{commit}" > /dev/null 2>&1 || die 2 "no such commit: $2"
+      changed="$(git diff --name-only "$2" --)" || die 2 "cannot list the paths changed since $2"
+    else changed="$(cat)"; fi
     n="$(jq '.verification | length' "$PROFILE")"
     for ((i = 0; i < n; i++)); do
       hit=0
@@ -160,5 +174,5 @@ case "${1:-}" in
   regex)
     [ $# -eq 2 ] || die 2 "usage: profile.sh regex <glob>"
     to_regex "$2"; echo ;;
-  *) die 2 "usage: profile.sh check | files | get <key> | patterns | verify | regex <glob>" ;;
+  *) die 2 "usage: profile.sh check | files | get <key> | patterns | verify [<ref>] | regex <glob>" ;;
 esac

@@ -11,6 +11,13 @@ Work on GitHub issue $ARGUMENTS, from reading it to opening its pull request.
 One issue, one branch, one pull request. Anything you find that the issue does not
 list is a separate issue: report it, do not fix it here.
 
+Each snippet below that runs one of the plugin's scripts is one complete command: the script's
+full path, no variable, no `cd`, no operator. Run it from the repository root as it is written, on
+one line, alone in its Bash call; only fill in each `<...>`, and keep or leave out each `[...]`.
+Never put the path in a variable, chain two commands, pipe or redirect: during a review the run
+guards refuse all of it (Guards of a run, below). For the same reason, a text given as an argument
+holds no double quote, backtick, `;`, `&`, `|`, `<`, `>` or `$(`.
+
 ## 1. Read the issue
 
 First check the repository profile, `.claude/agent-profile.json` at the root of the work
@@ -21,20 +28,36 @@ index and issues convention apply, how to verify a change, and the run's bounds:
 ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh check
 ```
 
-Exit `3`: the profile is missing or invalid, and the output names each key at fault; stop
-for the maintainer, who fixes the profile in an issue he approves (ADR-ORG-009). Below,
-`profile.sh get <key>` reads one value.
+Exit `3`: the profile is missing or invalid, and the output names each key at fault. This is a
+missing setup, declared below. When the profile's bounds cannot be read, the plugin's hook refuses
+this command too: its reason names the profile, and the declared stop is the only command it lets
+through.
+
+`${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh get <key>` reads one value of the profile.
 
 Then check that every file this skill reads exists in the work tree: the pull request
-template, `AGENTS.md`, `CLAUDE.md`, the decisions index, the issues convention and each
-verification rule's instructions file:
+template, with the headings `## Verification`, `## Review` and `## Closing`, `AGENTS.md`,
+`CLAUDE.md`, the decisions index, the issues convention and each verification rule's
+instructions file:
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh files
 ```
 
-Exit `3`: each missing file is named on a line `files: missing <path>`; declare the stop with
-reason `failure`, naming those files, and stop for the maintainer.
+Exit `3`: each missing file is named on a line `files: missing <path>`, and each missing heading on
+a line `files: missing heading "<heading>" in <path>`.
+
+After an exit `3` of either command, declare the stop with reason `setup`, which is not counted as
+an attempt, and stop for the maintainer:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/declare-stop.sh $ARGUMENTS setup - - "step 1, <what is missing or invalid>, the maintainer fixes the repository, not the run"
+```
+
+Never create or repair any of it in the run: the maintainer does it in an issue they approve
+(ADR-ORG-009). The plugin's README gives the required files and a reference template.
+
+Once both pass, read the issue:
 
 ```bash
 gh issue view $ARGUMENTS
@@ -71,7 +94,7 @@ Then read the checks of the designs the issue implements, into the scratch direc
 `/agent-delivery:design`):
 
 ```bash
-${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/design-checks.sh $ARGUMENTS > <dir>/design-checks.json
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/design-checks.sh $ARGUMENTS --out <dir>/design-checks.json
 ```
 
 An issue names a design record and the checks it implements on a line of its body, one line
@@ -85,20 +108,23 @@ Implements design: <record>, checks <V1, V2 ...>
 details, or the path of a tracked file of the work tree that holds the record; for example
 `Implements design: docs/decisions/limits.md, checks V1, V3`. Exit `1`: there is no such line;
 go on without anything of what follows about designs. Exit `0`: these checks are obligations
-of this step; the plan says how each is met, and below, every `$R obligations` command ends with
-`--design <dir>/design-checks.json`. Exit `3` (a malformed line, an author who is neither the
+of this step; the plan says how each is met, and below, every `review.sh obligations`
+command ends with `--design <dir>/design-checks.json`. Exit `3` (a malformed line, an author who is neither the
 maintainer nor the agent, a record or a check that is not there) or `2`: declare the stop with
 reason `failure`, with the line printed, and stop for the maintainer. Never copy a check by hand.
 `design-checks.test.sh` tests the script.
 
 If the diff can be described in one sentence, skip the rest of this step and say so; with
 design checks, write the obligations all the same:
-`$R obligations --design <dir>/design-checks.json > <dir>/obligations.json`.
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh obligations --design <dir>/design-checks.json --out <dir>/obligations.json
+```
 
 Otherwise - the approach is uncertain, the change spans several files, or the code is
 unfamiliar - write a short plan in the conversation, never in a repository file: the
 files to touch, the order of work, the tests, and the decisions in the decisions index
-(`profile.sh get decisions_index`) that bear on the change.
+(`${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh get decisions_index`) that bear on the change.
 
 Then run the agreement review (below) on the plan, against the issue and the decisions
 index. The plan reaches the reviewers through a scratch file outside the repository.
@@ -109,7 +135,7 @@ Before creating the branch or stopping, whatever the decision, post the plan on 
 so that a later attempt starts from it. Write to the scratch directory a file with three
 sections, each heading on its own line: `## Plan` (the plan as last given to the
 reviewers), `## Obligations` (the
-`$R obligations` output, or `none`) and `## Ledger` (the step's ledger, The ledger below).
+content of `<dir>/obligations.json`, or `none`) and `## Ledger` (the step's ledger, The ledger below).
 Then:
 
 ```bash
@@ -121,7 +147,7 @@ the repository root replaced by `.`, and post once more. Refused again, or exit 
 so in the conversation and in the declared stop if there is one; that alone does not stop
 the run. `run-plan.test.sh` tests the script.
 
-Keep the plan's verification obligations (`$R obligations`, Deciding), the design's checks
+Keep the plan's verification obligations (`<dir>/obligations.json`, Deciding), the design's checks
 included: step 7 checks each of them.
 
 ## 3. Create the branch
@@ -131,8 +157,8 @@ changing any file, named as the root `CLAUDE.md` prescribes.
 
 ## 4. Change only what the issue lists
 
-Check the decisions index (`profile.sh get decisions_index`) for decisions that bear on
-the change. Never settle an open decision as a side effect: if the change appears to
+Check the decisions index (`${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh get decisions_index`)
+for decisions that bear on the change. Never settle an open decision as a side effect: if the change appears to
 require one, stop and say so.
 
 ## 5. Cover the change with tests
@@ -151,10 +177,10 @@ suites waiting for the machine's Docker lock. Step 6 runs the full commands.
 Find the verification rules the change triggers, from the paths it changes:
 
 ```bash
-git diff --name-only main | ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh verify
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh verify main
 ```
 
-Each line is one rule. A rule with `instructions` names a file: read it and run the build
+Each line is one rule that the paths of `git diff --name-only main` trigger. A rule with `instructions` names a file: read it and run the build
 and test commands it gives; if the file does not exist, stop and say so. A rule with
 `commands` lists the commands to run, in order, from the repository root. A path that no
 rule covers is verified by the checks named in the issue's Proof.
@@ -233,9 +259,21 @@ below.` followed by one line per open finding: its identifier, title, evidence a
 criterion that resolves it. Never mark it ready for review: that is the maintainer's.
 Its title is the commit subject. Its body follows `.github/pull_request_template.md`;
 "Verification" states only what was run or observed in this session, and carries the
-report of step 10, so that the maintainer reviews without re-running anything; "Review"
-keeps its box unticked, since it is the maintainer's to tick once they have read the full
-diff; "Closing" ends with `Closes #$ARGUMENTS`.
+report of step 10, so that the maintainer reviews without re-running anything; "To weigh before
+merging" is described below; "Review" keeps its box unticked, since it is the maintainer's to
+tick once they have read the full diff; "Closing" ends with `Closes #$ARGUMENTS`.
+
+"To weigh before merging" is what the maintainer reads to decide, in ten lines at most:
+
+- the findings left unresolved and the trade-offs accepted;
+- the impact: who or what behaves differently once it is merged;
+- how to go back, when reverting the commit is not enough (data, a published version, a setting);
+- what only the maintainer can do or observe.
+
+Leave out a point that has nothing to say, and write `Nothing.` when none has. Details stay in
+"Verification". When the product's template has no `## To weigh before merging`, write it all the
+same, as `### To weigh before merging`, the last part of "Summary", or before the template's first
+heading when it has no "Summary" either: a template that lacks it never stops a run.
 
 To change a pull request's title or body afterwards, the draft's arbitration included,
 use the REST API, never `gh pr edit`, which an agent's token can be refused (issue #371 of
@@ -298,16 +336,17 @@ hook, to get past a bound. Nothing here reads the status line.
   (One cycle, step 4).
 
 Every stop before the pull request is opened, whatever its cause, is declared on the
-issue, so that it counts as an attempt, unless its reason is `reviewer-unavailable`, or
-`main-moved` within its own bound:
+issue, so that it counts as an attempt, unless its reason is `setup` or `reviewer-unavailable`,
+or `main-moved` within its own bound:
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/declare-stop.sh <issue> <reason> <value> <limit> "<what was done>"
 ```
 
-`<reason>` is `attempts`, `duration` or `codex-review` for a bound; `reviewer-unavailable`
-for `review.sh` exit `6` or `7` (One cycle, item 4), the only stop that is not counted as
-an attempt besides `attempts` itself; `main-moved` for the rebase of step 9 stopped on a
+`<reason>` is `attempts`, `duration` or `codex-review` for a bound; `setup` for a profile or a
+required file that step 1 found missing or invalid; `reviewer-unavailable` for `review.sh`
+exit `6` or `7` (One cycle, item 4); these two and `attempts` itself are never counted as an
+attempt; `main-moved` for the rebase of step 9 stopped on a
 conflict, which counts as an attempt only beyond `main_moved_free_stops_per_issue` in
 the repository profile (issue #465); `review` for the review cap, a disagreement or a
 reviewer that did not come back; `decision` for an open decision or a question only the
@@ -356,7 +395,7 @@ The reviewers:
 - the second reviewer, Codex, run only through `review.sh codex`.
 
 `review.sh` (next to this file) holds the mechanical checks, and `review.test.sh` tests
-them; below, `R=${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh`, run from the repository root.
+them.
 
 ### Scratch directory
 
@@ -386,20 +425,24 @@ A cycle is one evaluation by each reviewer. A step has at most two cycles.
    ```
 
    then, in step 7, the verification obligations of step 2, each under its identifier
-   (`O1`, `O2` ...: `$R obligations` output), with its criterion: all of them in the first
-   cycle; in the second, only those that reviewer did not resolve in the first, as
-   `$R pending <dir>/obligations.json <dir>/<step>-c1-<reviewer>.json` lists them (`invalid`
-   in place of an output that `check` refused). One it resolved is not asked again, and a
+   (`O1`, `O2` ...: `<dir>/obligations.json`), with its criterion: all of them in the first
+   cycle; in the second, only those that reviewer did not resolve in the first, as this
+   command lists them (`invalid` in place of an output that `check` refused):
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh pending <dir>/obligations.json <dir>/<step>-c1-<reviewer>.json
+   ```
+
+   One it resolved is not asked again, and a
    revision that breaks it is a regression (ADR-ORG-011). Then, from the second cycle on,
-   that reviewer's own earlier blocking findings, each under the identifier `$R ids` gives
+   that reviewer's own earlier blocking findings, each under the identifier `review.sh ids` gives
    it (`C` for the `reviewer` subagent, `X` for the second reviewer), with what the author
    changed for it. Before either reviewer runs, write each reviewer's identifiers file
-   with `$R idsfile`, never by hand (issue #445), `C` for the `reviewer` subagent and `X`
+   with `review.sh idsfile`, never by hand (issue #445), `C` for the `reviewer` subagent and `X`
    for the second reviewer:
 
    ```bash
-   $R idsfile <dir>/<step>-c<n>-<reviewer>.ids <C|X> \
-     [--obligations <dir>/obligations.json] [--previous <dir>/<step>-c1-<reviewer>.json]
+   ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh idsfile <dir>/<step>-c<n>-<reviewer>.ids <C|X> [--obligations <dir>/obligations.json] [--previous <dir>/<step>-c1-<reviewer>.json]
    ```
 
    with `--obligations` in step 7 only, `--previous` in the second cycle only (`invalid` in
@@ -413,16 +456,21 @@ A cycle is one evaluation by each reviewer. A step has at most two cycles.
    `O<n>`): what the author changed for each finding goes only in that reviewer's own
    section of its input, under its identifier, so that no reviewer is led to answer an
    identifier its input did not list (issue #422). In step 2, before building the inputs of
-   a cycle, run `$R noids <plan file>` on the plan as it will be given. Exit `10` names the
-   identifiers and their lines: rebuild the plan without them, and run it again. In step 7,
-   write none into the diff (a comment, a test name, a message); `noids` is not run on
+   a cycle, run this on the plan as it will be given:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh noids <plan file>
+   ```
+
+   Exit `10` names the identifiers and their lines: rebuild the plan without them, and run it
+   again. In step 7, write none into the diff (a comment, a test name, a message); `noids` is not run on
    `git diff main`, whose code may hold such a word for its own reasons.
 
    Once an input is complete, and before either reviewer runs, mark it, then change it no
    more (ADR-ORG-013):
 
    ```bash
-   $R mark <dir>/<step>-c<n>-<reviewer>.in
+   ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh mark <dir>/<step>-c<n>-<reviewer>.in
    ```
 
    It inserts random read markers, each on a line of its own, through the input and at its
@@ -431,19 +479,38 @@ A cycle is one evaluation by each reviewer. A step has at most two cycles.
    (`2` otherwise): an input to change, as after the scan's exit `9`, is rebuilt from the
    start, its markers file removed, and marked again.
 2. The `reviewer` subagent:
-   - `$R guard <dir>/<step>-c<n>-claude.before`;
+   - record the work tree:
+
+     ```bash
+     ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh guard <dir>/<step>-c<n>-claude.before
+     ```
+
    - delegate to the `agent-delivery:reviewer` subagent with this prompt, whatever the input's size, and
      nothing else: "Review the input in the file `<dir>/<step>-c<n>-claude.in`. Read all of
      it, in order, with as many Read calls as it takes, before you review." Never paste the
      input into the prompt (ADR-ORG-013);
    - write its final message, verbatim, to `<dir>/<step>-c<n>-claude.json`;
-   - `$R guard <dir>/<step>-c<n>-claude.after`, then
-     `$R compare <dir>/<step>-c<n>-claude.before <dir>/<step>-c<n>-claude.after`;
-   - `$R check <dir>/<step>-c<n>-claude.json <dir>/<step>-c<n>-claude.ids --markers
-     <dir>/<step>-c<n>-claude.in.markers`.
+   - record the work tree again, compare, then check the output, one command after the other:
+
+     ```bash
+     ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh guard <dir>/<step>-c<n>-claude.after
+     ```
+
+     ```bash
+     ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh compare <dir>/<step>-c<n>-claude.before <dir>/<step>-c<n>-claude.after
+     ```
+
+     ```bash
+     ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh check <dir>/<step>-c<n>-claude.json <dir>/<step>-c<n>-claude.ids --markers <dir>/<step>-c<n>-claude.in.markers
+     ```
+
 3. The second reviewer:
-   `$R codex <dir>/<step>-c<n>-codex.in <dir>/<step>-c<n>-codex.json <dir>/<step>-c<n>-codex
-   <dir>/<step>-c<n>-codex.ids`. It scans the input for secret-shaped values before
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh codex <dir>/<step>-c<n>-codex.in <dir>/<step>-c<n>-codex.json <dir>/<step>-c<n>-codex <dir>/<step>-c<n>-codex.ids
+   ```
+
+   It scans the input for secret-shaped values before
    anything reaches Codex; copies every file
    git does not ignore (tracked and untracked) into its own `mktemp -d`, outside the
    repository and the scratch directory, and refuses (`2`) when that copy would hold a
@@ -484,11 +551,11 @@ A cycle is one evaluation by each reviewer. A step has at most two cycles.
 ### The ledger
 
 Keep a ledger in the scratch directory, per step. Each blocking finding has the identifier
-`$R ids` gives it from its first-cycle output: `C1`, `C2` ... for the `reviewer` subagent,
+`review.sh ids` gives it from its first-cycle output: `C1`, `C2` ... for the `reviewer` subagent,
 `X1`, `X2` ... for the second reviewer; a point both raised keeps both identifiers, is
 revised once, and goes back to each reviewer under its own. For each record its origin,
 priority, basis, the author's change and its resolution per cycle. Record the obligations
-of step 2 under their identifiers (`$R obligations`), every non-blocking finding and what
+of step 2 under their identifiers (`<dir>/obligations.json`), every non-blocking finding and what
 was done with it, and each cycle's `decide` output.
 
 ### Deciding
@@ -496,8 +563,7 @@ was done with it, and each cycle's `decide` output.
 After each cycle, run, with `invalid` in place of an output that `check` refused:
 
 ```bash
-$R decide <plan|diff> <cycle> <dir>/<step>-c<n>-claude.json <dir>/<step>-c<n>-codex.json \
-  [<dir>/<step>-c<n>-claude.ids <dir>/<step>-c<n>-codex.ids]
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh decide <plan|diff> <cycle> <dir>/<step>-c<n>-claude.json <dir>/<step>-c<n>-codex.json [<dir>/<step>-c<n>-claude.ids <dir>/<step>-c<n>-codex.ids]
 ```
 
 and apply its first line; the lines after it give the reasons, and `obligations: <n>`
@@ -506,12 +572,22 @@ cycle: `decide` reads from them the priority of an identifier a reviewer left un
 without them, any unresolved identifier stops.
 
 - `continue`: the step goes on. In step 2, write the obligations of both cycles' outputs
-  that passed `check` with `$R obligations <outputs...> > <dir>/obligations.json`: step 7's
-  inputs list them. When `decide` printed `carried:` lines (step 2, second cycle;
+  that passed `check`, which step 7's inputs list:
+
+  ```bash
+  ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh obligations <outputs...> --out <dir>/obligations.json
+  ```
+
+  When `decide` printed `carried:` lines (step 2, second cycle;
   ADR-ORG-012), revise the plan to meet each carried P1's recommendation, record the change
-  in the ledger, and write the obligations with
-  `$R obligations <outputs...> --carry <dir>/<step>-c2-claude.json <dir>/<step>-c2-codex.json`
-  (each that passed `check`): each carried P1 becomes an obligation with `"origin": "plan-c2"`,
+  in the ledger, and write the obligations with this command instead (each output that passed
+  `check`):
+
+  ```bash
+  ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh obligations <outputs...> --carry <dir>/<step>-c2-claude.json <dir>/<step>-c2-codex.json --out <dir>/obligations.json
+  ```
+
+  Each carried P1 becomes an obligation with `"origin": "plan-c2"`,
   verified in step 7 like the others. This is not a third review of the plan. With design checks
   (step 2), either command ends with `--design <dir>/design-checks.json`: each check becomes an
   obligation numbered after the others, with its criterion and an `"origin"` that names the design.

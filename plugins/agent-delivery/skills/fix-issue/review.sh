@@ -44,6 +44,8 @@
 #   review.sh obligations ... --design <design-checks.json>
 #       also the checks of the design records the issue implements, as design-checks.sh printed
 #       them (issue #11), numbered last, each with its criterion and origin.
+#   review.sh obligations ... --out <file>
+#       writes the array to <file>, outside the repository, instead of stdout (issue #17).
 #   review.sh noids   <file>...                0 none, 10 a finding identifier found
 #       a plan (or breakdown file) given to the reviewers names no finding identifier, C<n>,
 #       X<n> or O<n> as a whole word (issue #422); each one found is named with its lines.
@@ -281,10 +283,16 @@ cmd_ids() {
 
 # The obligations step 2 hands to step 7, from every step-2 output that passed check.
 cmd_obligations() {
-  local f into=plain obl='[]' car='[]' des='[]'
+  local f into=plain obl='[]' car='[]' des='[]' to=""
   local -a plain=() carried=() design=()
-  for f in "$@"; do
-    case "$f" in --carry) into=carried; continue ;; --design) into=design; continue ;; esac
+  while [ $# -gt 0 ]; do
+    f="$1"; shift
+    case "$f" in
+      --carry) into=carried; continue ;;
+      --design) into=design; continue ;;
+      --out) [ $# -ge 1 ] || die 2 "--out needs a file"
+             to="$(abs "$1")"; shift; outside_repo "$to"; continue ;;
+    esac
     [ -f "$f" ] || die 2 "no such output: $f"
     case "$into" in plain) plain+=("$f") ;; carried) carried+=("$f") ;; design) design+=("$f") ;; esac
   done
@@ -300,7 +308,10 @@ cmd_obligations() {
         then . else error("incomplete") end' "${design[@]}" 2>/dev/null)" \
       || die 2 "not the output of design-checks.sh: ${design[*]}"
   fi
-  jq -n --argjson a "$obl" --argjson b "$car" --argjson c "$des" '$a + $b + $c | to_entries | map({id: "O\(.key + 1)"} + .value)'
+  obl="$(jq -n --argjson a "$obl" --argjson b "$car" --argjson c "$des" '$a + $b + $c | to_entries | map({id: "O\(.key + 1)"} + .value)')"
+  if [ -z "$to" ]; then printf '%s\n' "$obl"; return; fi
+  printf '%s\n' "$obl" > "$to" || die 2 "cannot write $to"
+  echo "obligations: $(jq length <<< "$obl") in $to"
 }
 
 # The obligations a reviewer did not resolve at the diff review's first cycle, which its
@@ -742,7 +753,7 @@ case "${1:-}" in
              esac
            done
            cmd_idsfile "${idsfile_args[@]}" ;;
-  obligations) [ $# -ge 2 ] || die 2 "usage: obligations [<output.json>...] [--carry <output.json>...] [--design <design-checks.json>]"; shift; cmd_obligations "$@" ;;
+  obligations) [ $# -ge 2 ] || die 2 "usage: obligations [<output.json>...] [--carry <output.json>...] [--design <design-checks.json>] [--out <file>]"; shift; cmd_obligations "$@" ;;
   pending)     [ $# -eq 3 ] || die 2 "usage: pending <obligations.json> <output.json|invalid>"
                if [ "$3" = invalid ]; then cmd_pending "$(abs "$2")" invalid; else cmd_pending "$(abs "$2")" "$(abs "$3")"; fi ;;
   noids)   [ $# -ge 2 ] || die 2 "usage: noids <file>..."; shift

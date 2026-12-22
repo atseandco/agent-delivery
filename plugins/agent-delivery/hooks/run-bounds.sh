@@ -13,7 +13,9 @@
 # ignores. Nothing here reads the status line.
 #
 # A missing tool or an unreadable bounds file refuses the tool call (exit 2, message on
-# stderr) rather than letting the bound stop acting silently.
+# stderr) rather than letting the bound stop acting silently. One command still runs without
+# readable bounds: the declared stop with reason "setup", which says that the profile is missing or
+# invalid (issue #17).
 
 set -uo pipefail
 
@@ -38,6 +40,19 @@ note_start() {
   [ -s "$start_file" ] || date +%s > "$start_file" || fail "cannot write $start_file"
 }
 
+# declared_stop [<reason>]: is the tool call a single invocation of the script that declares the
+# stop, with no shell control character that could chain another command? With <reason>, only for
+# that reason. The script's path is the plugin's, quoted or not, alone or after "bash".
+declared_stop() {
+  local tool cmd rest
+  tool="$(jq -r '.tool_name // empty' <<<"$input")"
+  cmd="$(jq -r '.tool_input.command // empty' <<<"$input")"
+  rest="${cmd#bash }"; rest="${rest#\"$STOP_SCRIPT\"}"; [ "$rest" = "${cmd#bash }" ] && rest="${rest#"$STOP_SCRIPT"}"
+  [ "$tool" = "Bash" ] && [ "$rest" != "${cmd#bash }" ] && [[ "$rest" == [[:space:]]* ]] \
+    && [[ "$cmd" != *[\;\&\|\`\<\>$'\n']* ]] && [[ "$cmd" != *'$('* ]] || return 1
+  [ -z "${1:-}" ] || [[ "$rest" =~ ^[[:space:]]+[0-9]+[[:space:]]+"$1"[[:space:]] ]]
+}
+
 case "${1:-}" in
   session-start)
     # A resumed or compacted session keeps the start it already has; a new one gets now.
@@ -45,8 +60,10 @@ case "${1:-}" in
     exit 0
     ;;
   pre-tool-use)
-    limit="$(jq -er '.run_bounds.minutes_per_run | select(type == "number" and . > 0)' "$BOUNDS" 2>/dev/null)" \
-      || fail "cannot read a positive minutes_per_run from $BOUNDS"
+    limit="$(jq -er '.run_bounds.minutes_per_run | select(type == "number" and . > 0)' "$BOUNDS" 2>/dev/null)" || {
+      declared_stop setup && exit 0
+      fail "cannot read a positive minutes_per_run from $BOUNDS. Every tool call is refused except one: in a fix-issue run, declare the stop with $STOP_SCRIPT <issue> setup - - \"<what the repository profile lacks; the maintainer fixes the repository, not the run>\", then report the same in the conversation and stop"
+    }
     # A session whose SessionStart hook did not run is bounded from its first tool call.
     note_start
     started="$(cat "$start_file")"
@@ -57,16 +74,8 @@ case "${1:-}" in
       exit 0
     fi
 
-    # Past the bound, only the command that declares the stop runs: a single invocation
-    # of the script, with no shell control characters that could chain another command.
-    tool="$(jq -r '.tool_name // empty' <<<"$input")"
-    cmd="$(jq -r '.tool_input.command // empty' <<<"$input")"
-    # The script's path is the plugin's, quoted or not, alone or after "bash".
-    rest="${cmd#bash }"; rest="${rest#\"$STOP_SCRIPT\"}"; [ "$rest" = "${cmd#bash }" ] && rest="${rest#"$STOP_SCRIPT"}"
-    if [ "$tool" = "Bash" ] && [ "$rest" != "${cmd#bash }" ] && [[ "$rest" == [[:space:]]* ]] \
-       && [[ "$cmd" != *[\;\&\|\`\<\>$'\n']* ]] && [[ "$cmd" != *'$('* ]]; then
-      exit 0
-    fi
+    # Past the bound, only the command that declares the stop runs.
+    declared_stop && exit 0
 
     reason="Run bound reached: duration. This run has lasted $elapsed minutes; the limit is $limit minutes (minutes_per_run in the repository profile). Every tool call is now refused except one: declare the stop on the issue with $STOP_SCRIPT <issue> duration \"$elapsed min\" \"$limit min\" \"<what was done: branch, commits, pull request, last step reached>\". Then report the same in the conversation and stop."
     jq -n --arg reason "$reason" --arg msg "Run bound reached: duration $elapsed min, limit $limit min. Tool calls are refused; the run declares its stop and stops." '{

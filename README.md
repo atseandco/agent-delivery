@@ -23,7 +23,8 @@ In `plugins/agent-delivery/`:
 | `skills/design/` | The skill `/agent-delivery:design <issue or brief file> [local\|structural]`: Claude and Codex design one decision together, before any plan. See [Design a decision](#design-a-decision). Its script, `design.sh`, builds what each designer is given, refuses what they may not answer, computes the version they sign, the outcome of each choice and the record; its three `*.schema.json` are the forms of an answer, a proposal and a verdict. |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
 | `agents/designer.md` | The Claude designer, the subagent `agent-delivery:designer`, read-only. The other is Codex, run by `review.sh ask`. |
-| `hooks/` | `run-bounds.sh` stops a run that exceeds its duration; `run-guards.sh` refuses an edit of the work tree while a reviewer runs, a push of a commit that does not contain a freshly fetched `origin/main`, and a bypass of Git hooks (its header says what each guard recognises; a [PreToolUse](https://code.claude.com/docs/en/hooks) hook with `"onFailure": "block"`, which needs Claude Code 2.1.295 or later); `run-record.sh` publishes a record of each run on its issue. It is published at session end (`run-record.sh session-end`) only in a session launched by `identity/claude-agent.sh`, which raises Claude Code's 1.5-second SessionEnd budget to the hook's `timeout`: a plugin hook's `timeout` does not raise it ([SessionEnd](https://code.claude.com/docs/en/hooks-reference#sessionend)). In any other session, it is published at the next session start in the workspace (`run-record.sh session-start`). |
+| `hooks/` | `run-bounds.sh` stops a run that exceeds its duration, and refuses every tool call while the profile's bounds cannot be read, except the declared stop `setup`; `run-guards.sh` refuses an edit of the work tree while a reviewer runs, a push of a commit that does not contain a freshly fetched `origin/main`, and a bypass of Git hooks (its header says what each guard recognises; a [PreToolUse](https://code.claude.com/docs/en/hooks) hook with `"onFailure": "block"`, which needs Claude Code 2.1.295 or later); `run-record.sh` publishes a record of each run on its issue. It is published at session end (`run-record.sh session-end`) only in a session launched by `identity/claude-agent.sh`, which raises Claude Code's 1.5-second SessionEnd budget to the hook's `timeout`: a plugin hook's `timeout` does not raise it ([SessionEnd](https://code.claude.com/docs/en/hooks-reference#sessionend)). In any other session, it is published at the next session start in the workspace (`run-record.sh session-start`). |
+| `templates/` | `pull_request_template.md`, the reference pull request template: see [What a product must hold](#what-a-product-must-hold). |
 | `bin/` | The commands a product's own skills call: see [Commands on the Bash tool's PATH](#commands-on-the-bash-tools-path). |
 | `identity/` | The GitHub App identity of an agent workspace, for git and `gh`, and `claude-agent.sh`, the launcher of agent sessions, run from a stable copy of this repository: see [its README](plugins/agent-delivery/identity/README.md). |
 
@@ -116,8 +117,8 @@ One pull request in the product's repository.
    agent's and the maintainer's logins, the decisions index, the issues convention, the protected
    paths, the verification rules and the run bounds. The header of
    [`profile.sh`](plugins/agent-delivery/skills/fix-issue/profile.sh) describes every key;
-   `profile.sh check`, run in the product's work tree, names each key at fault. A run stops before
-   its first step when the profile is missing or invalid.
+   `profile.sh check`, run in the product's work tree, names each key at fault. A run stops at
+   step 1 when the profile is missing or invalid.
 
 3. `.claude/settings.json` also holds the status line, which runs `run-record.sh statusline` from the
    installed copy of the pinned version:
@@ -146,6 +147,14 @@ One pull request in the product's repository.
 4. `.gitignore` ignores `.claude/logs/`, where the hooks keep their state, and `AGENTS.md` at the root
    says what makes a review finding blocking: both reviewers apply it.
 
+5. `.github/pull_request_template.md`: when the product has none, copy
+   [the plugin's reference](plugins/agent-delivery/templates/pull_request_template.md), then adapt it
+   freely. Only the headings named in [What a product must hold](#what-a-product-must-hold) are
+   required. Nothing synchronises the copy afterwards.
+
+6. Before opening the pull request, [check the product against the pinned
+   version](#check-a-product-against-a-version).
+
 Then, once in each clone of the product: open Claude Code, accept the workspace trust dialog, so that
 the marketplace is registered, and run
 
@@ -156,7 +165,49 @@ claude plugin install agent-delivery@atseandco-agents --scope project
 Enabling a plugin in a repository's settings does not install it
 ([Require plugins per repository](https://code.claude.com/docs/en/plugins/org#require-plugins-per-repository)).
 
+## What a product must hold
+
+`profile.sh files` checks all of it, and names each missing file or heading. Step 1 of `fix-issue` runs
+it: a run stops there with the reason `setup`, which is not counted as an attempt, and the maintainer
+fixes the repository.
+
+| Required | First required by |
+| --- | --- |
+| `.claude/agent-profile.json`, valid (`agent-profile/1`) | 1.0.0 |
+| The `instructions` file of each `verification` rule of the profile | 1.0.0 |
+| `.github/pull_request_template.md` | 1.3.0 |
+| `AGENTS.md` and `CLAUDE.md`, at the root | 1.3.0 |
+| The profile's `decisions_index` and `issues.convention` files | 1.3.0 |
+| The headings `## Verification`, `## Review` and `## Closing` in the pull request template | 1.5.0 |
+
+"First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
+the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`
+is not required: without it, `fix-issue` writes that part at the end of the summary.
+
+### Check a product against a version
+
+Before opening the pull request that pins a version, run that version's own check. In a clone of this
+repository, outside the product:
+
+```bash
+git fetch origin
+git switch --detach <SHA>
+```
+
+Then, in the product's work tree, on the branch that pins it:
+
+```bash
+<clone>/plugins/agent-delivery/skills/fix-issue/profile.sh files
+```
+
+Exit `0` and `files: present`: the product holds what that version needs. Exit `3`: each line says what
+to add or fix, in the same pull request. It also checks the profile, as `profile.sh check` does.
+
 ## Update it in a product
+
+First read [What a product must hold](#what-a-product-must-hold) for what the new version requires, add
+what is missing (the reference template when the product has none), and [check the product against that
+version](#check-a-product-against-a-version). Do it before opening the pull request.
 
 A pull request in the product changes `ref` to a later commit of `main` and, in the status line's
 command, `<version>` to the `version` of `plugin.json` at that commit. Once it is merged, in each
