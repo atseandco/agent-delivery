@@ -872,5 +872,12 @@ bash "$R" validate "$W/askdir/bad.json" "$W/ask.schema.json" >"$W/102.log" 2>&1;
 echo 'read-marker-0123456789' > "$W/ask.markers"
 bash "$R" validate "$W/askdir/out.json" "$W/ask.schema.json" --markers "$W/ask.markers" >"$W/103.log" 2>&1; expect "validate: a read marker missing" 5 $?
 
+# obligations --out: the same array in a file, so that the skill needs no redirection (issue #17)
+bash "$R" obligations "$F/h363-codex.json" --carry "$F/approve.json" "$F/h318-a3.json" --out "$W/out17.json" >"$W/out17.log" 2>&1; expect "obligations --out" 0 $?
+ok "obligations --out: the file holds what stdout would" 'cmp -s "$W/out17.json" "$W/81.json"'
+bash "$R" obligations "$F/h363-codex.json" --out >/dev/null 2>&1; expect "obligations --out without a file" 2 $?
+bash "$R" obligations "$F/h363-codex.json" --out "$PWD/out17.json" >"$W/out17.log" 2>&1; expect "obligations --out inside the repository" 2 $?
+ok "obligations --out inside the repository: refused, nothing written" 'grep -qF "refused, inside the repository" "$W/out17.log" && [ ! -e "$PWD/out17.json" ]'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

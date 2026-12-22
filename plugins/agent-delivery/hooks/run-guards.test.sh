@@ -298,5 +298,55 @@ for b in 1c 1d 1e 1f; do
   denied "a command holding the control byte 0x$b" "$(tool s1 Bash "$(bash_in "git commit -m x $(printf "\\x$b") --no-verify")")" "cannot"
 done
 
+# ---------------------------------------------------------------------------------------------
+# 7. The skills' own snippets (issue #17)
+# ---------------------------------------------------------------------------------------------
+# snippets <SKILL.md>: each command that runs a plugin script, a whole ```bash block or a code span
+# with arguments, one JSON object per line: its section and its text, ${CLAUDE_PLUGIN_ROOT}
+# replaced as Claude Code does, placeholders filled. What is left is what the session would run.
+snippets() {
+  jq -Rsc --arg plug "$PLUG" '
+    ("\n" + .) | split("\n## ")[] | (split("\n")[0]) as $section
+    | ( [ scan("\n *```bash\n([\\s\\S]*?)\n *```")[0] ]
+        + [ gsub("\n *```[\\s\\S]*?\n *```"; "\n") | scan("`([^`]+)`")[0] ] )[]
+    | gsub("^ +"; "") | gsub("\n +"; "\n")
+    | select(test("\\.sh\"? +[^ ]|\\.sh\n|\\$[RS]\\b") and (test("^[a-z-]+\\.sh [a-z-]+$") | not) and (test("\\.test\\.sh") | not))
+    | gsub("\\$\\{CLAUDE_PLUGIN_ROOT\\}"; $plug) | gsub("\\$ARGUMENTS"; "9")
+    | gsub("<[^<>\n]*>"; "x") | gsub("[\\[\\]]"; "")
+    | {section: $section, cmd: .}' "$1"
+}
+snippets "$PLUG/skills/fix-issue/SKILL.md" > "$W/7.fix"; snippets "$PLUG/skills/design/SKILL.md" > "$W/7.design"
+ok "snippets: found in both skills" '[ "$(wc -l < "$W/7.fix")" -ge 20 ] && [ "$(wc -l < "$W/7.design")" -ge 8 ]'
+# Each is one complete command: the script's full path, no variable, operator, cd or second line
+complete() { # <name> <snippets>
+  local bad; bad="$(jq -r --arg plug "$PLUG/" 'select((.cmd | ltrimstr("bash ") | startswith($plug) | not) or (.cmd | test("[$;&|<>`\n\\\\]"))) | "  \(.section): \(.cmd)"' "$2")"
+  ok "snippets: each a complete command, in $1" '[ -z "'"${bad:+x}"'" ]'
+  [ -z "$bad" ] || printf '%s\n' "$bad"
+}
+complete fix-issue "$W/7.fix"; complete design "$W/7.design"
+for s in fix-issue design; do
+  ok "$s: says how to run a command before the first snippet" \
+    'awk "/\`\`\`bash/ { exit } { print }" "$PLUG/skills/$s/SKILL.md" | tr "\n" " " | grep -qF "no variable, no \`cd\`, no operator"'
+done
+# Meant to run during a review: the agreement review's commands, the declared stop, and any other
+# call to review.sh, in either skill. design.sh is not: its section 2 waits while Codex runs.
+jq -c 'select((.section | startswith("Agreement review")) or (.cmd | test("/(review|declare-stop)\\.sh |\\$R\\b")))' "$W/7.fix" "$W/7.design" > "$W/7.review"
+ok "snippets: the review's commands are among them" \
+  '(for c in guard compare check mark idsfile noids pending decide codex obligations; do grep -qE "review.sh $c |\\\$R $c " "$W/7.review" || exit 1; done; grep -qF "declare-stop.sh" "$W/7.review")'
+hook subagent-start "$(sub SubagentStart s1 "$RV" a7)" >/dev/null
+sleep 60 & SLEEPER=$!
+for lock in subagent codex; do
+  if [ "$lock" = codex ]; then
+    hook subagent-stop "$(sub SubagentStop s1 "$RV" a7)" >/dev/null
+    printf '%s\n%s\n' "$SLEEPER" "$(ps -o lstart= -p "$SLEEPER")" > "$LOCKS/codex.$SLEEPER"
+  fi
+  denied "the $lock lock is live" "$(tool s1 Bash "$(bash_in "touch x")")" "review in progress"
+  while IFS= read -r c; do
+    c="$(jq -r .cmd <<<"$c")"
+    allowed "snippet during a review ($lock): ${c//"$PLUG"/}" "$(tool s1 Bash "$(bash_in "$c")")"
+  done < "$W/7.review"
+done
+kill "$SLEEPER"; wait "$SLEEPER" 2>/dev/null; rm -f "$LOCKS/codex.$SLEEPER"; SLEEPER=""
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
