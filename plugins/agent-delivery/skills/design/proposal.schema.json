@@ -1,0 +1,260 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "proposal.schema.json",
+  "title": "Design proposal",
+  "description": "The common proposal, or its revision: one entry per choice. Every property is required: an empty list is written as [], an absent value as null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "problem",
+    "choices",
+    "read_markers"
+  ],
+  "properties": {
+    "problem": {
+      "type": "string",
+      "description": "The problem, in a few sentences."
+    },
+    "choices": {
+      "description": "The separate choices, each settled on its own. A revision holds only the choices it changes or answers for.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/choice"
+      }
+    },
+    "read_markers": {
+      "description": "Every read marker of the input, in the order the input gives them, and nothing else: a marker is a line of its own of the form read-marker-<ten digits>.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "maintainer_question": {
+      "description": "A question that only the maintainer can answer. The kinds are the only ones: a technical question is the designers' to settle, never the maintainer's.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "question"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "business_rule: a rule of the business that no source gives, never guessed; irreversible: a consequence that cannot be undone; security: a serious security exposure to accept or not; spending: money; protected_path: a change to a path the repository protects.",
+          "enum": [
+            "business_rule",
+            "irreversible",
+            "security",
+            "spending",
+            "protected_path"
+          ]
+        },
+        "question": {
+          "type": "string",
+          "description": "The question, with what each answer would lead to."
+        }
+      }
+    },
+    "choice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "decision",
+        "end_state",
+        "maintainer_question",
+        "reversible",
+        "safest_option",
+        "rejected",
+        "evidence",
+        "assumptions",
+        "reopen_if",
+        "sorting",
+        "revision"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "D1, D2 ...: the brief's identifiers when it gives some."
+        },
+        "title": {
+          "type": "string",
+          "description": "The choice, in one line."
+        },
+        "decision": {
+          "type": "string",
+          "description": "What is done, precisely enough to be built and judged: figures, places, behaviour."
+        },
+        "end_state": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reached",
+            "how"
+          ],
+          "properties": {
+            "reached": {
+              "description": "False when this choice does not reach what must be true at the end: it then cannot be signed.",
+              "type": "boolean"
+            },
+            "how": {
+              "type": "string",
+              "description": "How each point the choice is responsible for becomes true, or what is not reached and why."
+            }
+          }
+        },
+        "maintainer_question": {
+          "description": "null unless this choice needs an answer that only the maintainer can give.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maintainer_question"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reversible": {
+          "description": "True when the choice can be undone later at a small cost and without loss of data.",
+          "type": "boolean"
+        },
+        "safest_option": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "option",
+            "trade_off"
+          ],
+          "properties": {
+            "option": {
+              "type": "string",
+              "description": "What to do meanwhile if the choice stays open: the safest option."
+            },
+            "trade_off": {
+              "type": "string",
+              "description": "What it costs."
+            }
+          }
+        },
+        "rejected": {
+          "description": "The options not taken.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "option",
+              "why"
+            ],
+            "properties": {
+              "option": {
+                "type": "string",
+                "description": "An option not taken."
+              },
+              "why": {
+                "type": "string",
+                "description": "Why."
+              }
+            }
+          }
+        },
+        "evidence": {
+          "description": "What the choice rests on.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "fact",
+              "source"
+            ],
+            "properties": {
+              "fact": {
+                "type": "string",
+                "description": "A fact the choice rests on."
+              },
+              "source": {
+                "type": "string",
+                "description": "Where it was read: a path relative to the repository root, a decision, a page, or the result of a check."
+              }
+            }
+          }
+        },
+        "assumptions": {
+          "description": "What is still assumed and was not checked.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reopen_if": {
+          "description": "What would make this choice worth reopening.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sorting": {
+          "description": "How the points of the two answers were sorted.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "point"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "description": "agreement: both answers say it; complement: one adds to the other; fact_checked: a check settled it; trade_off: a price accepted knowingly.",
+                "enum": [
+                  "agreement",
+                  "complement",
+                  "fact_checked",
+                  "trade_off"
+                ]
+              },
+              "point": {
+                "type": "string",
+                "description": "The point."
+              }
+            }
+          }
+        },
+        "revision": {
+          "description": "null in a first proposal. In a revision, for a choice whose approach failed: whether the replacement is taken, and why.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/revision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "revision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "replacement_taken",
+        "why"
+      ],
+      "properties": {
+        "replacement_taken": {
+          "description": "Whether the replacement the verdict gives is taken.",
+          "type": "boolean"
+        },
+        "why": {
+          "type": "string",
+          "description": "Why it is taken, wholly or in part, or why it is not."
+        }
+      }
+    }
+  }
+}

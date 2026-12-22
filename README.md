@@ -19,13 +19,15 @@ In `plugins/agent-delivery/`:
 
 | Path | Content |
 | --- | --- |
-| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), tell whether a diff is still the verified one (`verified-diff.sh`) and run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`). |
+| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`) and run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`). |
+| `skills/design/` | The skill `/agent-delivery:design <issue or brief file> [local\|structural]`: Claude and Codex design one decision together, before any plan. See [Design a decision](#design-a-decision). Its script, `design.sh`, builds what each designer is given, refuses what they may not answer, computes the version they sign, the outcome of each choice and the record; its three `*.schema.json` are the forms of an answer, a proposal and a verdict. |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
+| `agents/designer.md` | The Claude designer, the subagent `agent-delivery:designer`, read-only. The other is Codex, run by `review.sh ask`. |
 | `hooks/` | `run-bounds.sh` stops a run that exceeds its duration; `run-guards.sh` refuses an edit of the work tree while a reviewer runs, a push of a commit that does not contain a freshly fetched `origin/main`, and a bypass of Git hooks (its header says what each guard recognises; a [PreToolUse](https://code.claude.com/docs/en/hooks) hook with `"onFailure": "block"`, which needs Claude Code 2.1.295 or later); `run-record.sh` publishes a record of each run on its issue. It is published at session end (`run-record.sh session-end`) only in a session launched by `identity/claude-agent.sh`, which raises Claude Code's 1.5-second SessionEnd budget to the hook's `timeout`: a plugin hook's `timeout` does not raise it ([SessionEnd](https://code.claude.com/docs/en/hooks-reference#sessionend)). In any other session, it is published at the next session start in the workspace (`run-record.sh session-start`). |
 | `bin/` | The commands a product's own skills call: see [Commands on the Bash tool's PATH](#commands-on-the-bash-tools-path). |
 | `identity/` | The GitHub App identity of an agent workspace, for git and `gh`, and `claude-agent.sh`, the launcher of agent sessions, run from a stable copy of this repository: see [its README](plugins/agent-delivery/identity/README.md). |
 
-The scripts need `bash`, `git`, `gh` and `jq`; the agreement review also needs `pnpm` and the Codex
+The scripts need `bash`, `git`, `gh` and `jq`; the agreement review and the design also need `pnpm` and the Codex
 CLI, and the identity needs `curl`, `openssl`, `flock` and the Doppler CLI.
 
 ## Commands on the Bash tool's PATH
@@ -51,6 +53,38 @@ agent-delivery-review scan <input>
 each one is named `agent-delivery-*`. The `gh` of `identity/bin/` is not one of them; it is put first
 on `PATH` by `identity/claude-agent.sh` when the session is launched. claude.ai and Cowork do not install a plugin that has a
 top-level `bin/`.
+
+## Design a decision
+
+```
+/agent-delivery:design <issue number | brief file> [local | structural]
+```
+
+Only a person starts it: a design costs 200,000 to 400,000 Codex tokens. It changes no file of the
+repository. The session writes a brief, whose observable end state the maintainer gives when the sources
+do not. Claude and Codex each answer it without knowing of the other; the facts that can change a choice
+are checked; one proposal takes the best of both; Codex gives a verdict on each choice of that exact
+version, identified by its sha256. A defect that leaves the approach standing becomes a check. At level
+`structural`, a choice whose approach fails is revised once and judged once more. At
+most four model calls at level `local`, which has no revision, and six at `structural`, plus one repeat
+of a refused output for each call.
+
+Each choice ends `signed`, with its checks (`V1`, `V2` ...); `maintainer`, with a question that only the
+maintainer can answer, and checks that hold once it is answered; or `open`. The record is posted on the
+issue as two comments, or printed when there is none. The first begins with
+`Design record: <signed|partial|open>` and holds the decisions and the checks; the second, `Design record
+details`, holds the rejected options, the evidence, the assumptions and what would reopen it. If either
+is too long for a comment, nothing is posted.
+
+An issue that implements some of these checks says so on a line of its body, and `fix-issue` then
+verifies them on the diff like its other obligations:
+
+```
+Implements design: <URL of the record's first comment, or path of a tracked file>, checks V1, V2
+```
+
+Each Codex call is bounded by the profile's `minutes_per_codex_review`; the profile's format does not
+change.
 
 ## Enable it in a product
 
@@ -153,13 +187,13 @@ Two properties of Claude Code to know:
 ## Tests
 
 From the repository root; nothing reaches GitHub, Doppler or Codex, which the tests replace with
-stubs. `review.test.sh` needs `pnpm` and downloads `ajv-cli` from the npm registry.
+stubs. `review.test.sh` and `design.test.sh` need `pnpm` and download `ajv-cli` from the npm registry.
 
 ```bash
 for t in $(git ls-files '*.test.sh'); do echo "## $t"; bash "$t" | tail -n 1; done
 bash ci/check-review-schema.sh
 ```
 
-`ci/check-review-schema.sh` checks the review output schema against the rules of OpenAI's Structured
+`ci/check-review-schema.sh` checks every output schema, the review's and the design's, against the rules of OpenAI's Structured
 Outputs strict mode, which Codex applies to it. `.github/workflows/test.yml` runs every suite and this
 check on each pull request and on `main`.
