@@ -11,6 +11,8 @@
 #         of other configuration, a GIT_CONFIG_* variable, a change under .git/.
 #   run-guards.sh subagent-start   SubagentStart of agent-delivery:reviewer: takes its review lock
 #   run-guards.sh subagent-stop    SubagentStop of agent-delivery:reviewer: releases it
+#   run-guards.sh words            for tests: the words of tool_input.command as the guards read
+#                                  them, one JSON array per simple command, markers left out
 #   run-guards.sh session-start    SessionStart: on resume, releases the session's own reviewer
 #                                  locks, since no subagent outlives its session's process
 #
@@ -229,18 +231,21 @@ tokenize() {
   flush
 }
 
-# Simple commands, one per line of SEGS, each word NUL-free; seg <k> puts the k-th in SEG.
+# Simple commands, one per element of SEGS, each word followed by 0x1d; seg <k> puts the k-th
+# in SEG. A word may hold newlines (a message of several lines): seg splits on 0x1d alone, never
+# on a newline, and keeps an empty word. A command holding 0x1c to 0x1f, the bytes these use, is
+# refused before it is split.
 split_segments() {
-  local x cur=()
+  local x cur="" any=0
   NSEG=0; SEGS=()
   for x in "${WORDS[@]}" "$SEP"; do
     if [ "$x" = "$SEP" ]; then
-      if [ "${#cur[@]}" -gt 0 ]; then SEGS+=("$(printf '%s\x1d' "${cur[@]}")"); NSEG=$((NSEG+1)); fi
-      cur=()
-    else cur+=("$x"); fi
+      if [ "$any" -eq 1 ]; then SEGS+=("$cur"); NSEG=$((NSEG+1)); fi
+      cur=""; any=0
+    else cur+="$x"$'\x1d'; any=1; fi
   done
 }
-seg() { local IFS=$'\x1d'; read -r -a SEG <<<"${SEGS[$1]%$'\x1d'}"; }
+seg() { local x; SEG=(); while IFS= read -r -d $'\x1d' x; do SEG+=("$x"); done <<<"${SEGS[$1]}"; }
 
 # parse_git: in SEG, after leading VAR=value words (ENVS), is the program git? Sets GIT_AT (the
 # program's index, -1 if not git), GIT_DIR_OPT (-C directory, joined), GIT_OTHER_REPO=1 for
@@ -538,8 +543,17 @@ case "${1:-}" in
     lock="$(agent_lock "$(field agent_id)")" || exit 2
     rm -f -- "$lock"
     exit 0 ;;
+  words)
+    CMD="$(jq -r '.tool_input.command // empty' <<<"$input")"
+    tokenize "$CMD"; split_segments
+    for ((k = 0; k < NSEG; k++)); do
+      seg "$k"; out=()
+      for w in "${SEG[@]}"; do out+=("${w#["$TGT$DAT"]}"); done
+      jq -cn '$ARGS.positional' --args -- "${out[@]}"
+    done
+    exit 0 ;;
   pre-tool-use) ;;
-  *) fail "usage: run-guards.sh session-start|pre-tool-use|subagent-start|subagent-stop" ;;
+  *) fail "usage: run-guards.sh session-start|pre-tool-use|subagent-start|subagent-stop|words" ;;
 esac
 
 tool="$(field tool_name)"
@@ -563,6 +577,9 @@ fi
 
 if [ "$tool" = Bash ]; then
   CMD="$(jq -r '.tool_input.command // empty' <<<"$input")"
+  if [[ "$CMD" == *[$'\x1c'$'\x1d'$'\x1e'$'\x1f']* ]]; then
+    deny "unreadable command. It holds a control byte from 0x1c to 0x1f, which the guards use to split a command, so they cannot read it: write the command without that byte."
+  fi
   tokenize "$CMD"; split_segments
   RUNS_TEXT=0; MSG_HINT=""
   for ((k = 0; k < NSEG; k++)); do
