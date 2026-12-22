@@ -811,5 +811,28 @@ ok "outside a work tree: review.sh says why on stderr" 'grep -qxF "review.sh: no
 notree agent-delivery-review scan "$W/clean.in"; expect "outside a work tree: agent-delivery-review scan" 2 $?
 ok "outside a work tree: agent-delivery-review says why on stderr" 'grep -qxF "review.sh: not inside a git work tree" "$W/108.err"'
 
+# 109. codex holds a review lock while it runs (issue #9): the run guards refuse edits in the work
+# tree while it lives, and it is gone on every exit, a failure included
+cat > "$W/bin/codex" <<STUB
+#!/usr/bin/env bash
+case "\$1" in --version) echo "codex-cli 0.0.0-stub";; login) echo "Logged in using ChatGPT";;
+  *) out=""; while [ \$# -gt 0 ]; do [ "\$1" = "-o" ] && out="\$2"; shift; done
+     for f in "$RUN_LOG_DIR"/reviews/codex.*; do [ -f "\$f" ] && { echo "\$f"; cat "\$f"; }; done > "$W/lock-seen"
+     cp "\${STUB_OUT:?}" "\$out";; esac
+STUB
+chmod +x "$W/bin/codex"
+rm -f "$W/lock-seen"
+STUB_OUT="$W/cm-ok.json" PATH="$W/bin:$PATH" bash "$R" codex "$W/cm.in" "$W/lock-out1.json" "$W/lock1" >"$W/109a.log" 2>&1; expect "codex: with its lock" 0 $?
+ok "codex: a lock while codex runs, named after review.sh's process" \
+  '[ -s "$W/lock-seen" ] && pid="$(sed -n 2p "$W/lock-seen")" && [ "$(sed -n 1p "$W/lock-seen")" = "$RUN_LOG_DIR/reviews/codex.$pid" ]'
+ok "codex: the lock records the process's start time" '[ -n "$(sed -n 3p "$W/lock-seen")" ]'
+ok "codex: no lock left after the call" '[ -z "$(ls -A "$RUN_LOG_DIR/reviews" 2>/dev/null)" ]'
+rm -f "$W/lock-seen"
+STUB_OUT="$W/no-such-output.json" PATH="$W/bin:$PATH" bash "$R" codex "$W/cm.in" "$W/lock-out2.json" "$W/lock2" >"$W/109b.log" 2>&1; expect "codex: failing, with its lock" 6 $?
+ok "codex: the failing call held a lock" '[ -s "$W/lock-seen" ]'
+ok "codex: no lock left after a failure" '[ -z "$(ls -A "$RUN_LOG_DIR/reviews" 2>/dev/null)" ]'
+bash "$R" codex "$W/secret.in" "$W/lock-out3.json" "$W/lock3" >"$W/109c.log" 2>&1; expect "codex: refused by the scan" 3 $?
+ok "codex: no lock left after a refusal" '[ -z "$(ls -A "$RUN_LOG_DIR/reviews" 2>/dev/null)" ]'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -57,5 +57,8 @@ ok "bin: every file is executable" '[ -z "$notx" ]'
 # 6. The skill reaches its scripts through the plugin root, never through a repository path
 ok "SKILL.md: scripts through \${CLAUDE_PLUGIN_ROOT}" '! grep -nE "(^|[^}])/?\.claude/(skills|hooks|agents|identity)/" "$PLUG/skills/fix-issue/SKILL.md"'
 
+# 7. Step 1 stops when a file the skill reads is missing (issue #9)
+ok "SKILL.md: step 1 runs profile.sh files" 'sed -n "/^## 1\./,/^## 2\./p" "$PLUG/skills/fix-issue/SKILL.md" | grep -qF "profile.sh files"'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

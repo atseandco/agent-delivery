@@ -114,5 +114,33 @@ for c in check "get repository" patterns verify; do
     '[ "$(cat "$W/err")" = "profile: not inside a git work tree, and AGENT_PROFILE is not set" ] && [ ! -s "$W/out" ]'
 done
 
+# 8. files: every file the skill reads exists in the work tree (issue #9); each missing one is named
+F="$W/files"; git init -q "$F"; mkdir -p "$F/.claude" "$F/.github" "$F/docs/decisions" "$F/apps/api" "$F/sub"
+cp "$W/valid.json" "$F/.claude/agent-profile.json"
+for f in .github/pull_request_template.md docs/decisions/index.md docs/issues-convention.md apps/api/CLAUDE.md AGENTS.md CLAUDE.md; do
+  echo x > "$F/$f"
+done
+files() { local rc=0; ( cd "$F/sub" && env -u AGENT_PROFILE bash "$P" files ) > "$W/out" 2> "$W/err" || rc=$?; echo "$rc"; }
+expect "files: all present" 0 "$(files)"
+ok "files: says so" 'grep -qF "files: present" "$W/out"'
+for f in .github/pull_request_template.md docs/decisions/index.md docs/issues-convention.md apps/api/CLAUDE.md AGENTS.md CLAUDE.md; do
+  mv "$F/$f" "$F/$f.away"
+  rc="$(files)"
+  if [ "$rc" = 3 ] && grep -qF -- "files: missing $f" "$W/err"; then echo "PASS files: missing $f, named"; pass=$((pass+1))
+  else echo "FAIL files: missing $f (exit $rc, $(head -c 200 "$W/err"))"; fail=$((fail+1)); fi
+  mv "$F/$f.away" "$F/$f"
+done
+rm "$F/AGENTS.md" "$F/docs/decisions/index.md"
+expect "files: two missing" 3 "$(files)"
+ok "files: both named" 'grep -qF "files: missing docs/decisions/index.md" "$W/err" && grep -qF "files: missing AGENTS.md" "$W/err"'
+echo x > "$F/AGENTS.md"; mkdir "$F/docs/decisions/index.md"
+expect "files: a directory in place of a file" 3 "$(files)"
+rmdir "$F/docs/decisions/index.md"; echo x > "$F/docs/decisions/index.md"
+jq '.decisions_index = "docs/none.md"' "$W/valid.json" > "$F/.claude/agent-profile.json"
+expect "files: the profile's own decisions index" 3 "$(files)"
+ok "files: names the profile's path" 'grep -qF "files: missing docs/none.md" "$W/err"'
+jq '.extra = 1' "$W/valid.json" > "$F/.claude/agent-profile.json"
+expect "files: an invalid profile" 3 "$(files)"
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
