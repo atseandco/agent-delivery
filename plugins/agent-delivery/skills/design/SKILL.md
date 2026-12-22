@@ -18,7 +18,7 @@ designer's answer in its place.
   stop. If a hook refuses a call with "Run bound reached: duration", do not run the command it gives:
   say where the design stands, with its directory, and end there.
 - It costs 200,000 to 400,000 Codex tokens, within four model calls at level `local` and six at
-  `structural`.
+  `structural`, plus one repeat of a refused output for each call.
 - `local`: a choice that touches one place and is easy to undo. `structural`: anything else.
 
 Below, `S=${CLAUDE_PLUGIN_ROOT}/skills/design/design.sh`, run from the repository root, and `<dir>` is
@@ -110,33 +110,40 @@ $S record <dir>
 $S post <dir>
 ```
 
-`record` computes the outcome of each choice and writes `<dir>/record.md`; `post` posts it on the
-issue given with the brief, or prints it when there is none. Show the record in the conversation, then
+`record` computes the outcome of each choice and writes the whole record, `<dir>/record.md`. `post`
+posts it on the issue given with the brief, as two comments: the record, then its details (rejected
+options, evidence, assumptions, what would reopen it). It prints it when there is no issue. Show the record in the conversation, then
 say:
 
 - each `signed` choice, with its checks (`V1`, `V2` ...);
-- each `maintainer` choice: its question, for the maintainer to answer. Never answer it, nor guess;
+- each `maintainer` choice: its question, for the maintainer to answer. Never answer it, nor guess. Its
+  checks, numbered like the others, hold once the maintainer has answered;
 - each `open` choice: that nobody signed it, with the safest option or both positions as the record
   gives them. Never present it as settled;
 - where the record belongs: the plan of the issue, when the choices only serve that issue; a contract,
   when they fix what others rely on; a decision record, when they will bind later work. Do not write it
   there yourself;
 - for the issues that will implement checks, the line that hands them to `fix-issue`, exactly in the
-  form its step 2 gives: `Implements design: <comment URL>, checks V1, V2`.
+  form its step 2 gives: `Implements design: <comment URL>, checks V1, V2`, with the URL of the first comment.
 
 An outcome is what the script computed. An open choice is a result: never start again, reword a brief
 or an output, or ask a designer once more to obtain a signature.
 
 ## Exit codes
 
-- `5`, an output is refused: the script says why, and tells it to the designer if the call is made
-  again. Make the same call again, with a new subagent for Claude; `12` then says when too few calls
-  are left. Never correct an output yourself.
-- `12`: the call is not allowed now, by the order or by the limit of calls. After a verdict, run
+- `5`, an output is refused: the script says why. Make the same call once more, with a new subagent for
+  Claude: the script gives the designer the reason, and the repeat is outside the limit of calls. A
+  second refusal ends that call. Never correct an output yourself.
+- `12`: the call is not allowed now, by the order, the limit of calls or a second refusal; from `post`,
+  the record is already posted. After a verdict, run
   `record`; without one, report the state and end: nothing is signed.
 - `3` or `9`, in the brief or the facts: take the secret or the machine's path out of that file, and run
   the command again. Never edit an input to get past the scan.
+- `13`: a part of the record is too long for a comment, and nothing was posted. Say which and its size,
+  and give the path of `record.md`. Never shorten it yourself.
+- `14`: the record is posted, its details are not. Look at the issue; if they are not there, run `post`
+  once more: it posts them alone.
 - `4` (the work tree changed), `6` (Codex unavailable), `7` (the validator could not run), `8` (the call
-  exceeded its minutes), `11` (a signed file changed: the signature is void), `2`: stop and say so.
+  exceeded its minutes), `11` (the brief, the facts or an accepted output changed: the signature is void), `2`: stop and say so.
   After `6` or `8` on the last verdict, `record` still works, on the first version. Never retry with
   another tool or model.

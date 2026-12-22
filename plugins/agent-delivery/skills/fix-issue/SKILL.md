@@ -81,8 +81,8 @@ per record, exactly:
 Implements design: <record>, checks <V1, V2 ...>
 ```
 
-`<record>` is the URL of the record's comment on an issue of this repository, or the path of a
-tracked file of the work tree that holds the record; for example
+`<record>` is the URL of the record's first comment on an issue of this repository, not of its
+details, or the path of a tracked file of the work tree that holds the record; for example
 `Implements design: docs/decisions/limits.md, checks V1, V3`. Exit `1`: there is no such line;
 go on without anything of what follows about designs. Exit `0`: these checks are obligations
 of this step; the plan says how each is met, and below, every `$R obligations` command ends with

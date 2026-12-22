@@ -65,18 +65,22 @@ repository. The session writes a brief, whose observable end state the maintaine
 do not. Claude and Codex each answer it without knowing of the other; the facts that can change a choice
 are checked; one proposal takes the best of both; Codex gives a verdict on each choice of that exact
 version, identified by its sha256. A defect that leaves the approach standing becomes a check. At level
-`structural`, a choice whose approach fails is revised once and judged once more: six model calls at
-most, four at level `local`, which has no revision.
+`structural`, a choice whose approach fails is revised once and judged once more. At
+most four model calls at level `local`, which has no revision, and six at `structural`, plus one repeat
+of a refused output for each call.
 
 Each choice ends `signed`, with its checks (`V1`, `V2` ...); `maintainer`, with a question that only the
-maintainer can answer; or `open`. The record is posted on the issue, or printed when there is none, and
-its first line is `Design record: <signed|partial|open>`.
+maintainer can answer, and checks that hold once it is answered; or `open`. The record is posted on the
+issue as two comments, or printed when there is none. The first begins with
+`Design record: <signed|partial|open>` and holds the decisions and the checks; the second, `Design record
+details`, holds the rejected options, the evidence, the assumptions and what would reopen it. If either
+is too long for a comment, nothing is posted.
 
 An issue that implements some of these checks says so on a line of its body, and `fix-issue` then
 verifies them on the diff like its other obligations:
 
 ```
-Implements design: <URL of the record's comment, or path of a tracked file>, checks V1, V2
+Implements design: <URL of the record's first comment, or path of a tracked file>, checks V1, V2
 ```
 
 Each Codex call is bounded by the profile's `minutes_per_codex_review`; the profile's format does not

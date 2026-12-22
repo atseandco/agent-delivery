@@ -6,7 +6,7 @@
 #
 #         Implements design: <record>, checks <V1, V2 ...>
 #
-#       <record> is the URL of the comment that skills/design posted, on an issue of the profile's
+#       <record> is the URL of the first comment that skills/design posted (not of its details), on an issue of the profile's
 #       repository (https://github.com/<owner>/<name>/issues/<n>#issuecomment-<id>), or the path of
 #       a tracked file of the work tree that holds the record; the checks are separated by ", ".
 #       A comment is trusted only from the maintainer's or the agent's login (repository profile;
@@ -71,15 +71,18 @@ FORM='^Implements design: ([^[:space:],]+), checks (V[1-9][0-9]*(, V[1-9][0-9]*)
 while IFS= read -r line; do
   [[ "$line" =~ $FORM ]] || die 3 "malformed line in #$issue, expected 'Implements design: <record>, checks <V1, V2 ...>': $line"
   ref="${BASH_REMATCH[1]}"; wanted="${BASH_REMATCH[2]}"
+  details="these are the details of a design record, name the record itself, the comment before them: $ref"
   case "$ref" in
     *://*)
       rest="${ref#"https://github.com/$repository/issues/"}"
       [ "$rest" != "$ref" ] && [[ "$rest" =~ ^([0-9]+)#issuecomment-([0-9]+)$ ]] \
         || die 3 "not a comment on an issue of $repository: $ref"
       text="$(read_comment "$ref" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}")" || exit $?
+      [ "${text%%$'\n'*}" != "Design record details" ] || die 3 "$details"
       grep -qxE 'Design record: (signed|partial|open)' <<< "${text%%$'\n'*}" \
         || die 3 "not a design record, whose first line is 'Design record: <signed|partial|open>': $ref" ;;
-    *) text="$(read_file "$ref")" || exit $? ;;
+    *) text="$(read_file "$ref")" || exit $?
+      [ "${text%%$'\n'*}" != "Design record details" ] || die 3 "$details" ;;
   esac
   found="$(jq -Rn --arg ref "$ref" --arg wanted "$wanted" '
     reduce inputs as $l ({checks: [], open: false};
