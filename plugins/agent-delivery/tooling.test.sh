@@ -60,5 +60,20 @@ ok "SKILL.md: scripts through \${CLAUDE_PLUGIN_ROOT}" '! grep -nE "(^|[^}])/?\.c
 # 7. Step 1 stops when a file the skill reads is missing (issue #9)
 ok "SKILL.md: step 1 runs profile.sh files" 'sed -n "/^## 1\./,/^## 2\./p" "$PLUG/skills/fix-issue/SKILL.md" | grep -qF "profile.sh files"'
 
+# 8. The design skill (issue #11)
+DS="$PLUG/skills/design/SKILL.md"; DA="$PLUG/agents/designer.md"
+front() { [ -f "$1" ] && awk '/^---$/ { n++; next } n == 1' "$1"; }
+ok "skill: design's frontmatter names it" 'front "$DS" | grep -qx "name: design"'
+ok "skill: design runs only when a person asks" 'front "$DS" | grep -qx "disable-model-invocation: true"'
+ok "design: scripts through \${CLAUDE_PLUGIN_ROOT}" '[ -f "$DS" ] && ! grep -nE "(^|[^}])/?\.claude/(skills|hooks|agents|identity)/" "$DS"'
+ok "agent: designer's frontmatter names it" 'front "$DA" | grep -qx "name: designer"'
+ok "agent: designer is read-only" 'front "$DA" | grep -qx "tools: Read, Glob, Grep"'
+ok "agent: designer is not told of a second answer" '[ -f "$DA" ] && ! grep -qiE "codex|second model|other (designer|answer)|co-design" "$DA"'
+# One path to Codex: review.sh alone runs it and holds the sandbox logic
+runs="$(cd "$PLUG" && git ls-files -co --exclude-standard . | grep -v -E '\.test\.sh$' | grep -E '\.sh$|/bin/' | while IFS= read -r f; do grep -lE '^[^#]*(codex exec|mountinfo|default_permissions)' "$f"; done | paste -sd, -)"
+ok "one script runs codex: review.sh" '[ "$runs" = skills/fix-issue/review.sh ]'
+ok "SKILL.md: fix-issue's step 2 reads the design's checks" 'sed -n "/^## 2\./,/^## 3\./p" "$PLUG/skills/fix-issue/SKILL.md" | grep -qF "design-checks.sh"'
+ok "SKILL.md: the design line's exact format" 'grep -qF "Implements design: <record>, checks <V1, V2 ...>" "$PLUG/skills/fix-issue/SKILL.md"'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

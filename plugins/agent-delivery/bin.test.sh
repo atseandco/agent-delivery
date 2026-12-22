@@ -50,7 +50,7 @@ check() { # <command> <script> <its usage error>
 }
 
 check agent-delivery-review review.sh \
-  'review.sh: usage: review.sh scan|guard|compare|mark|check|ids|obligations|pending|idsfile|noids|decide|codex ...'
+  'review.sh: usage: review.sh scan|guard|compare|mark|check|ids|obligations|pending|idsfile|noids|decide|codex|ask|validate ...'
 check agent-delivery-profile profile.sh \
   'profile: usage: profile.sh check | files | get <key> | patterns | verify | regex <glob>'
 

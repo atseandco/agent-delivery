@@ -54,5 +54,18 @@ expect "two arguments" 2 "$(run "$SCHEMA" "$SCHEMA")"
 ok "read_markers declared, required, a list of strings" \
   'jq -e ".required | index(\"read_markers\")" "$SCHEMA" > /dev/null && jq -e ".properties.read_markers.type == \"array\" and .properties.read_markers.items.type == \"string\"" "$SCHEMA" > /dev/null'
 
+# 12. issue #11: without an argument, every output schema of the plugin is checked, the design's too
+expect "every schema of the plugin" 0 "$(run)"
+for f in fix-issue/review-output design/answer design/proposal design/verdict; do
+  ok "checks $f.schema.json" 'grep -qF "skills/$f.schema.json conforms" "$work/out"'
+done
+mkdir -p "$work/tree/plugins/agent-delivery/skills/a" "$work/tree/plugins/agent-delivery/skills/b"
+cp "$SCHEMA" "$work/tree/plugins/agent-delivery/skills/a/x.schema.json"
+cp "$work/missing.json" "$work/tree/plugins/agent-delivery/skills/b/y.schema.json"
+rc=0; (cd "$work/tree" && bash "$CHECK") > "$work/out" 2>&1 || rc=$?
+expect "one schema of several breaks a rule" 1 "$rc"
+rc=0; (mkdir "$work/none" && cd "$work/none" && bash "$CHECK") > "$work/out" 2>&1 || rc=$?
+expect "no schema found" 2 "$rc"
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -834,5 +834,43 @@ ok "codex: no lock left after a failure" '[ -z "$(ls -A "$RUN_LOG_DIR/reviews" 2
 bash "$R" codex "$W/secret.in" "$W/lock-out3.json" "$W/lock3" >"$W/109c.log" 2>&1; expect "codex: refused by the scan" 3 $?
 ok "codex: no lock left after a refusal" '[ -z "$(ls -A "$RUN_LOG_DIR/reviews" 2>/dev/null)" ]'
 
+# 98-103. ask: a call to Codex for another skill (the design, issue #11), through the same scan,
+# copy, denied paths, lock, guard and bound, with a schema and an effort of its own
+cat > "$W/ask.schema.json" <<'EOF'
+{"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "additionalProperties": false,
+ "required": ["answer", "read_markers"], "properties": {"answer": {"type": "string"}, "read_markers": {"type": "array", "items": {"type": "string"}}}}
+EOF
+cat > "$W/bin/codex" <<STUB
+#!/usr/bin/env bash
+case "\$1" in --version) echo "codex-cli 0.0.0-stub";; login) echo "Logged in using ChatGPT";;
+  *) printf '%s\n' "\$@" > "$W/args"; ls "$RUN_LOG_DIR/reviews" > "$W/ask-lock" 2>/dev/null; out=""; schema=""
+     while [ \$# -gt 0 ]; do case "\$1" in -o) out="\$2";; --output-schema) schema="\$2";; esac; shift; done
+     cp "\$schema" "$W/ask-schema-seen"; printf 'model: stub-model\nreasoning effort: high\n' >&2
+     echo '{"answer": "a", "read_markers": []}' > "\$out"; printf 'tokens used\n1,234\n' >&2;; esac
+STUB
+chmod +x "$W/bin/codex"; mkdir -p "$W/askdir"
+ask() { PATH="$W/bin:$PATH" bash "$R" ask "$@"; }
+ask "$W/clean.in" "$W/askdir/out.json" "$W/askdir/design-answer-c1-codex" "$W/ask.schema.json" high >"$W/98.log" 2>&1; expect "ask" 0 $?
+ok "ask: the effort given" 'grep -qxF "model_reasoning_effort=\"high\"" "$W/args"'
+ok "ask: no web search, no -m, no --sandbox" 'grep -qxF "web_search=\"disabled\"" "$W/args" && ! grep -qxE -e "-m|--model(=.*)?|-s|--sandbox(=.*)?" "$W/args"'
+ok "ask: the repository and the call's own directory denied" 'grep -qF "\"$REPO\"=\"deny\"" "$W/args" && grep -qF "\"$W/askdir\"=\"deny\"" "$W/args"'
+ok "ask: its own schema" 'cmp -s "$W/ask.schema.json" "$W/ask-schema-seen"'
+ok "ask: holds the review lock" 'grep -q "^codex\.[0-9]*$" "$W/ask-lock"'
+ok "ask: logged with model, effort, tokens and seconds" \
+  'tail -1 "$RUN_LOG_DIR/codex-calls.jsonl" | jq -e ".step == \"design-answer\" and .cycle == 1 and .tokens == 1234 and .model == \"stub-model\" and .effort == \"high\" and (.seconds | type) == \"number\"" >/dev/null'
+ask "$W/secret.in" "$W/askdir/s.json" "$W/askdir/s" "$W/ask.schema.json" high >"$W/99.log" 2>&1; expect "ask: secret in the input" 3 $?
+ask "$W/root.in" "$W/askdir/r.json" "$W/askdir/r" "$W/ask.schema.json" high >"$W/99b.log" 2>&1; expect "ask: repository path in the input" 9 $?
+ask "$W/clean.in" "$W/askdir/n.json" "$W/askdir/n" "$W/none.schema.json" high >"$W/99c.log" 2>&1; expect "ask: no such schema" 2 $?
+ask "$W/clean.in" "$W/askdir/e.json" "$W/askdir/e" "$W/ask.schema.json" 'high"' >"$W/99d.log" 2>&1; expect "ask: unusable effort" 2 $?
+# the review's own call keeps its settings
+PATH="$W/bin:$PATH" bash "$R" codex "$W/clean.in" "$W/askdir/rev.json" "$W/askdir/plan-c1-codex" >"$W/100.log" 2>&1
+ok "codex: no effort nor web search setting" '[ -s "$W/args" ] && ! grep -qE "model_reasoning_effort|web_search" "$W/args"'
+# validate: a schema and the read markers, for the same skill
+bash "$R" validate "$W/askdir/out.json" "$W/ask.schema.json" >"$W/101.log" 2>&1; expect "validate" 0 $?
+echo '{"answer": 1, "read_markers": []}' > "$W/askdir/bad.json"
+bash "$R" validate "$W/askdir/bad.json" "$W/ask.schema.json" >"$W/102.log" 2>&1; expect "validate: refused by the schema" 5 $?
+echo 'read-marker-0123456789' > "$W/ask.markers"
+bash "$R" validate "$W/askdir/out.json" "$W/ask.schema.json" --markers "$W/ask.markers" >"$W/103.log" 2>&1; expect "validate: a read marker missing" 5 $?
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

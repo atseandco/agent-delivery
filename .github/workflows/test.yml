@@ -1,6 +1,6 @@
 name: Test
 
-# Every test suite of this repository, one step each, and the review output schema against the
+# Every test suite of this repository, one step each, and the output schemas against the
 # strict-mode rules the second reviewer's run relies on. No path filter: the job is meant to be a
 # required check, so it reports on every pull request. A new *.test.sh needs its step here.
 on:
@@ -51,6 +51,12 @@ jobs:
       - name: Session launcher
         run: bash plugins/agent-delivery/identity/claude-agent.test.sh
 
+      - name: Design
+        run: bash plugins/agent-delivery/skills/design/design.test.sh
+
+      - name: Design checks of an issue
+        run: bash plugins/agent-delivery/skills/fix-issue/design-checks.test.sh
+
       - name: Repository profile
         run: bash plugins/agent-delivery/skills/fix-issue/profile.test.sh
 
@@ -69,5 +75,5 @@ jobs:
       - name: Schema check's own tests
         run: bash ci/check-review-schema.test.sh
 
-      - name: Review output schema against the strict-mode rules
+      - name: Output schemas against the strict-mode rules
         run: bash ci/check-review-schema.sh
