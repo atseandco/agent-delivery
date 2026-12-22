@@ -40,15 +40,25 @@ jq --arg s "\$sha" --slurpfile m "$W/m" 'if .proposal_sha256? == "@SHA" then .pr
   | if .read_markers == ["@MARKERS"] then .read_markers = \$m[0] else . end' "$W/codex.json" > "\$out"
 printf 'tokens used\n12,345\n' >&2
 STUB
-# gh: records the body it is asked to post
+# gh: keeps each body it is asked to post in $W/posted-<n>, and fails on the post numbered GH_FAIL;
+# serves $W/issue.json as an issue and the first comment posted as a comment of issue 7
 cat > "$W/bin/gh" <<STUB
 #!/usr/bin/env bash
-printf '%s\n' "\$@" > "$W/gh-args"
-for a in "\$@"; do case "\$a" in body=@*) cp "\${a#body=@}" "$W/posted";; esac; done
-echo "https://github.com/o/r/issues/7#issuecomment-1"
+file=""; for a in "\$@"; do case "\$a" in body=@*) file="\${a#body=@}";; esac; done
+if [ -z "\$file" ]; then
+  case "\$*" in
+    *issues/comments/1*) jq -n --rawfile b "$W/posted-1" '{body: \$b, user: {login: "bot"}, issue_url: "https://api.github.com/repos/o/r/issues/7"}';;
+    *) cat "$W/issue.json";;
+  esac; exit
+fi
+printf '%s\n' "\$@" > "$W/gh-args"; echo post >> "$W/posts"; n="\$(grep -c . "$W/posts")"
+[ "\${GH_FAIL:-}" = "\$n" ] && { echo "HTTP 502" >&2; exit 1; }
+cp "\$file" "$W/posted-\$n"; echo "https://github.com/o/r/issues/7#issuecomment-\$n"
 STUB
 chmod +x "$W/bin/codex" "$W/bin/gh"
 D() { (cd "$P" && PATH="$W/bin:$PATH" bash "$S" "$@") > "$W/log" 2>&1; }
+posts() { if [ -f "$W/posts" ]; then grep -c . "$W/posts"; else echo 0; fi; }
+noposts() { rm -f "$W/posts" "$W/gh-args" "$W"/posted-*; }
 calls() { if [ -f "$W/codex-calls" ]; then grep -c . "$W/codex-calls"; else echo 0; fi; }
 
 # ---- fixtures -------------------------------------------------------------------------------
@@ -140,6 +150,8 @@ other='co-designer|other (designer|answer|model)|another (designer|answer|model)
 ok "neither input tells of another answer" '[ -s "$W/stdin" ] && ! cat "$W/stdin" "$W/claude-stdin" | sed "s/CLAUDE\.md//g" | grep -qiE "$other"'
 ok "the input sets AGENTS.md's review rules aside" 'grep -qF "You are not a reviewer" "$W/stdin"'
 ok "the input keeps AGENTS.md's rules on writing and secrets" 'grep -qF "never writing and never reading secrets" "$W/stdin"'
+brief_rule='a decision (a solution or a replacement included) in at most 150 words'
+ok "both inputs ask for brevity" 'grep -qF "$brief_rule" "$W/stdin" && grep -qF "$brief_rule" "$W/claude-stdin" && grep -qF "any other field in at most 60" "$W/stdin"'
 ok "codex at effort high" 'grep -qxF "model_reasoning_effort=\"high\"" "$W/args"'
 ok "codex without -m" '! grep -qxE -e "-m|--model(=.*)?|model=.*" "$W/args"'
 ok "codex without web search" 'grep -qxF "web_search=\"disabled\"" "$W/args"'
@@ -205,7 +217,8 @@ clean
 # D1 signed with a check; D2 maintainer; D3 open and reversible; D4 open, not reversible
 c D1; c D2 ".maintainer_question = $Q"; c D3; c D4 '.reversible = false'
 proposed "$W/l" local
-vv D1 agreed_with_checks; vv D2 agreed ".maintainer_question = $Q"; vv D3 approach_fails; vv D4 approach_fails
+vv D1 agreed_with_checks; vv D2 agreed_with_checks ".maintainer_question = $Q"; vv D3 approach_fails
+vv D4 approach_fails '.checks = [{title: "moreover D4", criterion: "c4"}]'
 D record "$W/l"; expect "no record without a verdict" 12 $?
 verdict "$W"/v-D*.json | codex "$W/l" verdict; expect "local: verdict" 0 $?
 D prepare "$W/l" revision; expect "local: no revision" 12 $?
@@ -216,6 +229,9 @@ R="$W/l/record.md"
 ok "record: partial, on the first line" '[ "$(head -1 "$R")" = "Design record: partial" ]'
 ok "outcomes: one open choice leaves the others" '[ "$(jq -r "map(.id + \"=\" + .outcome) | join(\",\")" "$W/l/outcome.json")" = "D1=signed,D2=maintainer,D3=open,D4=open" ]'
 ok "record: the check, numbered, with its criterion" 'grep -A1 -xF -e "- V1 (D1): check of D1" "$R" | grep -qxF "  Criterion: test of D1 passes"'
+ok "record: a maintainer choice's check is numbered too" 'sed -n "/^## Checks/,/^## What/p" "$R" | grep -A1 -xF -e "- V2 (D2): check of D2" | grep -qxF "  Criterion: test of D2 passes"'
+ok "record: it holds once the maintainer has answered" 'sed -n "/^## Checks/,/^## What/p" "$R" | grep -qF "V2 (D2) holds once the maintainer has answered"'
+ok "record: no number for a choice whose approach fails" '! grep -q "^- V3" "$R" && grep -qF "moreover D4" "$R"'
 ok "record: the maintainer's question and its kind" 'grep -qF "Is 40 euros a month accepted?" "$R" && grep -qF "spending" "$R"'
 d3="$(sed -n '/^### D3/,/^### D4/p' "$R" 2>/dev/null)"; d4="$(sed -n '/^### D4/,/^## /p' "$R" 2>/dev/null)"
 ok "record: reversible, the safest option, unsigned" 'grep -qF "safest of D3" <<<"$d3" && grep -qi "unsigned" <<<"$d3" && grep -qF "slower" <<<"$d3"'
@@ -225,18 +241,39 @@ for h in Problem Decisions "Rejected options" Evidence "Remaining assumptions" C
 done
 ok "record: the proposal's sha256" 'grep -qF "$(sha256sum "$W/l/proposal-1.json" | cut -d" " -f1)" "$R"'
 D post "$W/l"; expect "post without an issue prints the record" 0 $?
-ok "printed, not posted" 'grep -qxF "Design record: partial" "$W/log" && [ ! -e "$W/gh-args" ]'
+ok "printed, not posted" 'grep -qxF "Design record: partial" "$W/log" && grep -qxF "## Evidence" "$W/log" && [ "$(posts)" = 0 ]'
 # a proposal changed after the signature
 cp -r "$W/l" "$W/l2"; jq '.choices[0].decision = "edited"' "$W/l/proposal-1.json" > "$W/l2/proposal-1.json"
 D record "$W/l2"; expect "a proposal changed after signature" 11 $?
 ok "says the signature is void" 'grep -qi "void" "$W/log"'
 D post "$W/l2"; expect "nor is it posted" 11 $?
+# the signature covers what the proposal rests on
+for f in brief facts; do
+  rm -rf "$W/l2"; cp -r "$W/l" "$W/l2"; echo "At most 9000." >> "$W/l2/$f.md"
+  D record "$W/l2"; expect "$f.md changed after signature" 11 $?
+  ok "names $f.md" 'grep -qF "$f.md" "$W/log" && grep -qi "void" "$W/log"'
+done
 clean
-# every call counts: a refused answer at level local leaves too few calls to finish
+# a refused output is asked once more, outside the limit; a second refusal ends the call
 c D1; brief > "$W/brief.md"; D brief "$W/l3" local "$W/brief.md"
-echo 'not json' > "$W/codex.json"; answer | jq '.read_markers = []' | claude "$W/l3" answer
-D prepare "$W/l3" answer; expect "local: the limit holds after a refused output" 12 $?
-ok "local: says the limit" 'grep -qF "4" "$W/log"'
+cp -r "$W/l3" "$W/l4"
+bad() { answer | jq '.read_markers = []'; }
+bad | claude "$W/l3" answer; expect "local: an answer refused" 5 $?
+answer | claude "$W/l3" answer; expect "local: asked once more" 0 $?
+bad | codex "$W/l3" answer; expect "local: Codex's answer refused" 5 $?
+answer | codex "$W/l3" answer; expect "local: Codex asked once more" 0 $?
+ok "Codex is told why" 'grep -qF "was refused" "$W/stdin" && grep -qF "read markers" "$W/stdin"'
+echo none > "$W/facts.md"; D facts "$W/l3" "$W/facts.md"
+proposal "$W/c-D1.json" | jq '.choices = []' | claude "$W/l3" proposal; expect "local: a proposal refused" 5 $?
+proposal "$W/c-D1.json" | claude "$W/l3" proposal; expect "local: the proposal asked once more" 0 $?
+v D1 agreed > "$W/v-D1.json"; verdict "$W/v-D1.json" | jq '.verdicts = []' | codex "$W/l3" verdict; expect "local: a verdict refused" 5 $?
+verdict "$W/v-D1.json" | codex "$W/l3" verdict; expect "local: the verdict asked once more" 0 $?
+D record "$W/l3"; expect "local: every output refused once, and still a record" 0 $?
+ok "local: signed" '[ "$(head -1 "$W/l3/record.md")" = "Design record: signed" ]'
+bad | claude "$W/l4" answer; bad | claude "$W/l4" answer; expect "a second refusal" 5 $?
+D prepare "$W/l4" answer; expect "a call refused twice is ended" 12 $?
+rm -f "$W/codex-calls"; answer | codex "$W/l4" answer; expect "nor is another call spent on a design that cannot finish" 12 $?
+ok "Codex was not called for it" '[ "$(calls)" = 0 ]'
 clean
 
 # ---- 6. structural level: one revision, one last verdict ------------------------------------
@@ -256,9 +293,11 @@ cp -r "$W/s" "$W/s-rev"
 D record "$W/s"; expect "structural: the last verdict comes before the record" 12 $?
 v D1 approach_fails > "$W/v-D1.json"; v D2 agreed > "$W/v-D2.json"
 verdict "$W"/v-D*.json | codex "$W/s" last-verdict; expect "an agreed choice is not reopened" 5 $?
-D record "$W/s"; expect "after a refused last verdict, no call is left: the first version stands" 0 $?
+D record "$W/s"; expect "a last verdict refused once is due again" 12 $?
+verdict "$W"/v-D*.json | codex "$W/s" last-verdict; expect "refused a second time" 5 $?
+D record "$W/s"; expect "after a last verdict refused twice, the first version stands" 0 $?
 ok "its open choice stays open" '[ "$(jq -r "map(.outcome) | join(\",\")" "$W/s/outcome.json")" = "signed,open" ]'
-D codex "$W/s" last-verdict; expect "structural: the limit of six calls holds" 12 $?
+D codex "$W/s" last-verdict; expect "structural: no third last verdict" 12 $?
 rm -rf "$W/s"; cp -r "$W/s-rev" "$W/s"
 verdict "$W/v-D2.json" | codex "$W/s" last-verdict; expect "last verdict" 0 $?
 ok "structural: six calls" '[ "$(jq ".calls | length" "$W/s/state.json")" = 6 ]'
@@ -266,8 +305,59 @@ D prepare "$W/s" revision; expect "structural: no second revision" 12 $?
 D record "$W/s"; expect "structural: record" 0 $?
 ok "structural: signed, the first verdict's check kept" 'head -1 "$W/s/record.md" | grep -qxF "Design record: signed" && grep -qxF -e "- V1 (D1): check of D1" "$W/s/record.md"'
 ok "structural: the last version's sha256" 'grep -qF "$(sha256sum "$W/s/proposal-2.json" | cut -d" " -f1)" "$W/s/record.md"'
+# the record is posted as two comments, measured before either is posted
+cp -r "$W/s" "$W/p1"; cp -r "$W/s" "$W/p2"; cp -r "$W/s" "$W/p3"; noposts
 D post "$W/s"; expect "post on the issue" 0 $?
-ok "posted on its issue, first line first" 'grep -qF "issues/7/comments" "$W/gh-args" && [ "$(head -1 "$W/posted")" = "Design record: signed" ]'
+ok "two comments on its issue" '[ "$(posts)" = 2 ] && grep -qF "issues/7/comments" "$W/gh-args"'
+ok "their first lines" '[ "$(head -1 "$W/posted-1")" = "Design record: signed" ] && [ "$(head -1 "$W/posted-2")" = "Design record details" ]'
+has() { local f="$1" h; shift; for h in "$@"; do grep -qxF "## $h" "$f" || return 1; done; }
+hasnt() { local f="$1" h; shift; for h in "$@"; do ! grep -qxF "## $h" "$f" || return 1; done; }
+one=(Problem Decisions Checks Signatures); two=("Rejected options" Evidence "Remaining assumptions" "What would reopen it")
+ok "the first holds what is decided, the second what it rests on" 'has "$W/posted-1" "${one[@]}" && hasnt "$W/posted-1" "${two[@]}" && has "$W/posted-2" "${two[@]}" && hasnt "$W/posted-2" "${one[@]}"'
+ok "the first holds the calls, and points to the details" 'grep -qF "| 6. last-verdict, Codex |" "$W/posted-1" && grep -qF "Design record details" "$W/posted-1"'
+ok "the details name the version they belong to" 'grep -qF "$(sha256sum "$W/s/proposal-2.json" | cut -d" " -f1)" "$W/posted-2"'
+ok "record.md stays complete" 'has "$W/s/record.md" "${one[@]}" "${two[@]}"'
+D post "$W/s"; expect "a posted record is not posted again" 12 $?
+ok "still two comments" '[ "$(posts)" = 2 ]'
+# fix-issue reads the first comment
+echo '{"body": "Implements design: https://github.com/o/r/issues/7#issuecomment-1, checks V1"}' > "$W/issue.json"
+(cd "$P" && PATH="$W/bin:$PATH" bash "$HERE/../fix-issue/design-checks.sh" 9) > "$W/dc.json" 2>/dev/null; expect "design-checks.sh reads the first comment" 0 $?
+ok "with the check and its criterion" '[ "$(jq -r ".[0].criterion" "$W/dc.json" 2>/dev/null)" = "test of D1 passes" ]'
+# the second fails: only it is posted again
+noposts; GH_FAIL=2 D post "$W/p1"; expect "the details fail after the record is posted" 14 $?
+ok "says what is posted and what is not" 'grep -qF "issuecomment-1" "$W/log" && grep -qi "details" "$W/log"'
+D post "$W/p1"; expect "post again" 0 $?
+ok "only the details are posted again" '[ "$(posts)" = 3 ] && [ "$(head -1 "$W/posted-3")" = "Design record details" ]'
+noposts; GH_FAIL=1 D post "$W/p2"; expect "the first comment fails" 2 $?
+ok "the details are not posted without it" '[ "$(posts)" = 1 ]'
+D post "$W/p2"; expect "then both are posted" 0 $?
+ok "both, once" '[ "$(posts)" = 3 ] && [ "$(head -1 "$W/posted-2")" = "Design record: signed" ]'
+# too long: nothing is posted. The text is put in an accepted file, whose sha256 is set to match.
+grow() { # <dir> <jq path> <characters>
+  jq --argjson n "$3" "$2 = (\"é\" * \$n)" "$1/proposal-2.json" > "$W/g.json" && cp "$W/g.json" "$1/proposal-2.json"
+  local h; h="$(sha256sum "$1/proposal-2.json" | cut -d' ' -f1)"
+  jq --arg h "$h" '.calls |= map(if .file == "proposal-2.json" then .sha256 = $h else . end)' "$1/state.json" > "$W/g.json" && cp "$W/g.json" "$1/state.json"
+}
+noposts; cp -r "$W/p3" "$W/p4"; cp -r "$W/p3" "$W/p5"
+grow "$W/p3" '.choices[0].evidence[0].fact' 65536; D post "$W/p3"; expect "details too long" 13 $?
+ok "nothing posted, the part and its size named" '[ "$(posts)" = 0 ] && grep -qE "details.* 6[5-9][0-9]{3} " "$W/log"'
+ok "too long: record.md is complete" 'has "$W/p3/record.md" "${one[@]}" "${two[@]}"'
+grow "$W/p4" '.choices[0].decision' 65536; D post "$W/p4"; expect "first comment too long" 13 $?
+ok "nothing posted either" '[ "$(posts)" = 0 ]'
+grow "$W/p5" '.choices[0].evidence[0].fact' 60000; D post "$W/p5"; expect "characters are counted, not bytes" 0 $?
+
+# every one of the six calls refused once: the revision and its verdict still take place
+c D1; c D2; cp -r "$W/started-structural-none" "$W/s6" 2>/dev/null || start "$W/s6" structural
+proposal "$W"/c-D*.json | jq '.choices = []' | claude "$W/s6" proposal; proposal "$W"/c-D*.json | claude "$W/s6" proposal
+v D1 agreed > "$W/v-D1.json"; v D2 approach_fails > "$W/v-D2.json"
+verdict "$W/v-D1.json" | codex "$W/s6" verdict; verdict "$W"/v-D*.json | codex "$W/s6" verdict; expect "structural: the verdict asked once more" 0 $?
+choice D2 '.decision = "revised D2"' > "$W/r0.json"; proposal "$W/r0.json" | claude "$W/s6" revision
+D record "$W/s6"; expect "a revision refused once is due again" 12 $?
+proposal "$W/r.json" | claude "$W/s6" revision; expect "structural: the revision asked once more" 0 $?
+v D2 agreed > "$W/v-D2.json"; verdict "$W"/v-D*.json | codex "$W/s6" last-verdict; verdict "$W/v-D2.json" | codex "$W/s6" last-verdict; expect "structural: the last verdict asked once more" 0 $?
+D record "$W/s6"; expect "structural: refusals do not use up the design" 0 $?
+ok "structural: signed all the same" '[ "$(head -1 "$W/s6/record.md")" = "Design record: signed" ]'
+D prepare "$W/s6" revision; expect "structural: still one revision" 12 $?
 # a revision that changes an agreed choice puts it to the last verdict again
 rm -rf "$W/s"; cp -r "$W/s-base" "$W/s"
 choice D1 ".decision = \"changed D1\"" > "$W/r1.json"
@@ -285,6 +375,9 @@ cp -r "$W/g" "$W/g1"; cp -r "$W/g" "$W/g2"; cp -r "$W/g" "$W/g3"
 verdict "$W/v-D1.json" > "$W/codex.json"
 STUB_EXIT=1 D codex "$W/g1" verdict; expect "codex unavailable" 6 $?
 D codex "$W/g1" verdict; expect "codex unavailable is not retried" 12 $?
+cp -r "$W/g" "$W/g4"; echo "V" >> "$W/g4/facts.md"; rm -f "$W/codex-calls"
+D codex "$W/g4" verdict; expect "facts changed before the verdict" 11 $?
+ok "Codex is not asked to sign on them" '[ "$(calls)" = 0 ]'
 STUB_WRITE="$P/written" D codex "$W/g2" verdict; expect "the work tree changed during a call" 4 $?
 echo x > "$P/written"; D codex "$W/g3" verdict; expect "the work tree changed during the design" 4 $?
 rm -f "$P/written"

@@ -83,6 +83,8 @@ issue "Implements design: https://github.com/o/r/issues/300#issuecomment-901, ch
 issue "Implements design: https://github.com/x/y/issues/300#issuecomment-900, checks V1"; run; expect "record of another repository" 3 $?
 issue "Implements design: https://github.com/o/r/issues/301#issuecomment-900, checks V1"; run; expect "comment of another issue" 3 $?
 sed 1d "$W/record.md" > "$W/noline.md"; comment maint "$W/noline.md"; issue "Implements design: $URL, checks V1"; run; expect "a comment that is not a record" 3 $?
+{ echo "Design record details"; sed 1d "$W/record.md"; } > "$W/details.md"; comment maint "$W/details.md"; run; expect "the details are not a record" 3 $?
+ok "says to name the record's own comment" 'grep -qF "the details of a design record" "$W/err"'
 sed '/^  Criterion: A test/d' "$W/record.md" > "$W/nocrit.md"; comment maint "$W/nocrit.md"; run; expect "a check without its criterion" 3 $?
 { cat "$W/record.md"; printf -- '- V1 (D2): again\n  Criterion: c\n'; } > "$W/twice.md"; comment maint "$W/twice.md"; run; expect "a check defined twice" 3 $?
 comment maint
