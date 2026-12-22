@@ -348,5 +348,16 @@ for lock in subagent codex; do
 done
 kill "$SLEEPER"; wait "$SLEEPER" 2>/dev/null; rm -f "$LOCKS/codex.$SLEEPER"; SLEEPER=""
 
+# 8. design-bp (issue #12): each command it gives, run alone, is one the guards let through
+if [ -f "$PLUG/skills/design-bp/SKILL.md" ]; then snippets "$PLUG/skills/design-bp/SKILL.md"; fi > "$W/7.bp"
+ok "snippets: found in design-bp" '[ "$(wc -l < "$W/7.bp")" -ge 15 ]'
+complete design-bp "$W/7.bp"
+ok "design-bp: says how to run a command before the first snippet" \
+  'awk "/\`\`\`bash/ { exit } { print }" "$PLUG/skills/design-bp/SKILL.md" 2>/dev/null | tr "\n" " " | grep -qF "no variable, no \`cd\`, no operator"'
+while IFS= read -r c; do
+  c="$(jq -r .cmd <<<"$c")"
+  allowed "snippet: ${c//"$PLUG"/}" "$(tool s1 Bash "$(bash_in "$c")")"
+done < "$W/7.bp"
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

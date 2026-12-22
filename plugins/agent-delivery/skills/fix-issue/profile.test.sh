@@ -183,5 +183,19 @@ expect "verify: an unknown commit" 2 "$(ver no-such-ref)"
 expect "verify: an option in place of a commit" 2 "$(ver --stat)"
 expect "verify: two arguments" 2 "$(ver main main)"
 
+# 11. business_process: optional, and checked when it is there (issue #12)
+BPK='.business_process = {"directory": "docs/business-processes", "domain": "docs/domain", "situations": ["no network"], "forbidden_terms": []}'
+variant "$BPK"; expect "business_process: valid" 0 "$(run check)"
+run get business_process.directory >/dev/null; ok "business_process: read" '[ "$(cat "$W/out")" = docs/business-processes ]'
+cp "$W/valid.json" "$W/p.json"; expect "business_process: a profile without it stays valid" 0 "$(run check)"
+expect "business_process: absent, get says so" 3 "$(run get business_process)"
+bad "business_process: not an object"      '.business_process = "x"'                      'business_process'
+bad "business_process: unknown key"        "$BPK | .business_process.owner = \"x\""       'business_process.owner'
+bad "business_process: missing directory"  "$BPK | del(.business_process.directory)"      'business_process.directory'
+bad "business_process: absolute domain"    "$BPK | .business_process.domain = \"/d\""     'business_process.domain'
+bad "business_process: no situation"       "$BPK | .business_process.situations = []"     'business_process.situations'
+bad "business_process: a term not a string" "$BPK | .business_process.forbidden_terms = [1]" 'business_process.forbidden_terms'
+bad "an unknown key beside it"             "$BPK | .business_processes = {}"              'business_processes: unknown key'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
