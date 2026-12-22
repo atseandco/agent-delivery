@@ -24,6 +24,9 @@ cat > "$P/docs/decisions.md" <<'X'
 | ADR-NEW | New | proposed |
 X
 echo '# old' > "$P/docs/adr/ADR-OLD-slug.md"
+echo '# one' > "$P/docs/adr/ADR-ONE-slug.md"
+# As in a real index: a table of prefixes, whose rows and headers begin a decision's file name too
+printf '\n| Prefix | Domain | Folder |\n|---|---|---|\n| `ADR` | All | `docs/adr/` |\n' >> "$P/docs/decisions.md"
 printf '# Naming\n\n## Aggregate identifiers\n\nText.\n\n## Audit & lifecycle\n' > "$P/docs/naming.md"
 cat > "$P/docs/domain/access.md" <<'X'
 ---
@@ -224,6 +227,8 @@ untraced "a source that does not exist" '.rules[1].sources = ["docs/none.md#x"]'
 untraced "a source without its section" '.rules[1].sources = ["docs/naming.md"]' "docs/naming.md"
 untraced "a source whose section does not exist" '.rules[1].sources = ["docs/naming.md#INV-ACCESS-01"]' "docs/naming.md#INV-ACCESS-01"
 untraced "a draft as a source" '.rules[1].sources = ["docs/draft.md#idea"]' "docs/draft.md" "draft"
+fresh; jq '.rules[1].sources = ["docs/adr/ADR-ONE-slug.md#one"]' "$W/trace.json" > "$W/t.json"
+C; expect "an active decision as a source, whatever other rows the index holds" 0 $?
 untraced "a superseded decision as a source" '.rules[1].sources = ["docs/adr/ADR-OLD-slug.md#old"]' "ADR-OLD"
 untraced "the new document as its own source" '.rules[1].sources = ["'"$BP"'/process.md#BP003-R2"]' "BP003-R2"
 untraced "words the issue does not hold" '.rules[1].sources = ["issue: \"invites everyone\""]' "invites everyone"

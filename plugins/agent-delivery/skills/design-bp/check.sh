@@ -217,7 +217,7 @@ t() { jq -r "$@" "$T"; }
 answered() { jq -e --arg q "$1" '.answers[$q] | . != null and (has("reason") | not)' "$V" > /dev/null; }
 line_of() { awk -F'\t' -v id="$1" '$2 == id { print $1; exit }' "$2"; }
 source_ok() { # <file> <line> <identifier> <source>
-  local f="$1" n="$2" id="$3" s="$4" path sec words status base
+  local f="$1" n="$2" id="$3" s="$4" path sec words status base r
   case "$s" in
     Q[0-9]*) answered "$s" || fail "$f" "$n" "$id: its source $s is not an answered question" ;;
     issue:*)
@@ -232,10 +232,11 @@ source_ok() { # <file> <line> <identifier> <source>
       status="$(front "$TMP/source" status)"; status="${status#*$'\t'}"
       [ -z "$status" ] || [ "$status" = validated ] || active "$status" || fail "$f" "$n" "$id: its source $path is not active: $status"
       base="$(basename "$path" .md)"
-      while IFS= read -r r; do
-        [[ "$base" == "$r" || "$base" == "$r"-* ]] || continue
-        status="$(index_status "$r")"; active "$status" || fail "$f" "$n" "$id: its source $r is not active: $status"
-      done < <(awk -F'|' '/^[|]/ { c = $2; gsub(/[`* \t]/, "", c); sub(/^\[/, "", c); sub(/\].*$/, "", c); if (c ~ /[0-9A-Z]/ && c !~ /^-+$/) print c }' "$INDEX")
+      # The file of a decision begins with its identifier. The longest that fits is its row: an index
+      # also holds headers and prefixes, which begin the same name.
+      r="$(awk -F'|' -v base="$base" '/^[|]/ { c = $2; gsub(/[`* \t]/, "", c); sub(/^\[/, "", c); sub(/\].*$/, "", c)
+        if (c != "" && (base == c || index(base, c "-") == 1) && length(c) > length(best)) best = c } END { print best }' "$INDEX")"
+      if [ -n "$r" ]; then status="$(index_status "$r")"; active "$status" || fail "$f" "$n" "$id: its source $r is not active: $status"; fi
       if [ "$path" = "$f" ] && [ "$sec" = "$id" ] && [ "$(text_of "$id" < "$f")" != "$(text_of "$id" < "$TMP/source")" ]; then
         fail "$f" "$n" "$id changed: its former text is not the source of the new one"; fi ;;
     *) fail "$f" "$n" "$id: \"$s\" is not a source: Q<n>, <path>#<section>, or issue: \"<words>\"" ;;

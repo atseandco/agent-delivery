@@ -28,7 +28,7 @@ in a variable, chain two commands, pipe or redirect: the run guards refuse what 
 
 `<dir>` is this run's directory, outside the repository: a new directory in the session's scratchpad if
 one is given, otherwise under `mktemp -d`. Name it in the conversation. Write the files you author (the brief, the JSON
-files, the trace) beside it, not in it. `bp.sh`'s header gives every command, exit code and the form of each JSON
+files, the trace) in a second new directory, never in `<dir>` nor in one that another run may share. `bp.sh`'s header gives every command, exit code and the form of each JSON
 file, and `check.sh`'s what is checked and the form of the trace: read both headers before you write one.
 
 ## 1. The mode
@@ -222,9 +222,16 @@ to 4, The ledger, and Deciding), with these differences and no other:
   ${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh review $ARGUMENTS <dir> 2 <claude.json|invalid> <codex.json|invalid> <changes.md>
   ```
 
-- A finding that needs a business answer, escalated or not, is a question to the maintainer, never your choice: commit,
-  push with `--unfinished` (step 5), then a second series (step 3) with `opened_by` "review", and end.
+- A finding that needs a business answer, escalated or not, is a question to the maintainer, never your choice. Correct
+  first the other blocking findings, those that need no answer, and run `check.sh` again. Leave the work on GitHub (below), then ask with a
+  second series (step 3), `opened_by` "review", and end. When both series are used, propose a smaller scope and end.
 - After a `continue`, a change to a document is reviewed by nobody: make none.
+
+### Whenever you end before the pull request
+
+The next run sees only GitHub and the repository. Once a document is begun and the paths are approved, commit what
+stands and push it with `--unfinished` (step 5), whatever the reason you end for, a refusal of `check.sh` included. In the
+conversation, name each blocking finding still open: the next run reviews the documents again.
 
 ## 5. The pull request
 
