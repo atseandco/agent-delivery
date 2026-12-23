@@ -197,5 +197,19 @@ bad "business_process: no situation"       "$BPK | .business_process.situations 
 bad "business_process: a term not a string" "$BPK | .business_process.forbidden_terms = [1]" 'business_process.forbidden_terms'
 bad "an unknown key beside it"             "$BPK | .business_processes = {}"              'business_processes: unknown key'
 
+# 12. sensitive_areas: optional, and checked when it is there (issue #13)
+SAK='.sensitive_areas = [{"paths": ["src/auth/**"], "stake": "who may do what", "$comment": "kept"}, {"paths": ["billing/**", "*.pay"], "stake": "money"}]'
+variant "$SAK"; expect "sensitive_areas: valid" 0 "$(run check)"
+run get sensitive_areas >/dev/null; ok "sensitive_areas: read" '[ "$(jq -r ".[1].stake" "$W/out")" = money ]'
+cp "$W/valid.json" "$W/p.json"; expect "sensitive_areas: a profile without it stays valid" 0 "$(run check)"
+bad "sensitive_areas: not a list"        '.sensitive_areas = {}'                          'sensitive_areas'
+bad "sensitive_areas: an empty list"     '.sensitive_areas = []'                          'sensitive_areas'
+bad "sensitive_areas: not an object"     '.sensitive_areas = ["src/**"]'                  'sensitive_areas[0]'
+bad "sensitive_areas: no path"           "$SAK | .sensitive_areas[1].paths = []"          'sensitive_areas[1].paths'
+bad "sensitive_areas: paths missing"     "$SAK | del(.sensitive_areas[0].paths)"          'sensitive_areas[0].paths'
+bad "sensitive_areas: stake missing"     "$SAK | del(.sensitive_areas[0].stake)"          'sensitive_areas[0].stake'
+bad "sensitive_areas: a blank stake"     "$SAK | .sensitive_areas[0].stake = \" \""       'sensitive_areas[0].stake'
+bad "sensitive_areas: an unknown key"    "$SAK | .sensitive_areas[0].severity = \"high\"" 'sensitive_areas[0].severity'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

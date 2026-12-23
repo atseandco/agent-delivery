@@ -35,7 +35,8 @@ exploration | claude "$D"; expect "asked once more" 0 $?
 ok "told why" 'grep -qF "was refused" "$W/claude-stdin"'
 B prepare "$D"; expect "an accepted exploration is not made again" 12 $?
 decisions 1 > "$W/dec.json"; B decisions 7 "$D" "$W/dec.json"; expect "no decision file before both explorations" 12 $?
-exploration 'del(.examined[] | select(.situation == "a repeated action"))' > "$W/codex.json"; B codex "$D"; expect "Codex: misuse is examined too" 5 $?
+exploration 'del(.examined[] | select(.situation == "acting after a right was withdrawn"))' > "$W/codex.json"; B codex "$D"; expect "Codex: misuse is examined too" 5 $?
+ok "names it" 'grep -qF "not examined: acting after a right was withdrawn" "$W/log"'
 exploration '.questions[0].options |= .[:1]' > "$W/codex.json"; B codex "$D"; expect "Codex: a question with one option, refused twice" 5 $?
 B codex "$D"; expect "Codex: at most one repeat" 12 $?
 ok "two Codex calls after the split's one, no more" '[ "$(calls)" = 3 ]'
@@ -43,6 +44,9 @@ ok "two Codex calls after the split's one, no more" '[ "$(calls)" = 3 ]'
 D="$W/d2"; one_process "$D"; B brief 7 "$D" "$W/brief.md"; exploration | claude "$D"; exploration > "$W/codex.json"; B codex "$D"; expect "Codex's exploration" 0 $?
 part() { sed -n '/^===== FEATURE/,/^===== END OF SITUATIONS/p' "$1" | grep -vE '^read-marker-'; }
 ok "the same brief in both" '[ -n "$(part "$W/stdin")" ] && [ "$(part "$W/stdin")" = "$(part "$W/claude-stdin")" ]'
+misuses() { sed -n '/^===== SITUATIONS/,/^===== END/p' "$1" | grep -c '^- acting '; }
+ok "both examine the five misuses, and no other" '[ "$(misuses "$W/stdin")" = 5 ] && [ "$(misuses "$W/claude-stdin")" = 5 ] && ! grep -qE "^- (someone |a repeated)" "$W/stdin"'
+ok "both are told when a misuse matters, what its situation says, and when it is out" '(for f in "$W/stdin" "$W/claude-stdin"; do tr "\n" " " < "$f" | tr -s " " | grep -F "an identity, a right, personal data, money, files or another company" | grep -F "what is refused" | grep -F "what stays unchanged" | grep -qF "no behaviour that another situation" || exit 1; done)'
 ok "the feature in the maintainer's words" 'grep -qxF "An owner invites someone." "$W/stdin"'
 ok "neither learns of another" '[ -s "$W/stdin" ] && [ -s "$W/claude-stdin" ] && ! cat "$W/stdin" "$W/claude-stdin" | sed "s/CLAUDE\.md//g" | grep -qiE "codex|claude|other (explorer|answer|model)|another (explorer|answer|model|exploration)|second (explorer|answer|model)|two explorations"'
 ok "both hold the rules of derivation" 'grep -qF "the model constrains the technology" "$W/stdin" && grep -qF "the model constrains the technology" "$W/claude-stdin"'
@@ -90,6 +94,9 @@ ok "it says that the recommendations were applied together" 'grep -qE "Q1, Q2.*a
 ok "options, consequences, recommendation" 'grep -qF "**Q2**" "$F" && grep -qF "a. one" "$F" && grep -qF "c2" "$F" && grep -qE "Recommended: a" "$F"'
 ok "the paths to approve, and how to answer" 'grep -qxF -e "- \`docs/bp/BP-003-invite/process.md\`" "$F" && grep -qF "Paths: yes" "$F"'
 ok "nothing dropped in silence" 'grep -qF "answered by docs/decisions.md" "$F"'
+hold() { mkdir -p "$AGENT_WITHHELD_DIR/o__r"; jq -n --arg t "$1" '{id: "W1", session: "", titles: [$t], quotes: [], places: [], words: []}' > "$AGENT_WITHHELD_DIR/o__r/W1.json"; }
+hold "Someone is invited."; cp "$GH_STUB" "$W/before.json"; B post 7 "$D" decisions; expect "a withheld point is not posted" 15 $?
+ok "nothing is" 'cmp -s "$GH_STUB" "$W/before.json"'; rm -r "$AGENT_WITHHELD_DIR"
 B post 7 "$D" decisions; expect "posted" 0 $?
 B post 7 "$D" decisions; expect "not posted twice" 12 $?
 cp "$GH_STUB" "$W/posted.json"

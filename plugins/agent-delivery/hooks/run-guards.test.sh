@@ -11,6 +11,7 @@ H="$PLUG/hooks/run-guards.sh"
 D="$PLUG/skills/fix-issue/declare-stop.sh"
 R="$PLUG/skills/fix-issue/review.sh"
 W="$(mktemp -d)"; SLEEPER=""
+export AGENT_WITHHELD_DIR="$W/withheld"
 trap '[ -n "$SLEEPER" ] && kill "$SLEEPER" 2>/dev/null; rm -rf "$W"' EXIT
 pass=0; fail=0
 expect() { if [ "$2" = "$3" ]; then echo "PASS $1 (exit $3)"; pass=$((pass+1)); else echo "FAIL $1 (expected $2, got $3)"; fail=$((fail+1)); fi; }
@@ -71,6 +72,12 @@ hook subagent-start "$(sub SubagentStart s1 Explore x1)" > "$W/1.out"; expect "S
 ok "another agent takes no lock" '[ -z "$(ls -A "$LOCKS" 2>/dev/null)" ]'
 allowed "Edit while another subagent runs" "$(tool s1 Edit "$(edit_in "$P/file.txt")")"
 
+SV=agent-delivery:security   # the security pass reads the work tree too (issue #13)
+hook subagent-start "$(sub SubagentStart s1 "$SV" z1)" > "$W/1.out"; expect "SubagentStart of the security pass" 0 $?
+denied "Edit while the security pass reads" "$(tool s1 Edit "$(edit_in "$P/file.txt")")" "review in progress"
+allowed "a point is withheld while a reviewer reads" "$(tool s1 Bash "$(bash_in "$PLUG/skills/fix-issue/withheld.sh add $W/scratch/out.json findings 1")")"
+hook subagent-stop "$(sub SubagentStop s1 "$SV" z1)" > "$W/1.out"
+allowed "Edit once it has ended" "$(tool s1 Edit "$(edit_in "$P/file.txt")")"
 hook subagent-start "$(sub SubagentStart s1 "$RV" a1)" > "$W/1.out"; expect "SubagentStart of the reviewer" 0 $?
 ok "the reviewer takes a lock" '[ -f "$LOCKS/agent.s1.a1" ]'
 ok "SubagentStart prints nothing into the context" '[ ! -s "$W/1.out" ]'

@@ -3,6 +3,7 @@
 # gh-stub.sh as gh, a stub of codex, and the fixtures of a split, an exploration and a decision
 # file. Sourced, never run, by bp.test.sh and split.test.sh, which set HERE and S.
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+export AGENT_WITHHELD_DIR="$W/withheld"
 export TMPDIR="$W/tmp"; mkdir -p "$TMPDIR" "$W/bin"
 pass=0; fail=0
 expect() { if [ "$2" = "$3" ]; then echo "PASS $1 (exit $3)"; pass=$((pass+1)); else echo "FAIL $1 (expected $2, got $3)"; fail=$((fail+1)); [ -f "$W/log" ] && tail -3 "$W/log" | sed 's/^/    /'; fi; }
@@ -57,7 +58,7 @@ decisions() { # <number of questions> [<jq filter>]
     rules: [], deduced: [], proposed: [], applied_together: {situations: [1], corrected: []}, questions: ., technical: [], set_aside: [{id: "A-Q1", why: "answered by docs/decisions.md"}, {id: "B-Q1", why: "same as A-Q1"}]}' | jq "${2:-.}"
 }
 exploration() { jq -n '{situations: [{title: "sent", who: "an owner", what: "sends", must: ["m"], must_never: ["n"]}],
-  examined: [["no network", "two people at once", "someone without the right", "someone from another company", "a repeated action"][] | {situation: ., applies: true, where: ["sent"], why: "w"}],
+  examined: [["no network", "two people at once", "acting for somebody else", "acting outside one'\''s right", "acting after a right was withdrawn", "acting on another company'\''s data", "acting by repetition"][] | {situation: ., applies: true, where: ["sent"], why: "w"}],
   rules: [{rule: "r", source: "docs/decisions.md, One"}],
   questions: [{situation: "s", question: "q?", options: [{option: "o1", consequence: "c1"}, {option: "o2", consequence: "c2"}], recommended: 1, reason: "r", no_source: "looked"}],
   technical: ["t"], read_markers: ["@MARKERS"]}' | jq "${1:-.}"; }

@@ -136,7 +136,24 @@ ok "SKILL.md: step 9 says a disagreement first" 'section 9 10 | flat | grep -F "
 ok "design-bp: applies decide diff, which settles nothing" 'grep -qF "decide diff" "$BS"'
 ok "README: 1.11.0 and what it needs of a product" 'grep -qF "| 1.11.0 |" "$ROOT/README.md"'
 
-ok "plugin.json: 1.11.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.11.0 ]'
+# 14. Security in design and delivery (issue #13)
+SA="$PLUG/agents/security.md"; secret() { sed -n "/^## What is never published/,/^## Bounds of a run/p" "$FS" | flat; }
+ok "agent: security's frontmatter names it" 'front "$SA" | grep -qx "name: security"'
+ok "agent: security is read-only" 'front "$SA" | grep -qx "tools: Read, Glob, Grep"'
+ok "SKILL.md: the security pass comes after /code-review and before the agreement review" 'section 7 8 | flat | grep -qE "/code-review.*security-pass.sh prepare.*agent-delivery:security.*security-pass.sh accept.*Against the issue: mark"'
+ok "SKILL.md: every reviewer's findings are classified, and withheld in doubt" 'secret | grep -F "/code-review" | grep -F "Codex" | grep -F "security pass" | grep -qF "in doubt, withhold"'
+ok "SKILL.md: what the public text says, and nothing else" 'secret | grep -qF "A point of this run waits for the maintainer."'
+ok "SKILL.md: the maintainer reads the points in the conversation" 'secret | grep -F "withheld.sh list" | grep -F "in the conversation" | grep -qF "SECURITY.md"'
+ok "SKILL.md: steps 2, 9 and 10, and a declared stop, follow it" '(for s in "2 3" "9 10" "10 11"; do section $s | sed "/^## Bounds/,\$d" | grep -qF "What is never published" || exit 1; done) && sed -n "/^## Bounds/,/^## Guards/p" "$FS" | grep -qF "What is never published"'
+ok "design-bp and design: follow it too" 'grep -qF "What is never published" "$BS" && grep -qF "What is never published" "$DS"'
+ok "design-bp: a misuse says what is refused and what stays unchanged, or is out with its reason" 'part "## 4" "## 5" | flat | grep -F "what is refused" | grep -F "what stays unchanged" | grep -qF "is out"'
+# Every script of the plugin that posts checks its text first. A new one is added here, with its check
+posts="$(cd "$PLUG" && git ls-files -co --exclude-standard . | grep -E '\.sh$' | grep -v -E '(\.test|gh-stub|run-guards)\.sh$' | while IFS= read -r f; do grep -lE '^[^#]*gh api .*(-F|-f|-X) ' "$f"; done | sort | paste -sd' ' -)"
+ok "the scripts that post are those known" '[ "$posts" = "hooks/run-record.sh skills/design-bp/bp.sh skills/design-bp/split.sh skills/design/design.sh skills/fix-issue/declare-stop.sh skills/fix-issue/run-plan.sh" ]'
+ok "each checks what is withheld" '(for f in $posts; do grep -qE "withheld.sh\" check|WITHHELD\" check|unwithheld \"" "$PLUG/$f" || exit 1; done)'
+ok "README: 1.12.0, the profile's key and its example" 'grep -qF "| 1.12.0 |" "$ROOT/README.md" && grep -qF "\"sensitive_areas\"" "$ROOT/README.md" && grep -qF "agent-delivery-withheld" "$ROOT/README.md"'
+
+ok "plugin.json: 1.12.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.12.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

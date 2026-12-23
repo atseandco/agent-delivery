@@ -10,6 +10,7 @@ H="$PLUG/hooks/run-bounds.sh"
 A="$PLUG/skills/fix-issue/attempts.sh"
 D="$PLUG/skills/fix-issue/declare-stop.sh"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+export AGENT_WITHHELD_DIR="$W/withheld"
 pass=0; fail=0
 expect() { if [ "$2" = "$3" ]; then echo "PASS $1 (exit $3)"; pass=$((pass+1)); else echo "FAIL $1 (expected $2, got $3)"; fail=$((fail+1)); fi; }
 ok() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1"; fail=$((fail+1)); fi; }
