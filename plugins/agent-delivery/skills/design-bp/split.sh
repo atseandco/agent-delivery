@@ -30,6 +30,7 @@ cmd_split() { # <issue> <dir> <brief.md>
   local brief="$3" problems
   number "$1"; setup; outside "$2"; mkdir -p "$D"; look "$1"; in_mode explore
   [ ! -e "$D/split-state.json" ] || die 2 "$D already holds a split: use another directory"
+  uncontested
   [ "$(v .place)" = null ] || die 12 "the feature is split already, $(v .place.url): only the maintainer has it split again, with a comment that begins with \"Split:\""
   check_brief "$brief" Needs Touched "Drafts and superseded" Commit
   problems="$(section "$brief" Needs | jq -Rnr --slurpfile w "$D/view.json" 'def one: gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "");

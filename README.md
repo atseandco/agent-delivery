@@ -102,7 +102,7 @@ answer: a script reads GitHub and `main`, and prints the mode.
 | Mode | When | What the run does |
 | --- | --- | --- |
 | `explore` | No decision file is posted | Triage; the split (below); two independent explorations, Claude's and Codex's; one decision file on the issue, with at most eight questions |
-| `waiting` | A question has no answer, or the pull request waits to be read | Names it, and ends |
+| `waiting` | A question has no answer, a proposed choice is refused or questioned without other words, or the pull request waits to be read | Names it, and ends |
 | `write` | Every question of the series is answered, no pull request is open | Ends at once if a question left is still unanswered (below). Otherwise the documents and their trace, a check without a model, at most two review cycles, one pull request |
 | `revise` | The maintainer asked for a change on the pull request | Those changes, one review cycle, one commit |
 | `done` | Both documents are validated on `main` | Names the next step |
@@ -115,9 +115,11 @@ that fails does not stop the split. Several processes are recorded in one commen
 keeps the process of its own goal, the run opens an issue for each other one after the product's issues convention, and goes on
 with the first that depends on no other. To have it split again, the maintainer comments on that issue, before its decision file, with
 `Split:` and their own words. The issues opened for a process that is dropped stay open, named for them.
+Until the new split is recorded, an issue that the contested one opened is not designed, unless its decision file is already posted.
 
 The decision file also holds small choices, P1, P2 ..., proposed instead of asked: nothing that touches a right, security,
-money, personal data or a legal duty. `P2: <their own words>` changes one; what is left stands, and the merge validates it.
+money, personal data or a legal duty. `P2: <their own words>` changes one; one left without a word, or agreed to
+(`P2 ok`), stands, and the merge validates it. Anything else said of one, `P2 no` or a question, waits for an answer in the maintainer's own words.
 
 The maintainer answers in a comment on the issue, for example `Q1 a, Q2 b, Q3: only the owner`, with `Paths: yes` on
 a line of its own to approve the protected paths that the file names. Only the login `logins.maintainer`

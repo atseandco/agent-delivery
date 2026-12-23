@@ -247,6 +247,7 @@ untraced "a traced scenario that does not exist" '.scenarios += [{id: "BP003-AC-
 untraced "a proposed choice that does not exist, as a source" '.rules[1].sources = ["P9"]' "P9"
 proposed() { fresh; jq --argjson c "$1" '.proposed = [{id: "P1", title: "left out", choice: "no list", change: $c}]' "$W/d/view.json" > "$W/v"; cp "$W/v" "$W/d/view.json"; jq '.rules[1].sources = ["P1"]' "$W/trace.json" | jq "${2:-.}" > "$W/t.json"; C; }
 proposed null; expect "a proposed choice, as a source" 0 $?
+proposed '{"reason": "it refuses the choice"}'; expect "one that waits for the maintainer is no source" 8 $?
 proposed '{"text": "a list"}'; expect "one that the maintainer changed, carried nowhere" 8 $?
 ok "named" 'grep -F "check: FAIL" "$W/log" | grep -qF "P1"'
 proposed '{"text": "a list"}' '.answers += [{id: "P1", rules: ["BP003-R2"], scenarios: [], why_none: null}]'; expect "carried by its rule" 0 $?

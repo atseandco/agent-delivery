@@ -12,8 +12,10 @@
 # questions it names, and each is to be answered one by one. "Paths: yes", and nothing more, approves
 # the paths.
 #
-# "P2: words" changes the second proposed choice (issue #21); what is not changed stands. "P2" without
-# its colon changes nothing, and is given with its reason.
+# A proposed choice (issue #21) stands while the maintainer says nothing of it, and when they agree: "P2 ok",
+# "P2: oui". "P2: words" puts their words in its place. Anything else they say of it leaves it waiting for
+# their answer, with the reason: a refusal without words, no word, words without the colon, a question back,
+# a range, its number in a sentence. In doubt it waits: a refusal is never passed over in silence.
 #
 # "split" is the last record of a split, with its data; "former" the URL of one of the first form, which
 # asked Q0 and is not read any more. "contests" are the maintainer's comments that begin with "Split:",
@@ -45,28 +47,41 @@ def ranges:
   | mark($dash; "[0-9]+(?![0-9\\p{L}]|[.,][0-9])")
   | mark($word; "[0-9]+(?=[[:space:]]*[=:]|" + letter + ")")
   | mark("[[:space:]]*" + $dash + "[[:space:]]*"; "[0-9]+(?=[[:space:]]*[=:]|[[:space:]]+[A-Za-z][[:space:]]*(?:[,;.]|$))");
+def agrees: "(?:ok|oui|yes|d['’]accord)(?!\\p{L})";
+def refuses: "(?:non|no|nope|(?:je[[:space:]]+(?:ne[[:space:]]+)?suis[[:space:]]+)?pas[[:space:]]+d['’]accord|(?:je[[:space:]]+|i[[:space:]]+)?refuse|(?:i[[:space:]]+)?disagree|refused|refusée?)(?!\\p{L})";
+# The proposed choices that a text names, both ends of a range and what is between them
+def named: [match("\\b(?<!/)P([0-9]+)(?:[[:space:]]*(?:[-‐‑‒–—−→]|[.]{2,}|…|à|to|through|jusqu['’]à)[[:space:]]*P([0-9]+)|[-‐‑‒–—−]([0-9]+))?(?![0-9\\p{L}])"; "gi")
+    | [.captures[].string | select(. != null) | tonumber | [., 99] | min] | range(min; max + 1) | "P\(.)"] | unique;
+# Those that an answer names besides its own subject. In an answer in own words, "as in P2" is a comparison;
+# what follows a stop, or stands on another line, is not.
+def besides: . as $e
+  | (if (.key != "Paths") and (.rest | test(if $e.key | startswith("P") then "^[[:space:]]*:" else "^[[:space:]]*[:=.)–—-]" end))
+        and (.rest | test("^[[:space:]]*[:=.)–—-]+[[:space:]]*(?:option[[:space:]]+)?[A-Za-z](?!\\p{L})") | not)
+     then .rest | split("\n") | ((.[0] | (capture("^.*?[,;.?!][[:space:]]*(?<t>P[0-9].*)$"; "i") // {t: ""}).t), .[1:][])
+     else .key + .rest end) | named[] | select(. != $e.key) | {key: ., named: true, rest: ""};
 def cut:
   "\u0001" as $c
   | "\u0002[^\u0003]*\u0003Q?[0-9]+" as $to
-  | ("(?<a>\u0001Q[0-9]+(?:" + $to + ")?[[:space:]]*[=:.)-]?[[:space:]]*(?:option[[:space:]]+)?[A-Za-z])[[:space:]]+(?:(?:and|et|&)[[:space:]]+)?\u0001?(?<q>Q[0-9]+(?![0-9\\p{L}])|P[0-9]+[[:space:]]*:|paths[[:space:]]*[=:]|paths?[[:space:]]*[=:]?[[:space:]]*(?:yes|ok|no)(?!\\p{L}))") as $spaced
+  | ("(?<a>\u0001Q[0-9]+(?:" + $to + ")?[[:space:]]*[=:.)-]?[[:space:]]*(?:option[[:space:]]+)?[A-Za-z])[[:space:]]+(?:(?:and|et|&)[[:space:]]+)?\u0001?(?<q>Q[0-9]+(?![0-9\\p{L}])|P[0-9]+(?![0-9\\p{L}])|paths[[:space:]]*[=:]|paths?[[:space:]]*[=:]?[[:space:]]*(?:yes|ok|no)(?!\\p{L}))") as $spaced
   | lines | map(select(test("^[[:space:]]*>") | not) | gsub("[*`\u0001-\u0003]"; "") | ranges
       | sub("^(?<p>[[:space:]]*(?:[-+•][[:space:]]+|[0-9]+[.)][[:space:]]+)?)(?<q>[Qq][0-9]+)(?![0-9\\p{L}])"; .p + $c + .q)
       | sub("^(?<p>[[:space:]]*(?:[-+•][[:space:]]+)?)(?<q>[Pp]aths?[[:space:]]*[:=]|[Pp]aths?[[:space:]]+(?:yes|ok|no)(?!\\p{L}))"; .p + $c + .q)
-      | sub("^(?<p>[[:space:]]*(?:[-+•][[:space:]]+)?)(?<q>[Pp][0-9]+)(?![0-9\\p{L}])"; .p + $c + .q)
+      | sub("^(?<p>[[:space:]]*(?:[-+•][[:space:]]+|[0-9]+[.)][[:space:]]+)?)(?<q>[Pp][0-9]+)(?![0-9\\p{L}])"; .p + $c + .q)
       | gsub("(?<s>[,;.?!][[:space:]]*)(?<q>Q[0-9]+\u0002)"; .s + $c + .q; "i")
       | gsub("(?<!\u0001)\\b(?<q>Q[0-9]+" + $to + ")(?=[[:space:]]*[=:]|" + letter + ")"; $c + .q; "i"))
   | join("\n")
   | gsub("(?<s>[,;.?!][[:space:]]*)(?<q>[Qq][0-9]+)(?=[[:space:]]*[:=.)–—-]|[[:space:]]+(?:option[[:space:]]+)?[A-Za-z](?!\\p{L}))"; .s + $c + .q)
-  | gsub("(?<s>[,;.?!][[:space:]]*)(?<q>[Pp][0-9]+)(?=[[:space:]]*:)"; .s + $c + .q)
+  | gsub("(?<s>(?:[,;.?!]|\\b(?:" + agrees + "|et|and|&))[[:space:]]*)(?<q>P[0-9]+)(?=[[:space:]]*(?::|[?]|$|[=–—-]?[[:space:]]*(?:" + agrees + "|" + refuses + ")))"; .s + $c + .q; "i")
   | gsub("(?<s>[,;.][[:space:]]*)(?<q>[Pp]aths?[[:space:]]*[:=])"; .s + $c + .q)
   | until(test($spaced; "i") | not; sub($spaced; .a + ", " + $c + .q; "i"))
-  | split($c)[1:]
-  | map(capture("^(?<key>[QqPp][0-9]+|[Pp]aths?)(?<rest>[\\s\\S]*)$") | .key |= (ascii_upcase | if startswith("PATH") then "Paths" else . end)
-      | if .rest | startswith("\u0002") then
+  | split($c)
+  | (.[0] // "" | {key: "", rest: .} | [besides]) as $before
+  | $before + (.[1:] | map(capture("^(?<key>[QqPp][0-9]+|[Pp]aths?)(?<rest>[\\s\\S]*)$") | .key |= (ascii_upcase | if startswith("PATH") then "Paths" else . end)
+      | . as $e | (if .rest | startswith("\u0002") then
           .key as $a | (.rest | capture("^\u0002[^\u0003]*\u0003[Qq]?(?<b>[0-9]+)").b) as $b
           | ([($a[1:] | tonumber), ($b | tonumber)] | map([., 99] | min) | sort) as $ends   # no file holds 99 questions
           | range($ends[0]; $ends[1] + 1) | {key: "Q\(.)", range: "\($a)-Q\($b)", rest: ""}
-        else .rest |= gsub("[\u0002\u0003]"; "") end);
+        else .rest |= gsub("[\u0002\u0003]"; "") end), ($e | besides)));
 def words: lines | map(if test("^[[:space:]]*>") then "\u0001" else . end) | join("\n");
 def settles: gsub("\u0001"; "") | lines | map(select(test("^[[:space:]*`+•-]*paths?[[:space:]]*[:=]"; "i") | not)) | join("\n") | trim
   | test("[\\p{L}\\p{N}]") and (endswith("?") | not);
@@ -86,12 +101,18 @@ def interpret($letters):
         else {option: null, text: $text} end
     else {reason: "it is neither an option nor \"Qn: your own words\""} end;
 
-# What the maintainer writes in place of a proposed choice
-def own: . as $rest
-  | if test("^[[:space:]]*:") | not then {reason: "it is not \"Pn: your own words\""}
-    else (sub("^[[:space:]]*:"; "") | trim) as $text
-      | if $text | test("[\\p{L}\\p{N}]") | not then {reason: "it holds no word"}
+# What the maintainer says of a proposed choice: null when they agree, {text} when they write another, else
+# {reason}: the choice then waits for their answer.
+def own: "^[[:space:]:=.)–—-]*" as $start | "[[:space:].,;!]*" as $stop
+  | ("(?:(?:merci|thanks|thank you)" + $stop + ")?(?:(?:et|and|&)[[:space:]]*)?$") as $end
+  | if .named then {reason: "it is named without an answer of its own: \"Pn ok\", or \"Pn: your own words\""}
+    else .rest | (sub("^[[:space:]]*:"; "") | trim) as $text
+      | if test($start + "(?:" + agrees + $stop + ")+" + $end; "i") then null
+        elif test($start + agrees + "[ \t.,;!]*\n"; "i") then {reason: "it agrees, then says something else: \"Pn: your own words\", whole"}
         elif $text | endswith("?") then {reason: "it asks a question back"}
+        elif test($start + "(?:" + refuses + $stop + ")+" + $end; "i") then {reason: "it refuses the choice, and does not say what to write instead: \"Pn: your own words\""}
+        elif $text | test("[\\p{L}\\p{N}]") | not then {reason: "it holds no word"}
+        elif test("^[[:space:]]*:") | not then {reason: "it is neither an agreement nor \"Pn: your own words\""}
         else {text: $text} end end;
 
 [to_entries[] | {i: .key, id: .value.id, url: .value.html_url, login: (.value.user.login // ""), body: (.value.body // "")}
@@ -116,7 +137,7 @@ def own: . as $rest
     questions: [$series[] | .url as $u | .i as $i | .data.questions[] | . + {url: $u, i: $i}],
     situations: [$series[].data.situations[]],
     proposed: [$series[] | .url as $u | .i as $i | .data.proposed // [] | .[] | . + {url: $u} | .id as $id
-      | .change = ([$spoken[] | select(.key == $id and .i > $i)] | last | if . == null then null else . as $s | ($s.rest | own) + {url: $s.url} end)],
+      | .change = ([$spoken[] | select(.key == $id and .i > $i)] | last | if . == null then null else . as $s | own | if . == null then null else . + {url: $s.url} end end)],
     bp: (if ($series | length) == 0 then null else $series[-1].data | {id: .bp, kind, branch, paths} end),
     answers: ([$series[] | .i as $i | .data.questions[] | {key: .id, value: answer(.id; .options; $i)} | select(.value != null)] | from_entries),
     said: [$said[] | select(.i > ($series[0].i // $allsplits[0].i // -1)) | {url, body}],

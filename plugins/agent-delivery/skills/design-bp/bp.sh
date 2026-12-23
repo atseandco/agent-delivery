@@ -136,7 +136,8 @@ view() {
     held="$(list "repos/$REPOSITORY/issues/$from/comments?per_page=100" | jq --arg agent "$AGENT" --arg maintainer "$MAINT" -f "$HERE/view.jq")" || die 2 "cannot read the split of #$from, which #$n comes from"
     if jq -e --argjson n "$n" '.split != null and any(.split.data.processes[]; .issue == $n)' <<< "$held" > /dev/null; then
       parent="$(gh api "repos/$REPOSITORY/issues/$from")" || die 2 "cannot read issue #$from"
-      parent="$(jq --argjson s "$(jq .split <<< "$held")" --arg m "$MAINT" '{number, title, body: ((.body // "") | gsub("\r"; "")), trusted: (.user.login == $m), url: $s.url, data: $s.data}' <<< "$parent")"
+      parent="$(jq --argjson s "$(jq .split <<< "$held")" --argjson c "$(jq 'if .contested then .contests[-1] | {url, text} else null end' <<< "$held")" --arg m "$MAINT" '{number, title, body: ((.body // "") | gsub("\r"; "")), trusted: (.user.login == $m), url: $s.url, data: $s.data,
+        contested: $c}' <<< "$parent")"
     fi
   fi
   if jq -e '.bp' <<< "$v" > /dev/null; then
@@ -176,13 +177,15 @@ view() {
     def open_: select(.answer? == null or (.answer | has("reason")));
     . + {issue: ($issue | {number, title, body: ((.body // "") | gsub("\r"; "")), url: .html_url, trusted: (.user.login == $m)}),
          parent: $parent, pull: $pull, requests: $requests, protected: $prot, on_origin: $on, trace_current: $current}
-    # The process of a recorded split that this issue is: its own split, else that of the issue it comes from
-    | .place = (if .contested then null
+    # The process of a recorded split that this issue is: its own split, else that of the issue it comes from.
+    # None while the maintainer contests that split; an issue whose decision file is posted keeps its own.
+    | .place = (if .contested or ($parent.contested? != null and .bp == null) then null
         elif .split then .split as $s | {from: $issue.number, url: $s.url, here: $s.data.goal, data: $s.data}
         elif $parent then {from: $parent.number, url: $parent.url, here: ([$parent.data.processes | to_entries[] | select(.value.issue == $issue.number) | .key + 1][0]), data: $parent.data}
         else null end)
     | .answers as $a
-    | .unanswered = ([.questions[] | {id, title, url, answer: $a[.id]} | open_] | map({id, title, url, why: (.answer.reason // null)}))
+    | .unanswered = (([.questions[] | {id, title, url, answer: $a[.id]} | open_] | map({id, title, url, why: (.answer.reason // null)}))
+        + [.proposed[] | select(.change.reason?) | {id, title, url: .change.url, why: .change.reason}])
     | .approved = (.approval as $ap | (.protected | length) == 0 or ($ap != null and $ap.yes and ((.protected - $ap.paths) | length) == 0))
     | .mode = (if .bp == null then "explore"
         elif $valid and (.bp.kind == "new" or (.pull.merged? // false)) then "done"
@@ -200,22 +203,24 @@ cmd_mode() { # <issue> <dir>
     (if .bp then empty else (.split // empty | .body) end), (.series[], .opens[] | .body, ""),
     "## Answers read by the script", "",
     (.answers | to_entries[] | select(.value | has("reason") | not) | "- \(.key): \([.value.option, .value.text] | map(select(. != null) | one) | join(": ")) (\(.value.url))"),
-    (.proposed[] | "- \(.id), \(if .change.text? then "changed: \(.change.text | one) (\(.change.url))" elif .change then "not changed, \(.change.reason) (\(.change.url))" else "as proposed: \(.choice | one)" end)"),
+    (.proposed[] | "- \(.id), \(if .change.text? then "changed: \(.change.text | one) (\(.change.url))" elif .change then "waits for an answer, \(.change.reason) (\(.change.url))" else "as proposed: \(.choice | one)" end)"),
     "", "## The maintainer'"'"'s comments, as written", "", (.said[] | "\(.url)", "", .body, "")' "$D/view.json" \
     | grep -vE '^<!-- design-bp: ' > "$D/decisions.md"
   v 'def one: gsub("[[:space:]]+"; " ");
     "mode: \(.mode)",
     (if .bp then "process: \(.bp.id), \(.bp.kind), \(.series | length) series of questions" else empty end),
+    (if .parent.contested? then "split: the maintainer contests the split of #\(.parent.number), which opened this issue: \(.parent.contested.text | one) (\(.parent.contested.url)). \(if .bp then "Its decision file is posted: it goes on" else "Nothing is designed here until #\(.parent.number) is split again: go there" end)" else empty end),
     (if .mode == "explore" then
        (if .former then "former split: \(.former): it asked Q0, which is no longer read" else empty end),
        (if .place then .issue.number as $n | .place as $p | $p.data.processes[$p.here - 1] as $me
           | "split: process \($p.here) of \($p.data.processes | length) of #\($p.from), \($me.title | one)\($me.depends_on | if length > 0 then ", which depends on \(map($p.data.processes[.process - 1] | if .issue then "#\(.issue)" else "\(.title | one), no issue yet" end) | join(", "))" else "" end) (\($p.url))",
             (if $p.from == $n then $p.data.processes | to_entries[] | "process \(.key + 1): \(.value.title | one), \(if .value.issue == $n then "this issue" elif .value.issue then "#\(.value.issue)" else "no issue yet" end)" else empty end)
         elif .contested then "split: to make, the maintainer contests it or asks for one: \(.contests[-1].text) (\(.contests[-1].url))"
+        elif .parent.contested? then empty
         else "split: none yet" end)
      else empty end),
     (.unanswered[] | "unanswered: \(.id), \(.title | one)\(if .why then ": \(.why)" else "" end) (\(.url))"),
-    (if .mode != "done" then .proposed[] | "proposed: \(.id), \(.title | one): \(if .change.text? then "changed: \(.change.text | one)" elif .change then "\(.change.reason), so it is not changed (\(.change.url))" else "as proposed" end)" else empty end),
+    (if .mode != "done" then .proposed[] | select(.change.reason? | not) | "proposed: \(.id), \(.title | one): \(if .change.text? then "changed: \(.change.text | one)" else "as proposed" end)" else empty end),
     (if .open and .mode != "done" then
        (if .open.settled then "settled: \(.open.question | one): \(.open.settled)"
         else "open: \(.open.question | one) (\(.open.url)): no comment of the maintainer settles it, and nothing is reviewed before one does" end) else empty end),
@@ -275,7 +280,12 @@ check_brief() { # <brief> <section that cannot be none> <other section>...: exac
 }
 
 # The process that this issue designs: of a recorded split, or the only one that this directory's split found
+uncontested() { # an issue opened by a split that the maintainer contests is not designed: the split is made again first
+  v '.parent.contested? // empty' | grep -q . || return 0
+  die 12 "the maintainer contests the split of #$(v .parent.number), which opened this issue: $(v .parent.contested.url). It is made again there first: run on #$(v .parent.number)"
+}
 placed() { # -> <dir>/place.json: {from, url: null when nothing is posted, here, data}
+  uncontested
   if [ "$(v .place)" != null ]; then v .place > "$D/place.json"; return; fi
   [ -f "$D/split-result.json" ] || die 12 "the split comes first: $([ "$(v .contested)" = true ] && echo "the maintainer contests the last one, or asks for one" || echo "bp.sh split")"
   [ "$(jq -r .contest "$D/split-state.json")" = "$(last_contest)" ] || die 12 "the maintainer contests the split since: make it again, in a new directory"
@@ -418,7 +428,7 @@ cmd_decisions() { # <issue> <dir> <file.json>
     in_mode explore; placed
     [ -f "$D/state.json" ] && accepted explore-claude && accepted explore-codex || die 12 "the decision file comes after both explorations"
   else
-    [ "$(v '.unanswered | length')" -eq 0 ] || die 12 "the first series waits for its answers: $(v '[.unanswered[].id] | join(", ")')"
+    [ "$(v '.unanswered | length')" -eq 0 ] || die 12 "what was posted waits for its answers: $(v '[.unanswered[].id] | join(", ")')"
     in_mode write revise waiting
   fi
 
@@ -515,7 +525,7 @@ cmd_decisions() { # <issue> <dir> <file.json>
       (if $n == 0 then "\(.summary | one) \(if $a.kind == "new" then "A new process, \($a.bp)\(if $cited then ", the number that the documents already give it" else "" end)" else "A change to \($a.bp)" end)."
        else "Second and last series for \($a.bp): what your answers, or the review of the documents, opened." end), "",
       "## How to answer", "",
-      "In one comment: `\([$q[] | .id][0:2] | map("\(.) a") | if length == 0 then "Paths: yes" else join(", ") end)`, or `\($q[-1].id // "Q1"): ` and your own words. \(if ($prot | length) > 0 then "To approve the paths below, add a line `Paths: yes`. " else "" end)A question that you leave out stays open: nothing is assumed\(if ($p | length) > 0 then ", with one exception, the proposed choices (\($p | together)): what you leave of them stands, and your merge validates it. To change one: `\($p[0].id): ` and your own words" else "" end).", "",
+      "In one comment: `\([$q[] | .id][0:2] | map("\(.) a") | if length == 0 then "Paths: yes" else join(", ") end)`, or `\($q[-1].id // "Q1"): ` and your own words. \(if ($prot | length) > 0 then "To approve the paths below, add a line `Paths: yes`. " else "" end)A question that you leave out stays open: nothing is assumed\(if ($p | length) > 0 then ", with one exception, the proposed choices (\($p | together)): what you leave of them stands, and your merge validates it. To keep one, say nothing or `\($p[0].id) ok`. To change one: `\($p[0].id): ` and your own words. Anything else that you say of one, a refusal without words or a question, waits for your answer, and nothing is written before it" else "" end).", "",
       "## Questions", "",
       (if ($q | length) == 0 then "None: the sources answer everything.", "" else empty end),
       ($q | to_entries[] | .key as $i | .value | (if $i == 0 or ($q[$i - 1].subject | one | ascii_downcase) != (.subject | one | ascii_downcase) then "### \(.subject | one)", "" else empty end),
@@ -717,6 +727,8 @@ cmd_push() { # <issue> <dir> [--unfinished]
   number "$1"; setup; outside "$2"; [ $# -eq 2 ] || [ "$3" = --unfinished ] || die 2 "unknown option: $3"
   mkdir -p "$D"; look "$1"; in_mode write revise waiting
   [ "$(v .bp)" != null ] || die 12 "no decision file is posted"
+  bad="$(v '[.proposed[] | select(.change.reason?) | .id] | join(", ")')"
+  [ -z "$bad" ] || [ "${3:-}" = --unfinished ] || die 12 "not pushed: $bad waits for the maintainer's answer, and the documents hold the choice as proposed"
   branch="$(v .bp.branch)"
   [ "$(git symbolic-ref -q --short HEAD)" = "$branch" ] || die 12 "the documents are pushed from their branch, $branch"
   changed="$(git diff --name-only --no-renames "$BASE...HEAD")"

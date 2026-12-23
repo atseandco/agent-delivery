@@ -224,7 +224,7 @@ source_ok() { # <file> <line> <identifier> <source>
   local f="$1" n="$2" id="$3" s="$4" path sec words status base r
   case "$s" in
     Q[0-9]*) answered "$s" || fail "$f" "$n" "$id: its source $s is not an answered question" ;;
-    P[0-9]*) jq -e --arg p "$s" 'any(.proposed // [] | .[]; .id == $p)' "$V" > /dev/null || fail "$f" "$n" "$id: its source $s is not a proposed choice" ;;
+    P[0-9]*) jq -e --arg p "$s" 'any(.proposed // [] | .[]; .id == $p and (.change.reason? | not))' "$V" > /dev/null || fail "$f" "$n" "$id: its source $s is not a proposed choice, or waits for the maintainer's answer" ;;
     issue:*)
       words="${s#issue:}"; words="$(sed -E 's/^[ "]+//; s/[ "]+$//' <<< "$words")"
       if ! jq -e '.issue.trusted or .parent.trusted?' "$V" > /dev/null; then fail "$f" "$n" "$id: the maintainer did not write the issue, so its words are not a source"

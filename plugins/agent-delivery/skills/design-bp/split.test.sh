@@ -266,6 +266,18 @@ say maint $'Split: joining is part of inviting,\nin one process.'
 ok "the maintainer's: read" '[ "$(mode)" = explore ] && says "contests" && says "joining is part of inviting"'
 B brief 7 "$W/con0" "$W/brief.md"; expect "nothing is explored on the contested split" 12 $?
 B next 7 "$W/con0"; expect "nor continued" 12 $?
+CON="$(jq -r '.comments["7"][-1].html_url' "$GH_STUB")"; cp "$GH_STUB" "$W/contested.json"
+B mode "$NEW" "$W/p"; ok "the issue that this split opened: mode says it, with his comment" 'says "contests the split of #7" && says "$CON" && ! says "process 2 of 2 of #7"'
+B brief "$NEW" "$W/kid1" "$W/brief.md"; expect "it is not explored" 12 $?; ok "  sent back to the issue that was split" 'says "#7" && says "$CON"'
+B split "$NEW" "$W/kid2" "$W/brief3.md"; expect "nor split on its own" 12 $?; ok "  sent back too" 'says "#7" && says "$CON"'
+B post "$NEW" "$HEAD2" decisions; expect "a decision file written before is not posted" 12 $?; ok "  sent back too" 'says "#7" && says "$CON"'
+B decisions "$NEW" "$HEAD2" "$W/dec1.json"; expect "nor written" 12 $?; ok "  sent back too" 'says "#7" && says "$CON"'
+jq '.comments["7"] |= .[:1]' "$W/opened.json" > "$GH_STUB"; B decisions "$NEW" "$HEAD2" "$W/dec1.json"; B post "$NEW" "$HEAD2" decisions; expect "posted before he contests" 0 $?
+say maint "Split: one process."; B mode "$NEW" "$W/p"
+ok "with its decision file posted: it goes on, and mode says it" 'says "mode: waiting" && says "contests the split of #7" && says "goes on"'
+say maint "Q1 a" "$NEW"
+B mode "$NEW" "$W/p"; ok "answered: it is written" 'says "mode: write" && says "contests the split of #7"'
+cp "$W/contested.json" "$GH_STUB"
 B split 7 "$W/con" "$W/brief3.md"; expect "split again" 0 $?
 two '.left_out = [{need: "N4", reason: "no"}]' | codex con proposal; expect "his words are a need that cannot be left out" 5 $?
 ok "named" 'says N4 && grep -qF "joining is part of inviting" "$W/stdin"'

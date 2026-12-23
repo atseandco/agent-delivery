@@ -237,7 +237,38 @@ with "after own words" maint "Q1: only owners. P2: by name" "-|only owners/none/
 with "on lines" maint $'- **P1**: yes, export\n- Q2 a' "none/a|-/yes, export/stands"
 with "named inside an answer" maint "Q1: as in P2 but shorter" "-|as in P2 but shorter/none/stands/stands"
 with "without a colon" maint "P2 is wrong" "none/none/stands/unread"
-ok "and mode says so" 'grep -qE "^proposed: P2.*own words" "$W/log"'
+ok "and mode says so" 'grep -qE "^unanswered: P2.*own words" "$W/log"'
+# What he says of a choice, once Q1 and Q2 are answered: it stands, his words replace it, or it waits
+p2() { # <what> <stands|unread|his words> <comment>...
+  local what="$1" want="$2" m=write c; shift 2; cp "$W/withp.json" "$GH_STUB"; say maint "Q1 a, Q2 a"
+  for c in "$@"; do say maint "$c"; done; [ "$want" != unread ] || m=waiting
+  ok "P2, $what: $want" '[ "$(mode)" = '"$m"' ] && [ "$(change_ P2)" = "'"$want"'" ] && [ "$(change_ P1)" = stands ]'; }
+for c in "P2 ok" "P2: ok" "P2 : OK." "P2 oui" "P2: oui" "P2 yes" "p2: Yes!" "P2 d'accord" "P2 : d’accord" "**P2** ok" "- P2: ok" "1. P2 ok" "P2 - ok" "P2 : oui, d'accord" "P2 ok, merci" $'P2: ok\n\nMerci !'; do p2 "an agreement, $c" stands "$c"; done
+for c in "P2 non" "P2: non" "P2 : Non." "P2 no" "P2: no" "P2: pas d'accord" "P2" "P2:" "P2 : ..." "P2 ?" "P2: pourquoi ?" "P2 pourquoi ?" "P2 je refuse" "P2 = by name" "P2: non, pas d'accord" "P2 : non merci"; do p2 "no choice of his, $c" unread "$c"; done
+p2 "his words, that begin as an agreement" "ok, mais par nom" "P2 : ok, mais par nom"
+p2 "his words, that begin as a refusal" "non, par nom" "P2: non, par nom"
+p2 "an agreement, then something else" unread $'P2: ok\nsauf pour les archives'
+p2 "a refusal, then an agreement" stands "P2 non" "P2 ok"
+p2 "a refusal, then his words" "by name" "P2 non" "P2: by name"
+p2 "his words, then a refusal" unread "P2: by name" "P2 non"
+p2 "his words, then an agreement: the choice proposed" stands "P2: by name" "P2: ok"
+p2 "a refusal that does not begin a line" unread "Je refuse P2."
+p2 "a refusal after an answer" unread "Q1 a, P2 non"
+p2 "a refusal after an answer, without a stop" unread "Q1 a P2 non"
+p2 "a refusal after an answer, in a sentence" unread "Q1 a, mais je refuse P2"
+p2 "a refusal after his own words" unread "Q1: only owners. P2 non"
+p2 "a refusal after another agreement" unread "P1 ok P2 non"
+p2 "two agreements on one line" stands "P1 ok, P2 ok"
+p2 "a quoted line only" stands "> P2 non"
+cp "$W/withp.json" "$GH_STUB"; say maint "Q1 a, Q2 a"; say maint "P1 et P2 non"; ok "two choices refused together: neither stands" '[ "$(mode)" = waiting ] && [ "$(change_ P1)/$(change_ P2)" = unread/unread ]'
+cp "$W/withp.json" "$GH_STUB"; say maint "Q1 a, Q2 a"; say maint "P1-P2: ok"; ok "a range: each is answered on its own" '[ "$(mode)" = waiting ] && [ "$(change_ P1)/$(change_ P2)" = unread/unread ]'
+cp "$W/withp.json" "$GH_STUB"; say maint $'Q1 a, Q2 a\nP2 non'; URL="$(jq -r '.comments["7"][-1].html_url' "$GH_STUB")"
+ok "a refusal: mode gives the reason and his comment" '[ "$(mode)" = waiting ] && grep -F "unanswered: P2, order: " "$W/log" | grep -F "refuses" | grep -qF "($URL)"'
+ok "the other choice still stands" 'grep -qE "^proposed: P1.*as proposed" "$W/log" && ! grep -qE "^proposed: P2" "$W/log"'
+decisions 1 '.questions[0].opened_by = "Q1"' > "$W/x.json"; B decisions 7 "$W/dp" "$W/x.json"; expect "no second series meanwhile" 12 $?
+cp "$W/withp.json" "$GH_STUB"; say maint "Q1 a, Q2 a, P2 non"; B push 7 "$W/dp"; expect "a refusal that comes during the writing: nothing is pushed as finished" 12 $?
+ok "  named" 'grep -qF "not pushed: P2 waits" "$W/log"'
+ok "how to answer says it" 'grep -F "P1 ok" "$F" | grep -qF "waits"'
 
 # ---- 6. the reviews, bounded ---------------------------------------------------------------------
 cp "$W/posted.json" "$GH_STUB"; say maint "Q1 a, Q2 b"; R="$W/r"; B mode 7 "$R"

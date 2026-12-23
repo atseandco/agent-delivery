@@ -43,7 +43,9 @@ A script computes it; do only what it says. Exit `3`: the profile lacks somethin
 - `explore`: step 2. Its `split:` lines say whether the feature is split already. `split: none yet` or `to make`: from the
   triage. A recorded split where this issue is `this issue`: go to "The issues, and the next process", which also resumes it. An issue that
   another one's split opened: go to "Brief of the exploration".
-- `waiting`: name each unanswered question, with its URL and the reason printed, or the pull request that waits to be
+  When a `split:` line says that the maintainer contests the split that opened this issue, and that nothing is designed here:
+  give the comment's URL, name the issue that was split, on which the next run is to be started, and end.
+- `waiting`: name each unanswered question, and each proposed choice refused or questioned, with its URL and the reason printed, or the pull request that waits to be
   read. End.
 - `write`: step 4. When it prints `open:`, a question left by an earlier run is still unanswered: give that question
   and its URL, say that one comment of the maintainer on the issue, in their own words, settles it or cuts the scope, and end. Write
@@ -289,7 +291,9 @@ End there. The maintainer answers on the issue; an answer given in the conversat
 can read: ask them to post it.
 
 **A second series**, of at most eight, only for what an answer or a review opened: the same two commands, with
-`opened_by` in each question. There is no third. A proposed choice that is not changed waits for nobody; `P2: <their words>` changes it.
+`opened_by` in each question. There is no third. A proposed choice on which the maintainer says nothing, or
+agrees (`P2 ok`), stands. `P2: <their words>` changes it. Anything else they say of it, `P2 no` or a question, waits for their answer:
+the mode is `waiting`, and nothing is written.
 
 **The question left**, when both series are used and a business question is still open. Write it in `question.md`: the
 situation, the exact question, what each answer would change for people, and the smaller scope in which it would not arise. Render

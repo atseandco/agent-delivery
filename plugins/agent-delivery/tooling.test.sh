@@ -98,6 +98,7 @@ part() { sed -n "/^$1/,/^$2/p" "$BS"; }
 ok "design-bp: Q0 no longer exists" '! grep -rnE "\bQ0\b" "$BS" && part "## 2" "## 3" | grep -qF "at most three calls to each model"'
 ok "design-bp: a split is contested, never asked" 'grep -qF "\`Split:\`" "$BS"'
 ok "design-bp: the questions, whole, in the maintainer's language" 'part "## 3" "## 4" | tr "\n" " " | grep -qE "language the maintainer writes in, each whole"'
+ok "design-bp: a refused choice waits" '! grep -qF "waits for nobody" "$BS" && part "## 1" "## 2" | tr "\n" " " | grep -qF "refused"'
 ok "design-bp: the short view lists every proposed choice" 'part "## 5" "## 6" | grep -qF "P1"'
 ok "design-bp: the reviewers are told of redundant scenarios" 'grep -qE "redundant" "$PLUG/skills/design-bp/bp.sh"'
 ok "agent: designer knows its call for a split" 'grep -qF "how a feature is split" "$DA"'
