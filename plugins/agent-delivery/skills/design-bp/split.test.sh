@@ -201,12 +201,15 @@ feature; B post 7 "$W/long" split; ok "mode: a dependency whose issue is not ope
 
 # ---- 10. the issues ---------------------------------------------------------------------------------------
 issue_() { jq -n '{issues: [{process: 2, title: "Remove a member", labels: ["area", "kind:story"], type: null, parent: 7,
+  searched: "open issues, for remove, member, access", not_carried: "none asks to remove somebody",
   body: "## Goal\n\n> An owner removes a member.\n\nIt comes from #7.\n"}]}' | jq "${1:-.}" > "$W/issues.json"; }
 bad_issue() { cp "$W/recorded.json" "$GH_STUB"; issue_ "$2"; B issues 7 "$W/i" "$W/issues.json"; expect "refused: $1" 5 $?; ok "  named, and nothing opened" 'says "'"$3"'" && [ "$(jq ".issues | length" "$GH_STUB")" = 1 ]'; }
 bad_issue "a body without the need's words" '.issues[0].body = "From #7."' N3
 bad_issue "a body that does not name its issue" '.issues[0].body = "An owner removes a member."' "#7"
 bad_issue "a process without its issue" '.issues = []' "process 2"
 bad_issue "a label the profile does not allow" '.issues[0].labels += ["prio"]' prio
+bad_issue "an issue to open, without what was searched" '.issues[0].searched = " "' "process 2: it does not say what was searched"
+bad_issue "an issue to open, without saying that none carries it" 'del(.issues[0].not_carried)' "process 2: it does not say why no open issue carries it"
 bad_issue "an issue for the process that this one keeps" '.issues += [.issues[0] | .process = 1]' "process 1"
 cp "$W/recorded.json" "$GH_STUB"; issue_ '.issues[0].labels += ["kind:none"]'; db '.refuse = ["POST issues/7/sub_issues"]'
 B issues 7 "$W/i" "$W/issues.json"; expect "a refused label and a refused link do not end the run" 0 $?
@@ -296,6 +299,89 @@ feature; say bot $'BP split: 2 processes\n\n**Q0** Do we split it this way?\n\n<
 ok "a former split, with Q0: explore, nobody is waited for" '[ "$(mode)" = explore ] && ! grep -q "^unanswered" "$W/log"'
 say maint "Q0 a"; ok "answered too" '[ "$(mode)" = explore ]'
 B split 7 "$W/former" "$W/brief3.md"; expect "and the split is made" 0 $?
+
+# ---- 15. an issue that already exists for a process (issue #26) ---------------------------------------------------------
+exists() { # a feature whose split is recorded, and #30, which the maintainer opened before any split
+  cp "$W/${1:-recorded}.json" "$GH_STUB"
+  db '.issues["30"] = {id: 30000, number: 30, title: "Take somebody out", body: "Whoever leaves the company is taken out.", state: "open", html_url: "https://github.invalid/issues/30", user: {login: "maint"}, labels: ["old"], type: "Epic", parent: 3, blocked_by: []} | .comments["30"] = []'; }
+give() { jq -n '{issues: [{process: 2, issue: 30}]}' | jq "${1:-.}" > "$W/give.json"; }
+thirty() { jq -cS '.issues["30"] | del(.blocked_by)' "$GH_STUB"; }
+record_() { jq -r '[.comments["7"][] | select(.body | startswith("BP split"))][-1].body' "$GH_STUB"; }
+origins() { jq '[.comments["30"][] | select(.body | startswith("BP origin: "))] | length' "$GH_STUB"; }
+exists; give; BEFORE="$(thirty)"; B issues 7 "$W/g" "$W/give.json"; expect "an existing issue, given for a process" 0 $?
+ok "no issue is opened" '[ "$(jq ".issues | length" "$GH_STUB")" = 2 ] && says "process 2: #30, which existed already"'
+ok "its title, body, labels, type and parent are as they were" '[ "$(thirty)" = "$BEFORE" ]'
+ok "it is linked" '[ "$(jq -c ".issues[\"30\"].blocked_by" "$GH_STUB")" = "[7000]" ]'
+ok "the record names it" 'record_ | grep -qE "^\| 2 \| Remove .*\| #30 \|$" && [ "$(record_ | sed -n "s/^<!-- design-bp: \(.*\) -->$/\1/p" | jq ".processes[1].issue")" = 30 ]'
+ok "one comment there names the issue that was split" '[ "$(origins)" = 1 ] && jq -r ".comments[\"30\"][0].body" "$GH_STUB" | grep -qF "#7"'
+cp "$GH_STUB" "$W/given.json"
+B issues 7 "$W/g" "$W/give.json"; expect "the same command again" 0 $?
+ok "changes nothing" '[ "$(jq -cS . "$GH_STUB")" = "$(jq -cS . "$W/given.json")" ]'
+db '.issues["30"].state = "closed"'; B issues 7 "$W/g" "$W/give.json"; expect "and again, once it is closed" 0 $?
+jq --slurpfile r "$W/recorded.json" '.comments["7"] = $r[0].comments["7"]' "$W/given.json" > "$GH_STUB"
+B issues 7 "$W/g" "$W/give.json"; ok "an earlier run stopped before the record: named, with one comment still" 'record_ | grep -qE "\| #30 \|$" && [ "$(origins)" = 1 ]'
+exists; db '.refuse = ["POST issues/30/comments"]'; B issues 7 "$W/g" "$W/give.json"; expect "its comment is refused: the run stops" 2 $?
+ok "and the record does not name it yet" '! record_ | grep -qF "#30"'
+
+unfit() { # name, filter on GitHub, filter on issues.json, text named
+  exists; db "$2"; give "$3"; cp "$GH_STUB" "$W/was.json"; B issues 7 "$W/g" "$W/give.json"; expect "refused: $1" 5 $?
+  ok "  named, and nothing written" 'says "'"$4"'" && cmp -s "$GH_STUB" "$W/was.json"'; }
+unfit "a closed issue" '.issues["30"].state = "closed"' . "#30 is closed"
+unfit "a pull request" '.issues["30"].pull_request = {}' . "#30 is a pull request"
+unfit "the issue that was split" . '.issues[0].issue = 7' "#7 is the issue that was split"
+unfit "an issue that does not exist" . '.issues[0].issue = 99' "#99 does not exist"
+unfit "what is not a number" . '.issues[0].issue = "30"' "process 2: issue is the number of an issue"
+unfit "a number beside a title" . '.issues[0].title = "Remove"' "process 2: an existing issue is given by its number alone"
+unfit "a number beside labels" . '.issues[0].labels = ["area"]' "process 2: an existing issue is given by its number alone"
+four() { # a split of four processes, whose issues are still to be named but for those of the filter
+  exists; db --argjson b "[$(proc A N1), $(proc B N2), $(proc C N3), $(proc D N3)]" '.comments["7"][0].body = "BP split: 4 processes\n\n| 2 | B | to open |\n\n<!-- design-bp: \({processes: ($b | to_entries | map(.value + {issue: (if .key == 0 then 7 else null end)})), goal: 1, needs: [], left_out: [], questions: [], unestablished: [], missing: [], from: "common", how: "h"} | '"${1:-.}"' | tojson) -->"'; cp "$GH_STUB" "$W/was.json"; }
+four; give '.issues = [{process: 2, issue: 30}, {process: 3, issue: 30}, {process: 4, issue: 7}]'; B issues 7 "$W/g" "$W/give.json"; expect "refused: one issue for two processes" 5 $?
+ok "  named, and nothing written" 'says "#30: given for processes 2 and 3" && cmp -s "$GH_STUB" "$W/was.json"'
+four '.processes[2].issue = 30 | .processes[3].issue = 7'; give; B issues 7 "$W/g" "$W/give.json"; expect "refused: the issue that the record gives to another process" 5 $?
+ok "  named" 'says "#30: the record gives it to process 3"'
+exists opened; give; B issues 7 "$W/g" "$W/give.json"; expect "refused: another issue than the one the record names" 5 $?
+ok "  named" 'says "process 2: the record names #$NEW"'
+
+cp "$W/given.json" "$GH_STUB"
+at30() { B mode 30 "$W/p30"; jq -c "$1" "$W/p30/view.json"; }
+ok "run, it finds its place in the split" '[ "$(at30 "[.place.here, .place.from, .parent.number]")" = "[2,7,7]" ] && says "split: process 2 of 2 of #7"'
+ok "its own words are a source, the maintainer wrote them" '[ "$(at30 "[.issue.trusted, .parent.trusted]")" = "[true,true]" ]'
+B split 30 "$W/p31" "$W/brief3.md"; expect "it is not split again" 12 $?
+B brief 30 "$W/kid30" "$W/brief.md"; expect "it is explored" 0 $?
+exploration > "$W/codex.json"; B codex "$W/kid30"; ok "as that process" 'grep -qF "the outcome of Remove" "$W/stdin" && grep -qF "Whoever leaves the company" "$W/stdin"'
+db '.issues["30"].user.login = "bot"'; ok "not a source when the agent wrote it" '[ "$(at30 .issue.trusted)" = false ]'
+jq '.comments["30"][0].user.login = "stranger"' "$W/given.json" > "$GH_STUB"; ok "a stranger's comment gives no place" '[ "$(at30 "[.parent, .orphan]")" = "[null,null]" ] && says "split: none yet"'
+cp "$W/given.json" "$GH_STUB"; say maint "Split: one process."; ok "the maintainer contests that split: it is not designed" '[ "$(at30 .place)" = null ] && says "contests the split of #7"'
+again() { # <the process>: a second record on #7, whose issues are to be named
+  local b; b="$(jq -r '.comments["7"][0].body' "$W/recorded.json" | sed "s/Remove/$1/g")"; say bot "$b"; }
+again Suspend; issue_ '.issues[0].title = "Suspend"'; B issues 7 "$W/g" "$W/issues.json"; expect "a new split without its process" 0 $?
+ok "it is named as dropped, and left as it was" 'says "dropped: #30, Remove" && [ "$(thirty)" = "$BEFORE" ] && at30 .orphan.number | grep -qx 7'
+cp "$W/given.json" "$GH_STUB"; say maint "Split: again."; again Remove; issue_; B issues 7 "$W/g" "$W/issues.json"; expect "a new split that still has its process" 0 $?
+ok "it is used again, never doubled, and still not edited" '[ "$(jq ".issues | length" "$GH_STUB")" = 2 ] && record_ | grep -qE "\| #30 \|$" && [ "$(thirty)" = "$BEFORE" ] && [ "$(origins)" = 1 ]'
+
+# ---- 16. an issue that a new split no longer names (issue #26) -------------------------------------------------------------
+cp "$W/opened.json" "$GH_STUB"; say maint "Split: suspend, not remove."; again Suspend; REC="$(jq -r '.comments["7"][-1].html_url' "$GH_STUB")"
+left() { # <when>
+  B mode "$NEW" "$W/p"; ok "$1: mode says that the last split does not name it, with the record" 'says "mode: explore" && says "split: the last split of #7 does not name this issue ($REC)" && ! says "none yet"'
+  B split "$NEW" "$W/o1" "$W/brief3.md"; expect "$1: it is not split" 12 $?; ok "  names the origin" 'says "run bp.sh issues on #7" && says "$REC"'
+  rm -rf "$W/o2"; B brief "$NEW" "$W/o2" "$W/brief.md"; expect "$1: nor explored" 12 $?; ok "  names the origin" 'says "run bp.sh issues on #7"'
+  B decisions "$NEW" "$HEAD2" "$W/dec1.json"; expect "$1: no decision file is written" 12 $?; ok "  names the origin" 'says "run bp.sh issues on #7"'
+  B post "$NEW" "$HEAD2" decisions; expect "$1: nor posted" 12 $?; ok "  names the origin" 'says "run bp.sh issues on #7"'
+  cp -r "$W/rec" "$W/o3"; B post "$NEW" "$W/o3" split; expect "$1: nor a split" 12 $?; ok "  names the origin" 'says "run bp.sh issues on #7"'; rm -rf "$W/o3"; }
+left "before the new issues are named"
+issue_ '.issues[0].title = "Suspend"'; B issues 7 "$W/o" "$W/issues.json"; left "after"
+cp "$GH_STUB" "$W/left.json"
+say maint "Split: three."; B mode "$NEW" "$W/p"; ok "when he contests that split too, it is made again first" 'says "does not name this issue" && says "contests it"'
+cp "$W/left.json" "$GH_STUB"; say bot "$(jq -r '.comments["7"][0].body' "$W/recorded.json")" "$NEW"; B next "$NEW" "$W/o6"; ok "nor continued, when it was split itself" 'says "run bp.sh issues on #7"'
+cp "$W/left.json" "$GH_STUB"; db --arg n "$NEW" '.issues[$n].user.login = "maint"'; B mode "$NEW" "$W/p"; ok "the mark in an issue that the agent did not write: a feature like another" 'says "split: none yet"'
+cp "$W/opened.json" "$GH_STUB"; B decisions "$NEW" "$HEAD2" "$W/dec1.json"; B post "$NEW" "$HEAD2" decisions; expect "a decision file, posted while it was named" 0 $?
+say maint "Split: suspend."; again Suspend; B mode "$NEW" "$W/p"
+ok "it goes on, and mode says it" 'says "mode: waiting" && says "the last split of #7 does not name this issue" && says "goes on"'
+say maint "Q1 a" "$NEW"; B mode "$NEW" "$W/p"; ok "answered: it is written" 'says "mode: write"'
+cp "$W/left.json" "$GH_STUB"; say maint "Split: remove, after all."; again Remove; issue_; B issues 7 "$W/o4" "$W/issues.json"; expect "named again by issues" 0 $?
+ok "the issue it had" 'says "process 2: #$NEW, already opened"'
+B mode "$NEW" "$W/p"; ok "and its place is back" 'says "split: process 2 of 2 of #7" && ! says "does not name"'
+rm -rf "$W/o5"; B brief "$NEW" "$W/o5" "$W/brief.md"; expect "it is explored" 0 $?
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
