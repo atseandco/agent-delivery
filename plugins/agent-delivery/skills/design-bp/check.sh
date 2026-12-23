@@ -27,8 +27,9 @@
 #   every rule of process.md, and every invariant the change adds or changes, with its sources and
 #   its scenarios or why it has none; every answered question with what carries it; every situation
 #   with its scenarios or why it is out. A source is "Q<n>", answered; "<path>#<heading or
-#   identifier>", active on origin/main; or "issue: \"<words>\"", words of the issue's body when a
-#   trusted login wrote it. A rule may be its own source only when its text has not changed.
+#   identifier>", active on origin/main; "issue: \"<words>\"", words of the issue's body when the
+#   maintainer wrote it; or "comment: \"<words>\"", words of one comment of the maintainer on the
+#   issue, after the first decision file, quoted lines excluded. A rule may be its own source only when its text has not changed.
 #
 # Prints "check: FAIL <path>:<line>: <reason>" per defect. When there is none, writes <dir>/trace.md,
 # <dir>/check.log and <dir>/checked.json, the sha256 of each document checked.
@@ -222,9 +223,13 @@ source_ok() { # <file> <line> <identifier> <source>
     Q[0-9]*) answered "$s" || fail "$f" "$n" "$id: its source $s is not an answered question" ;;
     issue:*)
       words="${s#issue:}"; words="$(sed -E 's/^[ "]+//; s/[ "]+$//' <<< "$words")"
-      if ! jq -e '.issue.trusted' "$V" > /dev/null; then fail "$f" "$n" "$id: no trusted login wrote the issue, so its words are not a source"
+      if ! jq -e '.issue.trusted' "$V" > /dev/null; then fail "$f" "$n" "$id: the maintainer did not write the issue, so its words are not a source"
       elif [ -z "$words" ] || ! W_="$words" jq -e 'def one: gsub("[[:space:]]+"; " "); .issue.body | one | contains(env.W_ | one)' "$V" > /dev/null; then
         fail "$f" "$n" "$id: the issue does not hold these words: $words"; fi ;;
+    comment:*)
+      words="${s#comment:}"; words="$(sed -E 's/^[ "]+//; s/[ "]+$//' <<< "$words")"
+      if [ -z "$words" ] || ! W_="$words" jq -e 'def one: gsub("[[:space:]]+"; " "); any(.words // [] | .[]; .text | one | contains(env.W_ | one))' "$V" > /dev/null; then
+        fail "$f" "$n" "$id: no comment of the maintainer on the issue, after the first decision file, holds these words: $words"; fi ;;
     *\#*)
       path="${s%%#*}"; sec="${s#*#}"; at_base "$path" > "$TMP/source"
       if ! git cat-file -e "$BASE:$path" 2> /dev/null; then fail "$f" "$n" "$id: its source $path does not exist on origin/main"; return; fi
@@ -239,7 +244,7 @@ source_ok() { # <file> <line> <identifier> <source>
       if [ -n "$r" ]; then status="$(index_status "$r")"; active "$status" || fail "$f" "$n" "$id: its source $r is not active: $status"; fi
       if [ "$path" = "$f" ] && [ "$sec" = "$id" ] && [ "$(text_of "$id" < "$f")" != "$(text_of "$id" < "$TMP/source")" ]; then
         fail "$f" "$n" "$id changed: its former text is not the source of the new one"; fi ;;
-    *) fail "$f" "$n" "$id: \"$s\" is not a source: Q<n>, <path>#<section>, or issue: \"<words>\"" ;;
+    *) fail "$f" "$n" "$id: \"$s\" is not a source: Q<n>, <path>#<section>, issue: \"<words>\" or comment: \"<words>\"" ;;
   esac
 }
 scenarios_ok() { # <where> <line> <identifier> <jq list of scenarios>

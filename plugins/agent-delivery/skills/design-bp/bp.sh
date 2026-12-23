@@ -17,7 +17,9 @@
 #   bp.sh codex     <dir>                      the Codex explorer, through fix-issue's review.sh ask
 #   bp.sh split     <issue> <dir> <split.json> renders the question of a split, Q0
 #   bp.sh decisions <issue> <dir> <file.json>  checks and renders a decision file
-#   bp.sh post      <issue> <dir> <split|decisions|trace>   scans and posts what was rendered
+#   bp.sh open      <issue> <dir> <question.md>   once both series are used: renders the question that
+#                                              is still open, for the maintainer's own words
+#   bp.sh post      <issue> <dir> <split|decisions|open|trace>   scans and posts what was rendered
 #   bp.sh review    <issue> <dir> 1            writes both reviewers' inputs for a cycle
 #   bp.sh review    <issue> <dir> 2 <claude.json|invalid> <codex.json|invalid> <changes.md>
 #   bp.sh ran       <dir> <cycle> [--model <id>] [--tokens <n>] [--seconds <n>]   the reviewer
@@ -30,7 +32,8 @@
 #
 # The modes: explore, no decision file is posted, or a split was just answered; waiting, a question
 # has no answer, or the pull request is open and nothing was asked; write, every question is
-# answered and no pull request is open; revise, the maintainer asked for something on the pull
+# answered and no pull request is open (a line "open:" then names a question left once both series
+# were used, which no comment settles yet: nothing is reviewed before one does); revise, the maintainer asked for something on the pull
 # request that no "BP revision" comment took; done, both documents are validated on origin/main.
 #
 # Bounds: explore, two calls, plus one repeat of a refused output for each; write, two review cycles;
@@ -135,10 +138,10 @@ view() {
       done < <(jq -r '.trace.files | to_entries[] | "\(.key)\t\(.value)"' <<< "$v")
     fi
   fi
-  jq --argjson issue "$issue" --arg agent "$AGENT" --arg m "$MAINT" --argjson pull "$pull" --argjson requests "$requests" \
+  jq --argjson issue "$issue" --arg m "$MAINT" --argjson pull "$pull" --argjson requests "$requests" \
      --argjson prot "${prot:-[]}" --argjson on "$on_origin" --argjson valid "$valid" --argjson current "$trace" '
     def open_: select(.answer? == null or (.answer | has("reason")));
-    . + {issue: ($issue | {number, title, body: ((.body // "") | gsub("\r"; "")), url: .html_url, trusted: (.user.login == $agent or .user.login == $m)}),
+    . + {issue: ($issue | {number, title, body: ((.body // "") | gsub("\r"; "")), url: .html_url, trusted: (.user.login == $m)}),
          pull: $pull, requests: $requests, protected: $prot, on_origin: $on, trace_current: $current}
     | .answers as $a
     | .unanswered = (if .bp then [.questions[] | {id, title, url, answer: $a[.id]} | open_]
@@ -158,7 +161,7 @@ cmd_mode() { # <issue> <dir>
   number "$1"; setup; outside "$2"; mkdir -p "$D"; look "$1"
   jq -r 'def one: gsub("[[:space:]]+"; " ");
     "# What was posted on #\(.issue.number), and what the maintainer answered", "",
-    (if .bp then empty else (.split // empty | .body) end), (.series[] | .body, ""),
+    (if .bp then empty else (.split // empty | .body) end), (.series[], .opens[] | .body, ""),
     "## Answers read by the script", "",
     (if .split.answer? then "- Q0: \([.split.answer.option, .split.answer.text] | map(select(. != null)) | join(": "))" else empty end),
     (.answers | to_entries[] | select(.value | has("reason") | not) | "- \(.key): \([.value.option, .value.text] | map(select(. != null) | one) | join(": ")) (\(.value.url))"),
@@ -169,6 +172,9 @@ cmd_mode() { # <issue> <dir>
     (if .bp then "process: \(.bp.id), \(.bp.kind), \(.series | length) series of questions" else empty end),
     (if .split and (.split.answer | . != null and (has("reason") | not)) then "split: \([.split.answer.option, .split.answer.text] | map(select(. != null)) | join(": "))" else empty end),
     (.unanswered[] | "unanswered: \(.id), \(.title | one)\(if .why then ": \(.why)" else "" end) (\(.url))"),
+    (if .open and .mode != "done" then
+       (if .open.settled then "settled: \(.open.question | one): \(.open.settled)"
+        else "open: \(.open.question | one) (\(.open.url)): no comment of the maintainer settles it, and nothing is reviewed before one does" end) else empty end),
     (if .bp and .mode != "done" then
        (if (.protected | length) == 0 then "approval: none needed" elif .approved then "approval: \(.approval.url)" else "approval: missing, for \(.protected | join(", "))" end),
        "branch: \(.bp.branch), \(if .on_origin then "on origin" else "not on origin" end)",
@@ -360,7 +366,7 @@ cmd_decisions() { # <issue> <dir> <file.json>
   number "$1"; setup; outside "$2"; mkdir -p "$D"; look "$1"
   n="$(v '.series | length')"; offset="$(v '.questions | length')"; sit="$(v '.situations | length')"
   jq -e 'type == "object"' "$3" > /dev/null 2>&1 || die 2 "not a JSON object: $3"
-  if [ "$n" -ge "$SERIES_MAX" ]; then die 12 "$SERIES_MAX series of questions are posted, and there is no third: propose a smaller scope to the maintainer instead"
+  if [ "$n" -ge "$SERIES_MAX" ]; then die 12 "$SERIES_MAX series of questions are posted, and there is no third: leave the question still open with bp.sh open, for the maintainer to settle or to cut the scope"
   elif [ "$n" -eq 0 ]; then
     in_mode explore
     [ -f "$D/state.json" ] && accepted explore-claude && accepted explore-codex || die 12 "the decision file comes after both explorations"
@@ -461,6 +467,20 @@ cmd_decisions() { # <issue> <dir> <file.json>
   rendered "$f" "the decision file, $(jq '.questions | length' "$3") question(s)"
 }
 
+still_open() { jq -e '.open != null and .open.settled == null' "$D/view.json" > /dev/null; }
+cmd_open() { # <issue> <dir> <question.md>
+  number "$1"; setup; outside "$2"; mkdir -p "$D"; look "$1"; in_mode write
+  [ "$(v '.series | length')" -ge "$SERIES_MAX" ] || die 12 "a series of questions remains: ask with bp.sh decisions"
+  ! still_open || die 12 "a question is open already: $(v .open.url)"
+  [ -f "$3" ] || die 2 "no such file: $3"
+  grep -q '[^[:space:]?].*?' "$3" || refuse "$3 asks no question"
+  jq -Rsr "$ONE"'"BP open: a question is left", "",
+    "Both series of questions are used, and the documents cannot be finished without this answer.", "", sub("[[:space:]]+$"; ""), "",
+    "One comment here, in your own words, settles it, or cuts the scope so that it no longer arises. What you write is the source of the rule, word for word; quoted lines are not read. Then start the command again: nothing is reviewed before.", "",
+    ({question: one} | hidden)' "$3" > "$D/open.md"
+  rendered "$D/open.md" "the question left"
+}
+
 # ---- what is posted ----------------------------------------------------------------------------------
 send() { # <issue or pull request> <file>
   local size rc=0 url
@@ -470,15 +490,16 @@ send() { # <issue or pull request> <file>
   url="$(gh api "repos/$REPOSITORY/issues/$1/comments" -F "body=@$2" --jq '.html_url')" || die 2 "could not post on #$1. Look at it before posting again: a request that fails may still have arrived"
   echo "bp: posted $url"
 }
-cmd_post() { # <issue> <dir> <split|decisions|trace>
+cmd_post() { # <issue> <dir> <split|decisions|open|trace>
   local f
   number "$1"; setup; outside "$2"
-  case "$3" in split|decisions|trace) ;; *) die 2 "nothing named $3 is posted: split, decisions or trace" ;; esac
+  case "$3" in split|decisions|open|trace) ;; *) die 2 "nothing named $3 is posted: split, decisions, open or trace" ;; esac
   mkdir -p "$D"; look "$1"
   case "$3" in
     split) f="$D/split.md"; in_mode explore; [ "$(v .split)" = null ] || die 12 "the split is already posted: $(v .split.url)" ;;
     decisions) f="$D/decisions-$(($(v '.series | length') + 1)).md"
       [ -f "$f" ] || die 12 "no decision file waits to be posted: bp.sh decisions writes it" ;;
+    open) f="$D/open.md"; in_mode write; ! still_open || die 12 "a question is open already: $(v .open.url)" ;;
     trace) f="$D/trace.md"; [ -f "$f" ] && [ -f "$D/checked.json" ] || die 12 "no trace: check.sh writes it once the documents are clean"
       [ "$(sed -n 's/^<!-- design-bp: \(.*\) -->$/\1/p' "$f" | tail -1 | jq -cS .files)" = "$(jq -cS .files "$D/checked.json")" ] || die 5 "the trace is not that of the documents checked: run check.sh again" ;;
   esac
@@ -508,6 +529,7 @@ cmd_review() { # <issue> <dir> <cycle> [<claude.json|invalid> <codex.json|invali
   number "$1"; setup; outside "$2"; [ -f "$D/view.json" ] || die 12 "bp.sh mode comes first"
   mode="$(v .mode)"
   case "$mode" in write) max=2 ;; revise) max=1 ;; *) die 12 "nothing is reviewed in mode $mode" ;; esac
+  [ "$mode" != write ] || ! still_open || die 12 "nothing is reviewed while a question is open: $(v .open.question) ($(v .open.url))"
   case "$cycle" in ''|*[!0-9]*) die 2 "not a cycle: $cycle" ;; esac
   [ "$cycle" -ge 1 ] && [ "$cycle" -le "$max" ] || die 12 "at most $max review cycle(s) in mode $mode: no cycle $cycle"
   [ ! -e "$D/documents-c$cycle-claude.in" ] || die 12 "the inputs of cycle $cycle are built already, and are not changed"
@@ -629,10 +651,10 @@ cmd_push() { # <issue> <dir> [--unfinished]
   [ -z "$changed" ] || echo "Changes protected paths (ADR-ORG-009 §4): $(sed 's/.*/`&`/' <<< "$changed" | paste -sd, - | sed 's/,/, /g'). Opened by #$1, approved in the maintainer's comment $(v .approval.url)."
 }
 
-usage="usage: bp.sh mode <issue> <dir> | numbers | brief <issue> <dir> <brief.md> | prepare <dir> | accept <dir> [--model <id>] [--tokens <n>] [--seconds <n>] | codex <dir> | split <issue> <dir> <split.json> | decisions <issue> <dir> <file.json> | post <issue> <dir> <split|decisions|trace> | review <issue> <dir> <1|2> [<claude.json|invalid> <codex.json|invalid> <changes.md>] | ran <dir> <cycle> [options] | push <issue> <dir> [--unfinished] | revised <issue> <dir> <reply.md> | calls <dir>"
+usage="usage: bp.sh mode <issue> <dir> | numbers | brief <issue> <dir> <brief.md> | prepare <dir> | accept <dir> [--model <id>] [--tokens <n>] [--seconds <n>] | codex <dir> | split <issue> <dir> <split.json> | decisions <issue> <dir> <file.json> | open <issue> <dir> <question.md> | post <issue> <dir> <split|decisions|open|trace> | review <issue> <dir> <1|2> [<claude.json|invalid> <codex.json|invalid> <changes.md>] | ran <dir> <cycle> [options] | push <issue> <dir> [--unfinished] | revised <issue> <dir> <reply.md> | calls <dir>"
 cmd="${1:-}"; [ $# -eq 0 ] || shift
 case "$cmd:$#" in
-  mode:2|numbers:0|brief:3|prepare:1|codex:1|split:3|decisions:3|post:3|review:3|review:6|push:2|push:3|revised:3|calls:1) "cmd_$cmd" "$@" ;;
+  mode:2|numbers:0|brief:3|prepare:1|codex:1|split:3|decisions:3|open:3|post:3|review:3|review:6|push:2|push:3|revised:3|calls:1) "cmd_$cmd" "$@" ;;
   accept:[1-7]) cmd_accept "$@" ;;
   ran:[2-8]) cmd_ran "$@" ;;
   *) die 2 "$usage" ;;

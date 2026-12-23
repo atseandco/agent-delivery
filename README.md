@@ -103,13 +103,21 @@ answer: a script reads GitHub and `main`, and prints the mode.
 | --- | --- | --- |
 | `explore` | No decision file is posted | Triage; two independent explorations, Claude's and Codex's; one decision file on the issue, with at most eight questions |
 | `waiting` | A question has no answer, or the pull request waits to be read | Names it, and ends |
-| `write` | Every question is answered, no pull request is open | The documents and their trace, a check without a model, at most two review cycles, one pull request |
+| `write` | Every question of the series is answered, no pull request is open | Ends at once if a question left is still unanswered (below). Otherwise the documents and their trace, a check without a model, at most two review cycles, one pull request |
 | `revise` | The maintainer asked for a change on the pull request | Those changes, one review cycle, one commit |
 | `done` | Both documents are validated on `main` | Names the next step |
 
 The maintainer answers in a comment on the issue, for example `Q1 a, Q2 b, Q3: only the owner`, with `Paths: yes` on
 a line of its own to approve the protected paths that the file names. Only the login `logins.maintainer`
-is read. An answer that is missing, or that names no option and has no text of its own, leaves the question open.
+is read. An answer that is missing, or that names no option and has no text of its own, leaves the question open. So does a
+range: `Q1-Q4 a` answers none of the four, each is answered on its own.
+
+There are at most two series of questions. When a business question is still open after both, the run posts it on
+the issue and ends. One comment of the maintainer there, in their own words, settles it or cuts the scope; until
+then a new run names the question and ends before any review.
+
+A rule's source is an active document, an answer, or the maintainer's exact words: in the issue's body when that login wrote it, or in
+a comment on the issue after the first decision file, quoted lines excluded. The agent's own words are never a source.
 
 It needs one key in the product's profile, optional for everything else. Without it, `design-bp` stops
 and names it. An example, with invented values:

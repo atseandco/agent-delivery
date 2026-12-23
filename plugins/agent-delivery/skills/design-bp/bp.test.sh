@@ -171,6 +171,42 @@ is "a quoted answer is not one" $'> Q1 a, Q2 b\nI will look tomorrow.' none none
 is "an unknown question" "Q1 a, Q2 a, Q9 b" "a|-" "a|-"
 cp "$W/posted.json" "$GH_STUB"; say maint "Q1 a, Q2 b"; say maint "Q1 b"; mode > /dev/null
 ok "answers: the last one counts" '[ "$(answer Q1)" = "b|-" ] && [ "$(answer Q2)" = "b|-" ]'
+# A range names questions, and answers none of them.
+ranged() { # name, the comment: Q1 to Q4 refused, each told to be answered one by one
+  cp "$W/four.json" "$GH_STUB"; say maint "$2"; mode > /dev/null
+  ok "a range is not an answer: $1" '[ "$(for i in 1 2 3 4; do answer Q$i; done | paste -sd,)" = refused,refused,refused,refused ] && [ "$(grep -cE "^unanswered: Q[1-4], .*one by one" "$W/log")" = 4 ]'; }
+decisions 5 > "$W/dec5.json"; rm -rf "$W/d5"; cp -r "$W/d2" "$W/d5"; rm -f "$W/d5"/decisions-*; reset
+B decisions 7 "$W/d5" "$W/dec5.json"; B post 7 "$W/d5" decisions; cp "$GH_STUB" "$W/four.json"
+ranged "Q1-Q4 a" "Q1-Q4 a"
+ranged "an en dash" "Q1–Q4 a"
+ranged "à" "Q1 à Q4 : a"
+ranged "à, in two characters" $'Q1 a\u0300 Q4 : a'
+ranged "to" "q1 to q4: a"
+ranged "dots" "Q1 .. Q4 a"
+ranged "spaces, bold, a bullet" "- **Q1** - **Q4** a"
+ranged "a colon between the two" "Q1:Q4 a"
+ranged "the second Q left out" "Q1-4 a"
+ranged "the second Q left out, spaces" "Q1 - 4: a"
+ranged "after a word" "OK for Q1-Q4 a"
+ranged "after a stop" "Fine. Q1–Q4 b"
+ranged "backwards" "Q4-Q1 a"
+ranged "over an earlier answer" $'Q1 a\nQ1-Q4 a'
+ranged "own words after it" "Q1-Q4: as recommended"
+five() { cp "$W/four.json" "$GH_STUB"; say maint "$2"; mode > /dev/null; ok "$1" '[ "$(for i in 1 2 3 4 5; do answer Q$i; done | paste -sd,)" = "'"$3"'" ]'; }
+five "a range, then an answer" "Q1-Q4 a, Q5 b" "refused,refused,refused,refused,b|-"
+five "an answer, then a range, a space between" "Q5 b Q1-Q4 a" "refused,refused,refused,refused,b|-"
+five "an answer and a range" "Q5 b and Q1-4 a" "refused,refused,refused,refused,b|-"
+five "one by one after a range" $'Q1-Q4 a\nQ1 a, Q2 b, Q3 a, Q4 b' "a|-,b|-,a|-,b|-,none"
+five "own words that hold a range stay whole" "Q5: the same as Q1 to Q4 but shorter" "none,none,none,none,-|the same as Q1 to Q4 but shorter"
+five "own words after a dash are not a range" "Q1 - 7 days, Q2 b" "-|7 days,b|-,none,none,none"
+approved() { jq -r '.approval | if . == null then "none" else (.yes | tostring) end' "$W/m/view.json"; }
+five "one line, then the paths" "Q1 a Q2 b Q3 a Q4 a Paths: yes" "a|-,b|-,a|-,a|-,none"
+ok "and the paths are approved" '[ "$(approved)" = true ]'
+five "the same, with a reservation" "Q1 a Q2 b Q3 a Q4 a Paths: yes, except one" "a|-,b|-,a|-,a|-,none"
+ok "and the paths are not approved" '[ "$(approved)" = false ]'
+five "a range, then the paths" "Q1-Q4 a Paths: yes" "refused,refused,refused,refused,none"
+ok "and the paths are approved, by themselves" '[ "$(approved)" = true ]'
+
 reset; say maint "Q1 a, Q2 b"; db --slurpfile p "$W/posted.json" '.comments["7"] += $p[0].comments["7"]'
 ok "answers: one given before the question is not one" '[ "$(mode)" = waiting ]'
 
@@ -188,7 +224,49 @@ ok "the approval still holds" 'grep -qE "^approval: https" "$W/log"'
 say maint "Q3 a"
 ok "write again" '[ "$(mode)" = write ]'
 decisions 1 "$second" > "$W/x.json"; B decisions 7 "$W/m" "$W/x.json"; expect "a third series is refused" 12 $?
-ok "and a smaller scope proposed" 'grep -qi "smaller scope" "$W/log"'
+ok "and the way out named" 'grep -qF "bp.sh open" "$W/log"'
+
+# ---- 4b. a question left once both series are used ------------------------------------------------
+echo "Does an older invitation give back an access that was ended?" > "$W/open.md"
+words() { jq -r '[.words[]?.text] | join("|") | gsub("\n"; "/")' "$W/m/view.json"; }
+cp "$GH_STUB" "$W/both.json"
+ok "no question left: none printed" '[ "$(mode)" = write ] && ! grep -q "^open: " "$W/log"'
+echo "It gives it back." > "$W/x.md"; B open 7 "$W/m" "$W/x.md"; expect "what is left is a question" 5 $?
+B open 7 "$W/m" "$W/open.md"; expect "the question left, rendered" 0 $?
+ok "it says how one comment settles it, or cuts the scope" 'grep -qF "older invitation" "$W/m/open.md" && grep -qi "own words" "$W/m/open.md" && grep -qi "scope" "$W/m/open.md"'
+B post 7 "$W/m" open; expect "posted" 0 $?
+opened='grep -qE "^open: Does an older invitation .*https" "$W/log"'
+ok "write, and the question is open" '[ "$(mode)" = write ] && '"$opened"
+B open 7 "$W/m" "$W/open.md"; expect "not asked twice" 12 $?
+cp "$GH_STUB" "$W/opened.json"
+still() { cp "$W/opened.json" "$GH_STUB"; say "$2" "$3"; ok "still open: $1" '[ "$(mode)" = write ] && '"$opened"; }
+still "another login" stranger "It never does."
+still "the agent" bot "It never does."
+still "quoted lines alone" maint "> It never does."
+still "the approval alone" maint "Paths: yes"
+still "a question back" maint "What is an older invitation?"
+G switch -qc docs/bp-003-invite; mkdir -p "$P/docs/bp/BP-003-invite"; doc BP-003 validated > "$P/docs/bp/BP-003-invite/process.md"; doc BP-003-acceptance validated > "$P/docs/bp/BP-003-invite/acceptance.md"
+checked() { printf 'BP trace: BP-003\n\nthe trace\n' > "$1/trace.md"; echo "check: clean" > "$1/check.log"
+  (cd "$P" && sha256sum docs/bp/BP-003-invite/process.md docs/bp/BP-003-invite/acceptance.md) | jq -Rn '[inputs | capture("^(?<value>[0-9a-f]+)  (?<key>.*)$")] | {files: from_entries}' > "$1/checked.json"; }
+checked "$W/m"; B review 7 "$W/m" 1; expect "no review while it is open" 12 $?
+ok "it says which, and builds no input" 'grep -qF "older invitation" "$W/log" && [ ! -e "$W/m/documents-c1-claude.in" ]'
+cp "$W/opened.json" "$GH_STUB"; say maint $'> Does an older invitation give it back?\nAn ended access never comes back\nthrough an older invitation.'
+ok "settled by one comment" '[ "$(mode)" = write ] && ! grep -q "^open: " "$W/log" && grep -qE "^settled: .*https" "$W/log"'
+ok "the question and the comment are in what the writer and the reviewers read" 'grep -qF "older invitation give back" "$W/m/decisions.md" && grep -qF "An ended access never comes back" "$W/m/decisions.md"'
+ok "his words are kept, without the quoted line" 'words | grep -qF "An ended access never comes back/through an older" && ! words | grep -qF "Does an older"'
+B review 7 "$W/m" 1; expect "then the review" 0 $?
+git -C "$P" reset -q; rm -rf "$P/docs/bp/BP-003-invite"; G switch -q main; G branch -qD docs/bp-003-invite
+echo "Who tells the person?" > "$W/x.md"; B open 7 "$W/m" "$W/x.md"; B post 7 "$W/m" open; expect "a later question can be left too" 0 $?
+ok "an earlier comment does not settle it" '[ "$(mode)" = write ] && grep -qE "^open: Who tells" "$W/log"'
+cp "$W/posted.json" "$GH_STUB"; say maint "Q1 a, Q2 b"; B open 7 "$W/m" "$W/open.md"; expect "no question left while a series remains" 12 $?
+reset; say maint "Before the file."; db --slurpfile p "$W/posted.json" '.comments["7"] += ($p[0].comments["7"] | map(.id += 100))'; say stranger "A stranger."; say bot "The agent."; say maint "After it."; mode > /dev/null
+ok "words count from the maintainer alone, after the first decision file" '[ "$(words)" = "After it." ]'
+
+# ---- 4c. whose issue is a source ------------------------------------------------------------------
+trusted() { reset; db --arg l "$1" '.issues["7"].user.login = $l'; mode > /dev/null; jq -r .issue.trusted "$W/m/view.json"; }
+ok "the maintainer's issue is a source" '[ "$(trusted maint)" = true ]'
+ok "the agent's issue is not" '[ "$(trusted bot)" = false ]'
+ok "nor a stranger's" '[ "$(trusted stranger)" = false ]'
 
 # ---- 5. the split --------------------------------------------------------------------------------
 reset; jq -n '{processes: [{title: "Invite", actor: "owner", trigger: "asks", outcome: "invited"}, {title: "Join", actor: "invited", trigger: "opens", outcome: "member"}], first: 1, reason: "nothing to join before"}' > "$W/split.json"
@@ -205,8 +283,6 @@ cp "$W/posted.json" "$GH_STUB"; say maint "Q1 a, Q2 b"; R="$W/r"; B mode 7 "$R"
 G switch -qc docs/bp-003-invite; mkdir -p "$P/docs/bp/BP-003-invite"
 doc BP-003 validated 'New process.' > "$P/docs/bp/BP-003-invite/process.md"; doc BP-003-acceptance validated > "$P/docs/bp/BP-003-invite/acceptance.md"
 B review 7 "$R" 1; expect "no review of unchecked documents" 12 $?
-checked() { printf 'BP trace: BP-003\n\nthe trace\n' > "$1/trace.md"; echo "check: clean" > "$1/check.log"
-  (cd "$P" && sha256sum docs/bp/BP-003-invite/process.md docs/bp/BP-003-invite/acceptance.md) | jq -Rn '[inputs | capture("^(?<value>[0-9a-f]+)  (?<key>.*)$")] | {files: from_entries}' > "$1/checked.json"; }
 checked "$R"; B review 7 "$R" 1; expect "the first cycle's inputs" 0 $?
 I="$R/documents-c1-codex.in"
 ok "an input holds the rules, the decisions, the answers, the trace, the check and the documents" \

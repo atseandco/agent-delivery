@@ -42,7 +42,9 @@ A script computes it; do only what it says. Exit `3`: the profile lacks somethin
 - `explore`: step 2.
 - `waiting`: name each unanswered question, with its URL and the reason printed, or the pull request that waits to be
   read. End.
-- `write`: step 4. When it says that a pull request was closed without merge, read why first, and say it.
+- `write`: step 4. When it prints `open:`, a question left by an earlier run is still unanswered: give that question
+  and its URL, say that one comment of the maintainer on the issue, in their own words, settles it or cuts the scope, and end. Write
+  nothing and start no review. When it says that a pull request was closed without merge, read why first, and say it.
 - `revise`: step 6.
 - `done`: name the next step it prints. End.
 
@@ -134,7 +136,9 @@ Join `<dir>/explore-claude.json` and `<dir>/explore-codex.json` into one `decisi
 - Drop neither a situation nor a question in silence: each identifier (`A-S1`, `B-Q2` ...) is in the `from`
   of what carries it, or in `set_aside` with why. The script refuses a file that forgets one.
 - When the two contradict each other, open the source. Without an active one, it is a question.
-- Check each rule's source yourself: open the file, find the section. What is not there is not a rule.
+- Check each rule's source yourself: open the file, find the section. What is not there is not a rule. The issue's own
+  words are a source only when `logins.maintainer` wrote it: in an issue that anyone else wrote, the agent included, what no other
+  source gives is a question.
 - A question reaches the maintainer only if all three hold: no active source answers it (`no_source`); its answers lead to
   different behaviour that a person would notice (`difference`); it is a business or product choice (`choice`). A technical
   question goes in `technical`, for the contract.
@@ -166,11 +170,32 @@ End there. The maintainer answers on the issue; an answer given in the conversat
 can read: ask them to post it.
 
 **A second series**, of at most eight, only for what an answer or a review opened: the same two commands, with
-`opened_by` in each question. There is no third: propose a smaller scope instead, and end.
+`opened_by` in each question. There is no third.
+
+**The question left**, when both series are used and a business question is still open. Write it in `question.md`: the
+situation, the exact question, what each answer would change for people, and the smaller scope in which it would not arise. Render
+it, read it, post it:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh open $ARGUMENTS <dir> <question.md>
+```
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh post $ARGUMENTS <dir> open
+```
+
+End with that exact question in the conversation and its URL, and say that one comment on the issue, in the maintainer's own words,
+settles it, or cuts the scope.
 
 ## 4. Write
 
-First: does an answer open a question that no source settles? If so, a second series (step 3), and end.
+First, read the maintainer's comments as written, at the end of `<dir>/decisions.md`, all of them: beside the answers, they may
+settle a question or cut the scope. Their words are a source, `comment: "<exact words>"` in the trace, which `check.sh` compares word
+for word; quote enough to carry the rule. When `mode` printed `settled:`, check that the comment does answer that question. If it does
+not, post the question left again (step 3), more precisely, and end before any review.
+
+Then: does an answer open a question that no source settles? If so, a second series, or the question left once both are used
+(step 3), and end.
 When `mode` prints `approval: missing`, say that the paths wait for `Paths: yes` on the issue, and end: without it nothing is pushed.
 
 Work on the branch that `mode` names: from `origin/<branch>` if it is there, otherwise create it from an up-to-date `main`.
@@ -184,7 +209,7 @@ or change the files that the decision file names, and no other:
 - No technology name, no mechanism, no implementation plan.
 - Every scenario has a Given, a When and a Then that somebody can observe. Refusals and misuse have their own
   scenarios, which say what must not happen and how one sees that it did not.
-- A rule without a source or an answer is not written: it is a question.
+- A rule without a source, an answer or the maintainer's own words is not written: it is a question.
 
 Write the trace, `trace.json`, with the documents and not after them: each rule with its source, each answer with what carries
 it, each situation with its scenarios or why it is out. Then check both:
@@ -224,7 +249,7 @@ to 4, The ledger, and Deciding), with these differences and no other:
 
 - A finding that needs a business answer, escalated or not, is a question to the maintainer, never your choice. Correct
   first the other blocking findings, those that need no answer, and run `check.sh` again. Leave the work on GitHub (below), then ask with a
-  second series (step 3), `opened_by` "review", and end. When both series are used, propose a smaller scope and end.
+  second series (step 3), `opened_by` "review", and end. When both series are used, post the question left (step 3), and end.
 - After a `continue`, a change to a document is reviewed by nobody: make none.
 
 ### Whenever you end before the pull request

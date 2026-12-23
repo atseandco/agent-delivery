@@ -240,6 +240,17 @@ untraced "an answer that nothing carries" '.answers[1] |= (.rules = [] | .scenar
 untraced "a situation without a scenario nor a reason" '.situations[1].out = null' "S2" "offline"
 untraced "a situation absent from the trace" 'del(.situations[0])' "S1"
 fresh; jq '.issue.trusted = false' "$W/d/view.json" > "$W/v"; cp "$W/v" "$W/d/view.json"; C; expect "words of an issue that no trusted login wrote" 8 $?
+worded() { # <words>: the trace names them as the source of BP003-R2; two comments of the maintainer
+  fresh; jq '.words = [{url: "u3", text: "An ended access\n  never comes back."}, {url: "u4", text: "Leave out\n\u0001\nthe owners."}]' "$W/d/view.json" > "$W/v"; cp "$W/v" "$W/d/view.json"
+  jq --arg s "comment: \"$1\"" '.rules[1].sources = [$s]' "$W/trace.json" > "$W/t.json"; C; }
+worded "An ended access never comes back."; expect "the maintainer's words in a comment, as a source" 0 $?
+ok "the trace shows them" 'grep -qF "comment: \"An ended access never comes back.\"" "$W/d/trace.md"'
+worded "An ended access may come back."; expect "words that no comment of the maintainer holds" 8 $?
+ok "named" 'grep -F "check: FAIL" "$W/log" | grep -F "BP003-R2" | grep -qF "may come back"'
+worded "comes back. Leave out"; expect "words joined from two comments" 8 $?
+worded "Leave out the owners."; expect "words joined over a quoted line" 8 $?
+worded ""; expect "no words" 8 $?
+fresh; jq '.rules[1].sources = ["comment: \"An ended access\""]' "$W/trace.json" > "$W/t.json"; C; expect "no comment at all" 8 $?
 fresh; jq '.answers.Q2 = {reason: "no option z"}' "$W/d/view.json" > "$W/v"; cp "$W/v" "$W/d/view.json"; C; expect "a source that is an unanswered question" 8 $?
 
 # ---- 4. a change to an existing process, and to a domain file ----------------------------------
