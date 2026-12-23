@@ -209,7 +209,7 @@ cmd_mode() { # <issue> <dir>
     (if .mode == "explore" then
        (if .former then "former split: \(.former): it asked Q0, which is no longer read" else empty end),
        (if .place then .issue.number as $n | .place as $p | $p.data.processes[$p.here - 1] as $me
-          | "split: process \($p.here) of \($p.data.processes | length) of #\($p.from), \($me.title | one)\($me.depends_on | if length > 0 then ", which depends on \(map("#\($p.data.processes[.process - 1].issue)") | join(", "))" else "" end) (\($p.url))",
+          | "split: process \($p.here) of \($p.data.processes | length) of #\($p.from), \($me.title | one)\($me.depends_on | if length > 0 then ", which depends on \(map($p.data.processes[.process - 1] | if .issue then "#\(.issue)" else "\(.title | one), no issue yet" end) | join(", "))" else "" end) (\($p.url))",
             (if $p.from == $n then $p.data.processes | to_entries[] | "process \(.key + 1): \(.value.title | one), \(if .value.issue == $n then "this issue" elif .value.issue then "#\(.value.issue)" else "no issue yet" end)" else empty end)
         elif .contested then "split: to make, the maintainer contests it or asks for one: \(.contests[-1].text) (\(.contests[-1].url))"
         else "split: none yet" end)
@@ -511,7 +511,7 @@ cmd_decisions() { # <issue> <dir> <file.json>
       "BP decisions: \(count($q | length; "question"; "questions")) asked, \(count($p | length; "choice"; "choices")) proposed, \(.deduced // [] | length) deduced, \(count(.rules // [] | length; "rule"; "rules")) already given by a source", "",
       (if $l == null then empty
        elif ($l.data.processes | length) == 1 then "The feature is one Business Process. \($l.data.how | one)", ""
-       else "The feature of #\($l.from) was split into \($l.data.processes | length) Business Processes, \($l.data.processes | map(.title | one) | join("; ")), and this file designs number \($l.here), \($l.data.processes[$l.here - 1].title | one). \($l.data.how | one | split(": ")[0] | sub("[.]?$"; "")): the record is \($l.url).", "" end),
+       else "The feature of #\($l.from) was split into \($l.data.processes | length) Business Processes, \($l.data.processes | map(.title | one) | join("; ")), and this file designs number \($l.here), \($l.data.processes[$l.here - 1].title | one). \($l.data.how | one | sub("[.]?$"; "")) (record: \($l.url)).", "" end),
       (if $n == 0 then "\(.summary | one) \(if $a.kind == "new" then "A new process, \($a.bp)\(if $cited then ", the number that the documents already give it" else "" end)" else "A change to \($a.bp)" end)."
        else "Second and last series for \($a.bp): what your answers, or the review of the documents, opened." end), "",
       "## How to answer", "",

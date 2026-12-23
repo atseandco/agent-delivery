@@ -216,7 +216,6 @@ split_problems() { # <name> <output>
           (if (.defects | length) > 0 then (if .split == null then "defects without a complete split" else .split | problems($n; $h) | "its complete split: \(.)" end) else empty end),
           (.defects | to_entries[] | "defect \(.key + 1)" as $at | .value
             | (if .what | blank then "\($at): it does not say what is wrong" else empty end),
-              (if .kind == "need_not_carried" and (.source | test("^N[0-9]+$") | not) then "\($at): need_not_carried has the number of that need as its source" else empty end),
               (.processes[] | select(. < 1 or . > $size) | "\($at): there is no process \(.) in the version judged")),
           (if $first == null then (if (.resolutions | length) > 0 or any($of[]; . != null) then "a first verdict resolves no defect: resolutions is empty, and of is null" else empty end)
            else [.resolutions[].defect] as $got
@@ -377,20 +376,24 @@ conclude() { # <from> <file> <how>: split-result.json, and split.md when there a
             processes: (if $from == "common" and ($d.processes | length) > 0 then $d.processes elif ($by | length) > 0 then $by else [range($r.processes | length) | . + 1] end)}],
        missing: $missing, from: $from, how: $how}' "$2" > "$D/split-result.tmp" && mv "$D/split-result.tmp" "$D/split-result.json" || return 1
   [ "$(jq '.processes | length' "$D/split-result.json")" -gt 1 ] || return 0
-  render_split > "$D/split.md" && rendered "$D/split.md" "the record of the split"
+  local limit; for limit in 4000 1200 300; do
+    render_split "$limit" > "$D/split.md" || return 1
+    [ "$(jq -Rs length "$D/split.md")" -gt 60000 ] || break
+  done
+  rendered "$D/split.md" "the record of the split"
 }
 
 CALLS_TABLE='def n: if . == null then "not read" else tostring end;
   def split_calls: .calls[] | "| split, \(.name | sub("^split-"; "") | sub("-(claude|codex)$"; "") | gsub("-"; " ") | if . == "common" then "common version" else . end), \(if .by == "codex" then "Codex" else "Claude" end) | \(.model | n) | \(.effort | n) | \(.tokens | n) | \(.seconds | n) | \(.status) |";'
 CALLS_HEAD=$'| Call | Model | Effort | Tokens | Seconds | Status |\n| --- | --- | --- | --- | --- | --- |'
 
-# Every text of a model goes on one line, cut when it is long: a comment has a limit, and the record must
-# always be posted. What the next run reads, in the last line, is whole.
-render_split() {
-  sq -r --arg head "$CALLS_HEAD" --slurpfile s "$D/split-state.json" --slurpfile c1 "$(or_null "$D/split-common-1.json")" --slurpfile c2 "$(or_null "$D/split-common-2.json")" \
+# Every text of a model goes on one line, and is cut only when the whole would pass the limit of a comment
+# (65536 characters): the record must always be posted. What the next run reads, in the last line, is whole.
+render_split() { # <characters of one text>
+  sq -r --argjson limit "$1" --arg head "$CALLS_HEAD" --slurpfile s "$D/split-state.json" --slurpfile c1 "$(or_null "$D/split-common-1.json")" --slurpfile c2 "$(or_null "$D/split-common-2.json")" \
      --slurpfile v1 "$(or_null "$D/split-verdict-1.json")" --slurpfile v2 "$(or_null "$D/split-verdict-2.json")" --slurpfile found "$(or_null "$D/split-settled.json")" 'include "split"; '"$CALLS_TABLE"'
     def hidden: "<!-- design-bp: \(tojson | gsub(">"; "\\u003e") | gsub("<"; "\\u003c")) -->";
-    def short: one | gsub("\\|"; "\\|") | if length > 400 then .[:400] + "…" else . end;
+    def short: one | gsub("\\|"; "\\|") | if length > $limit then .[:$limit] + "…" else . end;
     def said: short | if test("[.!?…]$") then . else . + "." end;
     def words: {confirmed: "confirmed", not_confirmed: "not confirmed", not_established: "not established"}[.];
     . as $r | ($c2[0] // $c1[0]) as $c

@@ -85,7 +85,7 @@ three | claude "$W/r" proposal; expect "accepted then" 0 $?
 ok "told why" 'grep -qF "process 2: no actor" "$W/claude-stdin"'
 
 # ---- 4. the common version and the verdicts ------------------------------------------------------
-copy s0 c0; three | claude "$W/c0" proposal; two | codex c0 proposal
+copy s0 c0; three | claude "$W/c0" proposal; two | codex c0 proposal; copy c0 cp
 B codex "$W/c0" verdict; expect "no verdict before the common version" 12 $?
 three | common '.taken |= .[:1]' | claude "$W/c0" common; expect "a common version that does not say what it took from each" 5 $?
 three | common | claude "$W/c0" common; expect "the common version" 0 $?
@@ -94,6 +94,7 @@ ok "then the verdict" '[ "$(next_)" = "verdict, Codex" ]'
 copy c0 h; jq -n "$holds" | codex h verdict; expect "holds" 0 $?
 D_=h; ok "the common version is the split" 'says "split: result, 3 processes" && [ "$(R .from)" = common ]'
 bad_verdict() { copy c0 v; codex v verdict; expect "refused verdict: $1" 5 $?; ok "  named" 'says "'"$2"'"'; }
+copy c0 v; defects "$(two)" "$(defect need_not_carried 'docs/decisions.md#One')" | codex v verdict; expect "a need not carried, shown by a path and its section" 0 $?
 defects "$(two)" "$(defect preference N1)"                            | bad_verdict "a preference given as a defect" "kind"
 defects "$(two)" "$(defect false_fact ' ')"                           | bad_verdict "a defect without a source" "source"
 defects "$(two)" "$(defect false_fact 'docs/none.md#x')"              | bad_verdict "a source that does not exist" "docs/none.md"
@@ -190,6 +191,14 @@ cp "$GH_STUB" "$W/recorded.json"
 ok "mode: explore, and nothing is asked" '[ "$(mode)" = explore ] && ! grep -q "^unanswered" "$W/log" && says "process 2: Remove, no issue yet"'
 B split 7 "$W/again" "$W/brief3.md"; expect "a recorded split is not made again" 12 $?
 
+long="$(printf 'word %.0s' {1..300})end-of-it"
+{ copy cp long; three | common ".goal = 3 | .taken[0].took = \"$long\"" | claude "$W/long" common && jq -n "$holds" | codex long verdict; } > /dev/null
+ok "a long text is whole, when the comment has room" 'grep -qF "end-of-it" "$W/long/split.md"'
+huge="$(for _ in {1..11}; do printf %s "$long"; done)"
+{ copy cp huge; three | common ".processes |= map(.outcome += \"$huge\") | .taken |= map(.took = \"$huge\")" | claude "$W/huge" common && jq -n "$holds" | codex huge verdict; } > /dev/null
+ok "and shorter when it has none: the record can always be posted" '[ -s "$W/huge/split.md" ] && [ "$(wc -m < "$W/huge/split.md")" -lt 65000 ]'
+feature; B post 7 "$W/long" split; ok "mode: a dependency whose issue is not opened yet" '[ "$(mode)" = explore ] && ! says "#null" && says "Join, no issue yet"'
+
 # ---- 10. the issues ---------------------------------------------------------------------------------------
 issue_() { jq -n '{issues: [{process: 2, title: "Remove a member", labels: ["area", "kind:story"], type: null, parent: 7,
   body: "## Goal\n\n> An owner removes a member.\n\nIt comes from #7.\n"}]}' | jq "${1:-.}" > "$W/issues.json"; }
@@ -241,6 +250,9 @@ exploration | claude "$HEAD2"; exploration > "$W/codex.json"; B codex "$HEAD2"
 ok "each explorer reads the process, and the maintainer's own words" 'grep -qF "the outcome of Remove" "$W/stdin" && grep -qF "The person joins the company." "$W/stdin" && ! grep -qF "its titles" "$W/stdin"'
 B decisions "$NEW" "$HEAD2" "$W/dec1.json"; expect "its decision file" 0 $?
 ok "says at its head how the feature was split, with the record" 'sed -n 1,8p "$HEAD2/decisions-1.md" | grep -E "#7 .*split into 2 Business Processes.*https://github.invalid/issues/7#issuecomment"'
+jq '.comments["7"][0].body |= sub("\"how\":\"[^\"]*\""; "\"how\":\"It is the common version: Codex did not take part.\"")' "$W/opened.json" > "$GH_STUB"
+B decisions "$NEW" "$HEAD2" "$W/dec1.json"; ok "and when a model did not take part, that too" 'sed -n 3p "$HEAD2/decisions-1.md" | grep -qF "Codex did not take part" && sed -n 3p "$HEAD2/decisions-1.md" | grep -qF "https://github.invalid/issues/7#issuecomment"'
+cp "$W/opened.json" "$GH_STUB"; B decisions "$NEW" "$HEAD2" "$W/dec1.json"
 ok "and the defect that is not established, for its reviewers" '[ "$(jq -r "[.place.data.unestablished[].processes[]] | join(\",\")" "$HEAD2/view.json")" = 1 ] && ! grep -qF "X1" "$HEAD2/decisions-1.md"'
 B brief 7 "$W/kept" "$W/brief.md"; exploration | claude "$W/kept"; exploration > "$W/codex.json"; B codex "$W/kept"; B decisions 7 "$W/kept" "$W/dec1.json"
 ok "listed in the file of the process concerned" 'grep -qE "X1.*what is wrong" "$W/kept/decisions-1.md"'
