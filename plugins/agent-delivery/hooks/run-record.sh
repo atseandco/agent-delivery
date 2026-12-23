@@ -25,7 +25,8 @@
 # format "run-record/1" (issues-convention.md). A version only adds keys to it: one that a record
 # lacks is one that its version did not measure. codex.calls holds {step, cycle, exit, tokens, model,
 # effort, seconds} and claude_reviews {step, cycle, seconds}, one entry per call, a repeat included;
-# what could not be read is null. Publication is idempotent on run_id; a
+# what could not be read is null. The targeted check of the plan (issue #25) is the step "plan-targeted", with a
+# null cycle: it is no cycle, and review_cycles leaves it out. Publication is idempotent on run_id; a
 # record that could not be published stays pending and is retried at the next session start.
 #
 # The estimated cost is the run's share of the session's cumulative cost the status line
@@ -97,7 +98,7 @@ close_run() { # file end_epoch end_source
     | .duration_seconds = ($end - .started_epoch)
     | .codex = { calls: [ $calls[] | {step, cycle, exit, tokens, model, effort, seconds} ],
                  total_tokens: ([ $calls[] | .tokens // 0 ] | add // 0) }
-    | .review_cycles = ([ $calls[] | select(.step != null) ] | group_by(.step)
+    | .review_cycles = ([ $calls[] | select(.step != null and .cycle != null) ] | group_by(.step)
                         | map({ key: .[0].step, value: (map(.cycle) | max) }) | from_entries)
     | .claude_reviews = $reviews
     | .docker = $docker
@@ -225,8 +226,9 @@ case "$MODE" in
     step=""; cycle="null"
     if [ "$MODE" = subagent-read ]; then
       read_path="$(jq -r '.tool_input.file_path // empty' <<<"$input")"
-      [[ "${read_path##*/}" =~ ^(.+)-c([0-9]+)-claude\.in$ ]] || exit 0
-      step="${BASH_REMATCH[1]}"; cycle="$((10#${BASH_REMATCH[2]}))"
+      if [[ "${read_path##*/}" =~ ^(.+)-c([0-9]+)-claude\.in$ ]]; then step="${BASH_REMATCH[1]}"; cycle="$((10#${BASH_REMATCH[2]}))"
+      elif [ "${read_path##*/}" = plan-targeted-claude.in ]; then step="plan-targeted"
+      else exit 0; fi
     fi
     jq -cn --argjson at "$(now)" --arg e "${MODE#subagent-}" --arg s "$session" --arg a "$agent" --arg step "$step" --argjson c "$cycle" \
       '{at_epoch: $at, event: $e, session: $s, agent: $a} + (if $step == "" then {} else {step: $step, cycle: $c} end)' \

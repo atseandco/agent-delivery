@@ -19,7 +19,7 @@ In `plugins/agent-delivery/`:
 
 | Path | Content |
 | --- | --- |
-| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`) and report the checks of the pull request (`pr-checks.sh`). |
+| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`; an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). |
 | `skills/design/` | The skill `/agent-delivery:design <issue or brief file> [local\|structural]`: Claude and Codex design one decision together, before any plan. See [Design a decision](#design-a-decision). Its script, `design.sh`, builds what each designer is given, refuses what they may not answer, computes the version they sign, the outcome of each choice and the record; its three `*.schema.json` are the forms of an answer, a proposal and a verdict. |
 | `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `split.sh`, with `split.jq` and the three `split*.schema.json`, holds the split of a feature by two models, its record and its issues; `check.sh` checks the documents and their trace without a model; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
@@ -62,6 +62,18 @@ When a reviewer's output fails its checks, `review.sh repeat` asks for it once m
 check's error, new read markers. The refused output stays beside the accepted one, as `<call>.refused.json`. Refused twice, it
 is one blocking finding, as before
 ([ADR-ORG-017](https://github.com/michaelatsey/saas-btp/tree/main/.claude-context/context/decisions), section 5).
+
+## An earlier P1 left open at the plan review
+
+When a plan's second cycle leaves nothing to stop for but earlier P1s, `decide` answers `settle` in place of `stop`
+([ADR-ORG-017](https://github.com/michaelatsey/saas-btp/tree/main/.claude-context/context/decisions), section 4). For each point the author
+revises the plan, and the reviewer who raised it checks its own points once (`review.sh targeted`), or disputes it. `review.sh settle` then
+closes what is resolved, and carries to the diff review, with the reviewer's own criterion, a disagreement whose choice is
+local and reversible: the author's written answers say so, and no path is protected by the profile. Any other one stops the
+run with one question to the maintainer. The pull request begins with each disagreement carried.
+
+It is the plan review of `fix-issue` only. A diff, an issue breakdown and business documents are decided as before.
+In the run record, a targeted check is the step `plan-targeted`, with a `null` cycle, and `review_cycles` leaves it out.
 
 ## How long a review takes, what it costs, what it rests on
 
@@ -285,6 +297,7 @@ fixes the repository.
 | Nothing new. The App's permissions stay as they are: where they do not let the run read a pull request's checks, it says so and goes on. A skill of the product that applies the "Agreement review" section gets the repeat with it, and finds files named `<call>.refused.*` beside the usual ones | 1.8.0 |
 | Nothing new. For `design-bp`, the agent's token also comments on an issue that existed before the split, with the permission it already uses to comment | 1.9.0 |
 | Nothing new, and `AGENTS.md` does not change: the reviewers learn the place and the quote of a blocking finding from the schema and from the plugin. A skill of the product that applies the "Agreement review" section starts both reviewers together with it | 1.10.0 |
+| Nothing new, and `AGENTS.md` does not change: the input of a targeted check says what that call is. The pull request template does not change either. A skill of the product that applies the "Agreement review" section keeps its decisions: `settle` is given at the plan review only. A reader of the run records may meet a call whose `step` is `plan-targeted` and whose `cycle` is `null` | 1.11.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`
@@ -344,7 +357,7 @@ Two properties of Claude Code to know:
 ## Tests
 
 From the repository root; nothing reaches GitHub, Doppler or Codex, which the tests replace with
-stubs. `review.test.sh`, `design.test.sh` and `bp.test.sh` need `pnpm` and download `ajv-cli` from the npm registry.
+stubs. `review.test.sh`, `settle.test.sh`, `design.test.sh` and `bp.test.sh` need `pnpm` and download `ajv-cli` from the npm registry.
 
 ```bash
 for t in $(git ls-files '*.test.sh'); do echo "## $t"; bash "$t" | tail -n 1; done

@@ -81,6 +81,9 @@ jobs:
       - name: Run plans
         run: bash plugins/agent-delivery/skills/fix-issue/run-plan.test.sh
 
+      - name: Earlier P1 left open at the plan review
+        run: bash plugins/agent-delivery/skills/fix-issue/settle.test.sh
+
       - name: Verified diff
         run: bash plugins/agent-delivery/skills/fix-issue/verified-diff.test.sh
 

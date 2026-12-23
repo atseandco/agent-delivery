@@ -17,7 +17,7 @@
 #       says, in <input> or in a file of the work tree, white space apart (issue #10). That changes
 #       neither the exit code nor a decision. Without --markers, an output that a version before 1.10.0
 #       saved is accepted in its own form, without exact locations nor quotes.
-#   review.sh repeat  <dir>/<step>-c<n>-<claude|codex>
+#   review.sh repeat  <dir>/<step>-c<n>-<claude|codex> | <dir>/plan-targeted-<claude|codex>
 #       asks once more for an output that check refused (ADR-ORG-017 section 5, issue #23), under the
 #       names every review gives a call's files: <call>.in, .in.markers, .ids, .json ... It checks the
 #       output itself, writes a new <call>.in, the same input and then the check's error, scans it and
@@ -57,6 +57,9 @@
 #   review.sh obligations ... --design <design-checks.json>
 #       also the checks of the design records the issue implements, as design-checks.sh printed
 #       them (issue #11), numbered last, each with its criterion and origin.
+#   review.sh obligations ... --settled <plan-settled.json>
+#       also what `settle` wrote (ADR-ORG-017 section 4), numbered before the design's checks. Without it, 2
+#       when that file is beside one of the plan's outputs given: a disagreement is never dropped in silence.
 #   review.sh obligations ... --out <file>
 #       writes the array to <file>, outside the repository, instead of stdout (issue #17).
 #   review.sh noids   <file>...                0 none, 10 a finding identifier found
@@ -65,13 +68,33 @@
 #   review.sh decide  <plan|diff|breakdown> <1|2> <claude.json|invalid> <codex.json|invalid>
 #                     [<claude.ids> <codex.ids>]
 #       the decision of a cycle on two outputs that passed check: one line
-#       "decide: continue|revise|draft|stop", then its reasons. 0, or 2 on usage. The
+#       "decide: continue|revise|draft|settle|stop", then its reasons. 0, or 2 on usage. The
 #       identifiers files the second cycle gave each reviewer give the priority of an
 #       earlier identifier it left unresolved: at the diff review's second cycle, an open P1
 #       opens a draft, and one whose priority they do not give as P1 stops (ADR-ORG-011).
 #       At the plan review's second cycle, a new P1 that is neither a regression nor
 #       escalated is carried to step 7 as an obligation ("carried: " lines); an escalated
 #       finding stops the plan and the diff at either cycle (ADR-ORG-012).
+#       "settle", at the plan review's second cycle only: nothing stops but earlier P1s left unresolved,
+#       one "open: " line each (ADR-ORG-017 section 4, issue #25).
+#   review.sh targeted <dir> <claude|codex> <issue file> <plan file> <points.json>
+#       after "settle": builds the input of the one targeted check of a reviewer, as
+#       <dir>/plan-targeted-<reviewer>.in, scanned and marked, with its .ids: the issue, the revised plan, and
+#       the points of that reviewer which the author revised for, no other. <points.json> is the author's, one
+#       object for each open point: {id, choice: "revise", change} or {id, choice: "dispute", evidence}, and
+#       the answers that `settle` reads. 0; 12 when that reviewer's check was built already; 2 on usage, a
+#       review that has nothing to settle or no such point; 3 or 9 as scan; 10 when the plan names a finding
+#       identifier, or a change one that this input does not ask. Anything but 0 leaves no file.
+#   review.sh settle  <dir> <points.json>
+#       what becomes of each open point, once the targeted checks are in: one line
+#       "settle: continue|stop", then "closed: ", "carried: ", "disagreement: ", "held: " and "reason: " lines,
+#       and for each disagreement carried, a "pull request: " line. A point unresolved or disputed is a
+#       disagreement. It is carried when the author answers that the choice is local and reversible, and held
+#       otherwise: files (paths from the root, none protected), revert_is_enough true with revert_because,
+#       reused_elsewhere false with reuse_because, reviewer_says and author_says. After `continue`,
+#       <dir>/plan-settled.json holds the obligations left, each with its origin, the criterion of a
+#       disagreement copied from the finding's own first-cycle output. 0; 5 when a targeted output is refused
+#       and was not asked for once more; 7 as check; 2 on usage or a check that was not made.
 #   review.sh codex   <input> <output.json> <prefix> [<ids>]
 #       scan, review lock, copy of the working tree, auth record, guard, codex exec on the copy
 #       under a permission profile that denies the repository and at the reasoning effort
@@ -269,7 +292,7 @@ cmd_validate() {
 # identifiers the input listed.
 # After a refusal of a call's output, the last line says what comes next: a repeat, or `invalid`.
 CALL_INPUT=""   # the input of the call that cmd_codex just made
-CALL_NAME='^.+-c[0-9]+-(claude|codex)$'
+CALL_NAME='^(.+-c[0-9]+|plan-targeted)-(claude|codex)$'
 cmd_check() {
   local rc=0 call="${1%.json}" input="${3:-}"
   check_output "$@" || rc=$?
@@ -395,7 +418,7 @@ cmd_repeat() {
   local call="$1" dir name rc=0 log next f
   dir="$(dirname "$call")"; name="$(basename "$call")"
   outside_repo "$call"
-  [[ "$name" =~ $CALL_NAME ]] || die 2 "not the name of a call, <step>-c<n>-<claude|codex>: $name"
+  [[ "$name" =~ $CALL_NAME ]] || die 2 "not the name of a call, <step>-c<n>-<claude|codex> or plan-targeted-<claude|codex>: $name"
   [ ! -e "$call.refused.json" ] || die 12 "$name was asked for once more already, and there is no third call: its output, if refused, is invalid"
   for f in in in.markers ids; do [ -f "$call.$f" ] || die 2 "no such file: $call.$f"; done
   [ -s "$call.json" ] || die 2 "no output at $call.json: a review that did not come back is not a refused output"
@@ -435,32 +458,38 @@ cmd_ids() {
 
 # The obligations step 2 hands to step 7, from every step-2 output that passed check.
 cmd_obligations() {
-  local f into=plain obl='[]' car='[]' des='[]' to=""
-  local -a plain=() carried=() design=()
+  local f into=plain obl='[]' car='[]' set='[]' des='[]' to=""
+  local -a plain=() carried=() settled=() design=()
   while [ $# -gt 0 ]; do
     f="$1"; shift
     case "$f" in
       --carry) into=carried; continue ;;
+      --settled) into=settled; continue ;;
       --design) into=design; continue ;;
       --out) [ $# -ge 1 ] || die 2 "--out needs a file"
              to="$(abs "$1")"; shift; outside_repo "$to"; continue ;;
     esac
     [ -f "$f" ] || die 2 "no such output: $f"
-    case "$into" in plain) plain+=("$f") ;; carried) carried+=("$f") ;; design) design+=("$f") ;; esac
+    case "$into" in plain) plain+=("$f") ;; carried) carried+=("$f") ;; settled) settled+=("$f") ;; design) design+=("$f") ;; esac
   done
+  if [ ${#settled[@]} -eq 0 ]; then
+    for f in "${plain[@]}" "${carried[@]}"; do
+      case "$(basename "$f")" in plan-c*) [ ! -e "$(dirname "$f")/plan-settled.json" ] || die 2 "give --settled $(dirname "$f")/plan-settled.json too: what was settled is an obligation" ;; esac
+    done
+  fi
   [ ${#plain[@]} -eq 0 ] || obl="$(jq -s '[.[].verification_obligations[]]' "${plain[@]}")"
   # ADR-ORG-012: a new P1 of the plan review's second cycle, neither a regression nor
   # escalated, carried to step 7 as an obligation; its criterion is its recommendation
   [ ${#carried[@]} -eq 0 ] || car="$(jq -s '[.[].blocking_findings[]
       | select(.priority == "P1" and (.regression | not) and .escalation == null)
       | {title, detail, location, basis, priority, criterion: .recommendation, origin: "plan-c2"}]' "${carried[@]}")"
-  # issue #11: the checks of the design records the issue implements, from design-checks.sh
-  if [ ${#design[@]} -gt 0 ]; then
-    des="$(jq -es 'add | if all(.[]; (.title | type) == "string" and (.criterion | type) == "string" and (.origin | type) == "string")
-        then . else error("incomplete") end' "${design[@]}" 2>/dev/null)" \
-      || die 2 "not the output of design-checks.sh: ${design[*]}"
-  fi
-  obl="$(jq -n --argjson a "$obl" --argjson b "$car" --argjson c "$des" '$a + $b + $c | to_entries | map({id: "O\(.key + 1)"} + .value)')"
+  # issue #11: the checks of the design records the issue implements, from design-checks.sh; issue #25: what
+  # `settle` left to the diff review
+  local whole='add | if all(.[]; (.title | type) == "string" and (.criterion | type) == "string" and (.origin | type) == "string")
+        then . else error("incomplete") end'
+  [ ${#design[@]} -eq 0 ] || des="$(jq -es "$whole" "${design[@]}" 2>/dev/null)" || die 2 "not the output of design-checks.sh: ${design[*]}"
+  [ ${#settled[@]} -eq 0 ] || set="$(jq -es "$whole" "${settled[@]}" 2>/dev/null)" || die 2 "not what settle wrote: ${settled[*]}"
+  obl="$(jq -n --argjson a "$obl" --argjson b "$car" --argjson s "$set" --argjson c "$des" '$a + $b + $s + $c | to_entries | map({id: "O\(.key + 1)"} + .value)')"
   if [ -z "$to" ]; then printf '%s\n' "$obl"; return; fi
   printf '%s\n' "$obl" > "$to" || die 2 "cannot write $to"
   echo "obligations: $(jq length <<< "$obl") in $to"
@@ -566,7 +595,7 @@ cmd_noids() {
 # output that did not is given as "invalid" and counts as one blocking finding. An
 # obligation outside step 2 counts as a blocking P1 that is not a regression.
 cmd_decide() {
-  local step="$1" cycle="$2" f all n stop="" draft="" revise="" obl=0 ids pri
+  local step="$1" cycle="$2" f all n stop="" draft="" revise="" settle="" obl=0 ids pri
   local usage="usage: decide <plan|diff|breakdown> <1|2> <claude.json|invalid> <codex.json|invalid> [<claude.ids> <codex.ids>]"
   case "$step" in plan|diff|breakdown) ;; *) die 2 "$usage" ;; esac
   case "$cycle" in 1|2) ;; *) die 2 "a step has two cycles at most (ADR-ORG-010): $cycle" ;; esac
@@ -628,13 +657,152 @@ cmd_decide() {
       | "\(.who): P1 \(.title)"' <<< "$all")"
   fi
   stop="$(sed '/^$/d' <<< "$stop")"
+  # ADR-ORG-017 section 4 (issue #25): at the plan review's second cycle, earlier P1s left unresolved by
+  # their own reviewer, and nothing else that stops, are settled. The diff and the breakdown keep their rules.
+  if [ "$step" = plan ] && [ "$cycle" = 2 ] && [ -n "$stop" ] && ! grep -qvE '^(claude|codex): unresolved P1 ' <<< "$stop"; then
+    settle="$stop"; stop=""
+  fi
   if [ -n "$stop" ]; then echo "decide: stop"; printf '%s\n' "$stop" | sed 's/  */ /g; s/^/reason: /'
   elif [ -n "$revise" ]; then echo "decide: revise"; printf '%s\n' "$revise" | sed 's/  */ /g; s/^/reason: /'
   elif [ -n "$draft" ]; then echo "decide: draft"; printf '%s\n' "$draft" | sed 's/^/reason: /'
-  else echo "decide: continue"
+  else
+       if [ -n "$settle" ]; then echo "decide: settle"; printf '%s\n' "$settle" | sed 's/  */ /g; s/^/open: /'; else echo "decide: continue"; fi
        [ -z "$carried" ] || printf '%s\n' "$carried" | sed 's/^/carried: /'
        obl=$((obl + $(grep -c . <<< "$carried" || true))); fi
   echo "obligations: $obl"
+}
+
+# An earlier P1 left open at the plan review (ADR-ORG-017 section 4, issue #25). Everything is read from the
+# files of the two cycles in <dir>, under their usual names, so that the points, their criteria and what may
+# be asked come from the reviewers' outputs and never from the author, whose words are in <points.json>.
+plan_file() { printf '%s/plan-%s-%s' "$D" "$1" "$2"; }   # <c1|c2|targeted> <claude|codex>
+
+# Sets OPEN: the open points as an array of {id, who, title, detail, criterion, missing} and the author's words
+read_open() { # <dir> <points.json>
+  local r p said ids bad
+  D="$1"; POINTS="$2"; OPEN='[]'
+  outside_repo "$D"
+  for r in claude codex; do
+    for p in c1.json c2.json c2.ids; do
+      [ -f "$(plan_file "${p%.*}" "$r").${p#*.}" ] || die 2 "no such file: $(plan_file "${p%.*}" "$r").${p#*.}"
+    done
+  done
+  said="$(cmd_decide plan 2 "$(plan_file c2 claude).json" "$(plan_file c2 codex).json" "$(plan_file c2 claude).ids" "$(plan_file c2 codex).ids")" || die 2 "cannot read the decision of the second cycle"
+  [ "${said%%$'\n'*}" = "decide: settle" ] || die 2 "nothing to settle: ${said%%$'\n'*}"
+  for r in claude codex; do
+    if [ "$r" = claude ]; then p=C; else p=X; fi
+    OPEN="$(jq -c --arg r "$r" --arg p "$p" --slurpfile a "$(plan_file c1 "$r").json" --slurpfile b "$(plan_file c2 "$r").json" '. +
+      [ $b[0].resolutions[] | select(.status == "unresolved") | . as $o
+        | ($o.finding_id | capture("^" + $p + "(?<n>[1-9][0-9]*)$").n | tonumber) as $n
+        | $a[0].blocking_findings[$n - 1] | if .priority == "P1" then . else error("not a P1") end
+        | {id: $o.finding_id, who: $r, title, detail, location, basis, priority, criterion: .recommendation, missing: $o.evidence} ]' <<< "$OPEN" 2>/dev/null)" \
+      || die 2 "the open points of $r are not among the P1s of $(plan_file c1 "$r").json"
+  done
+  jq -e 'type == "array" and all(.[]; type == "object")' "$POINTS" > /dev/null 2>&1 || die 2 "not an array of points: $POINTS"
+  bad="$(jq -r --argjson open "$OPEN" 'def text: type == "string" and test("[^[:space:]]");
+    ([$open[].id]) as $ids | ([.[].id]) as $got
+    | ($ids - $got | map("\(.) has no choice")), ($got - $ids | map("\(.) is not an open point")),
+      ($got | group_by(.) | map(select(length > 1) | "\(.[0]) has more than one choice")),
+      [.[] | if .choice == "revise" then (select(.change | text | not) | "\(.id) is revised, without its change")
+             elif .choice == "dispute" then (select(.evidence | text | not) | "\(.id) is disputed, without its evidence")
+             else "\(.id): choice is revise or dispute" end] | .[]' "$POINTS")" || die 2 "unreadable points: $POINTS"
+  [ -z "$bad" ] || die 2 "$POINTS: $(paste -sd';' <<< "$bad")"
+  OPEN="$(jq -c --slurpfile w "$POINTS" 'map(. as $o | . + {author: ($w[0][] | select(.id == $o.id))})' <<< "$OPEN")"
+}
+revised() { jq -c --arg r "$1" '[.[] | select(.who == $r and .author.choice == "revise")]' <<< "$OPEN"; }
+
+cmd_targeted() { # <dir> <claude|codex> <issue file> <plan file> <points.json>
+  local r="$2" issue="$3" plan="$4" call mine asked other next rc=0 f
+  case "$r" in claude|codex) ;; *) die 2 "the reviewer is claude or codex: $r" ;; esac
+  for f in "$issue" "$plan" "$5"; do [ -f "$f" ] || die 2 "no such file: $f"; done
+  read_open "$1" "$5"
+  call="$(plan_file targeted "$r")"
+  for f in "$call".*; do [ ! -e "$f" ] || die 12 "the targeted check of $r was built already, and each reviewer has one: $f"; done
+  mine="$(revised "$r")"
+  [ "$(jq length <<< "$mine")" -gt 0 ] || die 2 "no open point of $r that the author revised the plan for: there is no targeted check"
+  cmd_noids "$plan" || return $?
+  asked="$(jq -r '.[].id' <<< "$mine")"
+  other="$(jq -r '.[].author.change' <<< "$mine" | { grep -owE -e "$FINDING_ID" || true; } | { grep -vxF -e "$asked" || true; } | sort -u | paste -sd, -)"
+  [ -z "$other" ] || { echo "targeted: what changed names $other, which this input does not ask: say it without the identifier"; return 10; }
+  next="$call.in"
+  { printf '%s\n' "Review the revised plan below against the issue, for the points listed after it and nothing else: a targeted check." "" \
+      "This is neither the first nor the second cycle of the plan review, but the one targeted check that follows them (ADR-ORG-017 section 4). In \`resolutions\`, answer each identifier listed after the plan exactly once, and no other: resolved when the revised plan meets its criterion, unresolved otherwise, with the evidence. Do not review the rest of the plan again. A defect that the revision introduced is a regression. Another material defect that you meet while checking these points is reported with its priority, and is not a regression." \
+      "" "# The issue" ""
+    cat "$issue"; printf '\n# The revised plan\n\n'; cat "$plan"; printf '\n# The points to check\n'
+    jq -r '.[] | "\n## \(.id) (\(.priority)): \(.title)\n\nYour finding, in the first cycle:\n\(.detail)\n\nIts criterion:\n\(.criterion)\n\nYour evidence in the second cycle, on the plan before this revision:\n\(.missing)\n\nWhat the author changed since:\n\(.author.change)"' <<< "$mine"
+  } > "$next"
+  cmd_scan "$next" || { rc=$?; rm -f -- "$next"; return "$rc"; }
+  cmd_mark "$next" > /dev/null
+  jq -r '.[] | "\(.id)\t\(.priority)\t\(.title)"' <<< "$mine" > "$call.ids"
+  echo "targeted: $(paste -sd, - <<< "$asked") for $r, in $next, scanned and marked"
+}
+
+# Why a disagreement is not carried, one reason per line; nothing when the author's answers make the choice
+# local and reversible. A script reads the answers, no model does: a missing one, or a doubt, holds the point.
+not_local() { # <point>
+  local files f why=""
+  jq -r '.author | def text: type == "string" and test("[^[:space:]]"); def line: gsub("[[:space:]]+"; " ");
+    (if (.files | type) == "array" and (.files | length) > 0 and all(.files[]; text) then empty else "no answer to files" end),
+    (if (.revert_is_enough | type) != "boolean" then "no answer to revert_is_enough" elif (.revert_because | text | not) then "no answer to revert_because"
+     elif .revert_is_enough then empty else "reverting the commit is not enough: \(.revert_because | line)" end),
+    (if (.reused_elsewhere | type) != "boolean" then "no answer to reused_elsewhere" elif (.reuse_because | text | not) then "no answer to reuse_because"
+     elif .reused_elsewhere then "the choice is reused elsewhere: \(.reuse_because | line)" else empty end),
+    (if .reviewer_says | text then empty else "no answer to reviewer_says" end), (if .author_says | text then empty else "no answer to author_says" end)' <<< "$1" || return 1
+  files="$(jq -r '.author.files | select(type == "array") | .[] | strings' <<< "$1")" || return 1
+  [ -n "$files" ] || return 0
+  while IFS= read -r f; do
+    case "/$f/" in /[[:space:]]*|*[[:space:]]/|*//*|*/./*|*/../*|*[*?{}\\]*) echo "files: not the plain path of a file from the root: $f"; continue ;; esac
+    [ ! -d "$REPO/$f" ] || echo "files: a directory, not a file: $f"
+  done <<< "$files"
+  why="$(cd "$REPO" && bash "$HERE/protected-paths.sh" - <<< "$files")" || return 1
+  [ -z "$why" ] || echo "protected by the profile: $(paste -sd' ' <<< "$why")"
+}
+
+cmd_settle() { # <dir> <points.json>
+  local r call mine out log rc stop="" lines="" left='[]' p why id into
+  [ -f "$2" ] || die 2 "no such file: $2"
+  read_open "$1" "$2"
+  into="$D/plan-settled.json"; rm -f -- "$into"
+  local unresolved='[]'
+  for r in claude codex; do
+    call="$(plan_file targeted "$r")"; mine="$(revised "$r")"; out="$call.json"
+    if [ ! -e "$call.ids" ]; then
+      [ "$mine" = '[]' ] || die 2 "the targeted check of $r is not made: review.sh targeted"
+      continue
+    fi
+    [ "$(cut -f1 "$call.ids")" = "$(jq -r '.[].id' <<< "$mine")" ] || die 2 "the choices changed since the targeted check of $r, which asked $(cut -f1 "$call.ids" | paste -sd, -)"
+    [ -e "$out" ] || die 2 "the targeted check of $r has no output: $out"
+    rc=0; log="$(check_output "$out" "$call.ids" "$call.in.markers" 2>&1)" || rc=$?
+    case "$rc" in
+      0) ;;
+      5) [ -e "$call.refused.json" ] || { printf '%s\n' "$log"; echo "settle: the targeted output of $r is refused, asked for once more through: review.sh repeat $call"; return 5; }
+         stop="$stop$r: invalid (check exit 5, twice)"$'\n'; continue ;;
+      *) printf '%s\n' "$log"; return "$rc" ;;
+    esac
+    stop="$stop$(jq -r --arg r "$r" '.blocking_findings[] | select(.priority != "P1" or .regression or .escalation != null)
+      | "\($r): \(if .escalation != null then "escalated \(.escalation)" elif .regression then "regression" else "blocking" end) \(.priority) \(.title)"' "$out")"$'\n'
+    lines="$lines$(jq -r --arg r "$r" '(.resolutions[] | select(.status == "resolved") | "closed: \($r): \(.finding_id)"),
+      (.blocking_findings[] | select(.priority == "P1" and (.regression | not) and .escalation == null) | "carried: \($r): P1 \(.title)"),
+      (.verification_obligations[] | "carried: \($r): obligation \(.title)")' "$out")"$'\n'
+    # as at the second cycle (ADR-ORG-012), with an origin of their own
+    left="$(jq -c --slurpfile o "$out" '. + [$o[0].verification_obligations[] | . + {origin: "plan-targeted"}] + [$o[0].blocking_findings[]
+      | select(.priority == "P1" and (.regression | not) and .escalation == null)
+      | {title, detail, location, basis, priority, criterion: .recommendation, origin: "plan-targeted"}]' <<< "$left")"
+    unresolved="$(jq -c --slurpfile o "$out" '. + [$o[0].resolutions[] | select(.status == "unresolved") | .finding_id]' <<< "$unresolved")"
+  done
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    id="$(jq -r '"\(.who): \(.id) \(.title)"' <<< "$p")"
+    why="$(not_local "$p")" || die 2 "cannot tell whether the choice of $id touches a protected path"
+    if [ -n "$why" ]; then lines="${lines}held: $id: $(paste -sd'|' <<< "$why" | sed 's/|/; /g')"$'\n'; stop="$stop$id: a disagreement that is not local and reversible"$'\n'; continue; fi
+    lines="${lines}disagreement: $id"$'\n'"$(jq -r 'def line: gsub("[[:space:]]+"; " ");
+      "pull request: Disagreement carried (ADR-ORG-017 §4): \(.title | line). The reviewer: \(.author.reviewer_says | line) The author: \(.author.author_says | line) Step 7: <what it found>."' <<< "$p")"$'\n'
+    left="$(jq -c --argjson p "$p" '. + [$p | {title, detail, location, basis, priority, criterion, origin: "disagreement at the plan review: \(.title)"}]' <<< "$left")"
+  done < <(jq -c --argjson u "$unresolved" '.[] | select(.author.choice == "dispute" or (.id as $i | $u | index($i)))' <<< "$OPEN")
+  stop="$(sed '/^$/d' <<< "$stop")"
+  if [ -n "$stop" ]; then echo "settle: stop"; sed 's/^/reason: /' <<< "$stop"; else echo "settle: continue"; printf '%s\n' "$left" > "$into" || die 2 "cannot write $into"; fi
+  sed '/^$/d' <<< "$lines"
+  [ -n "$stop" ] || echo "obligations: $(jq length <<< "$left") left to the diff review, in $into"
 }
 
 # Which authentication the run uses. `codex login status` prints the active mode
@@ -775,7 +943,8 @@ make_copy() {
 log_call() { # prefix rc seconds
   local base step="" cycle="null" tokens="null" t line model effort
   base="$(basename "$1")"
-  if [[ "$base" =~ ^(.+)-c([0-9]+)-codex$ ]]; then step="${BASH_REMATCH[1]}"; cycle="${BASH_REMATCH[2]}"; fi
+  if [[ "$base" =~ ^(.+)-c([0-9]+)-codex$ ]]; then step="${BASH_REMATCH[1]}"; cycle="${BASH_REMATCH[2]}"
+  elif [ "$base" = plan-targeted-codex ]; then step="plan-targeted"; fi   # a check of its own, no cycle (issue #25)
   t="$(grep -A1 -m1 -E '^tokens used' "$1.stderr" 2>/dev/null | tail -1 | tr -cd '0-9' || true)"
   if [ -n "$t" ]; then tokens="$t"; fi
   model="$(grep -m1 -E '^model:' "$1.stderr" 2>/dev/null | sed 's/^model:[[:space:]]*//' || true)"
@@ -925,6 +1094,9 @@ case "${1:-}" in
            done
            cmd_check "$check_out" "$check_ids" "$check_markers" ;;
   repeat)  [ $# -eq 2 ] || die 2 "usage: repeat <dir>/<step>-c<n>-<claude|codex>"; cmd_repeat "$(abs "$2")" ;;
+  targeted) [ $# -eq 6 ] || die 2 "usage: targeted <dir> <claude|codex> <issue file> <plan file> <points.json>"
+           cmd_targeted "$(abs "$2")" "$3" "$(abs "$4")" "$(abs "$5")" "$(abs "$6")" ;;
+  settle)  [ $# -eq 3 ] || die 2 "usage: settle <dir> <points.json>";   cmd_settle "$(abs "$2")" "$(abs "$3")" ;;
   mark)    [ $# -eq 2 ] || die 2 "usage: mark <input>";                 cmd_mark "$(abs "$2")" ;;
   ids)     [ $# -eq 3 ] || die 2 "usage: ids <prefix> <output.json|invalid>"
            if [ "$3" = invalid ]; then cmd_ids "$2" invalid; else cmd_ids "$2" "$(abs "$3")"; fi ;;
@@ -940,7 +1112,7 @@ case "${1:-}" in
              esac
            done
            cmd_idsfile "${idsfile_args[@]}" ;;
-  obligations) [ $# -ge 2 ] || die 2 "usage: obligations [<output.json>...] [--carry <output.json>...] [--design <design-checks.json>] [--out <file>]"; shift; cmd_obligations "$@" ;;
+  obligations) [ $# -ge 2 ] || die 2 "usage: obligations [<output.json>...] [--carry <output.json>...] [--settled <plan-settled.json>] [--design <design-checks.json>] [--out <file>]"; shift; cmd_obligations "$@" ;;
   pending)     [ $# -eq 3 ] || die 2 "usage: pending <obligations.json> <output.json|invalid>"
                if [ "$3" = invalid ]; then cmd_pending "$(abs "$2")" invalid; else cmd_pending "$(abs "$2")" "$(abs "$3")"; fi ;;
   noids)   [ $# -ge 2 ] || die 2 "usage: noids <file>..."; shift
@@ -956,5 +1128,5 @@ case "${1:-}" in
              5) [ "$4" = --markers ] || die 2 "$usage_validate"; validate_markers="$(abs "$5")" ;;
              *) die 2 "$usage_validate" ;; esac
            cmd_validate "$(abs "$2")" "$(abs "$3")" "$validate_markers" ;;
-  *) die 2 "usage: review.sh scan|guard|compare|mark|check|repeat|ids|obligations|pending|idsfile|noids|decide|codex|ask|validate ..." ;;
+  *) die 2 "usage: review.sh scan|guard|compare|mark|check|repeat|ids|obligations|pending|idsfile|noids|decide|targeted|settle|codex|ask|validate ..." ;;
 esac
