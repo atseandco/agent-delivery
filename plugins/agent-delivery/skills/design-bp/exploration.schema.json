@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "exploration.schema.json",
+  "title": "Exploration of a feature",
+  "description": "What a feature will make people live, what must and must never happen, the rules with their source, and what no source answers. Every property is required, so that the schema stays usable as a structured output: an empty list is written as [].",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["situations", "examined", "rules", "questions", "technical", "read_markers"],
+  "properties": {
+    "situations": {
+      "description": "The situations people will live, the ordinary ones, the refusals and the misuses.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "who", "what", "must", "must_never"],
+        "properties": {
+          "title": { "type": "string", "description": "A short title, unique among the situations." },
+          "who": { "type": "string", "description": "Who lives it." },
+          "what": { "type": "string", "description": "What they do and what happens, in business words." },
+          "must": { "type": "array", "items": { "type": "string" }, "description": "What must happen, each observable. At least one." },
+          "must_never": { "type": "array", "items": { "type": "string" }, "description": "What must never happen, each observable. At least one." }
+        }
+      }
+    },
+    "examined": {
+      "description": "One entry per situation the input asks to examine, no other.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["situation", "applies", "where", "why"],
+        "properties": {
+          "situation": { "type": "string", "description": "Its text, copied from the input." },
+          "applies": { "type": "boolean" },
+          "where": { "type": "array", "items": { "type": "string" }, "description": "The titles of your situations that treat it; empty when it does not apply." },
+          "why": { "type": "string", "description": "Why it applies, or why it does not." }
+        }
+      }
+    },
+    "rules": {
+      "description": "The business rules an active source already gives. A behaviour found in the code is a fact, not an approved rule.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rule", "source"],
+        "properties": {
+          "rule": { "type": "string" },
+          "source": { "type": "string", "description": "The path and the section or identifier you read, or the words of the feature." }
+        }
+      }
+    },
+    "questions": {
+      "description": "Business or product questions that no active source answers and whose answers lead to behaviour a person would tell apart.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["situation", "question", "options", "recommended", "reason", "no_source"],
+        "properties": {
+          "situation": { "type": "string", "description": "The situation in which it arises, concretely." },
+          "question": { "type": "string" },
+          "options": {
+            "description": "Two to four options.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["option", "consequence"],
+              "properties": {
+                "option": { "type": "string" },
+                "consequence": { "type": "string", "description": "What people would notice, and what it costs." }
+              }
+            }
+          },
+          "recommended": { "type": "integer", "description": "The number of the option you recommend, from 1." },
+          "reason": { "type": "string" },
+          "no_source": { "type": "string", "description": "Where you looked for the answer." }
+        }
+      }
+    },
+    "technical": {
+      "description": "Questions of technique, left to the software contract. Never asked of the maintainer.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "read_markers": {
+      "description": "Every read marker of the input, in the order the input gives them, and nothing else: a marker is a line of its own of the form read-marker-<ten digits>.",
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

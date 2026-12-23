@@ -21,6 +21,7 @@ In `plugins/agent-delivery/`:
 | --- | --- |
 | `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`) and run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`). |
 | `skills/design/` | The skill `/agent-delivery:design <issue or brief file> [local\|structural]`: Claude and Codex design one decision together, before any plan. See [Design a decision](#design-a-decision). Its script, `design.sh`, builds what each designer is given, refuses what they may not answer, computes the version they sign, the outcome of each choice and the record; its three `*.schema.json` are the forms of an answer, a proposal and a verdict. |
+| `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `check.sh` checks the documents and their trace without a model; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
 | `agents/designer.md` | The Claude designer, the subagent `agent-delivery:designer`, read-only. The other is Codex, run by `review.sh ask`. |
 | `hooks/` | `run-bounds.sh` stops a run that exceeds its duration, and refuses every tool call while the profile's bounds cannot be read, except the declared stop `setup`; `run-guards.sh` refuses an edit of the work tree while a reviewer runs, a push of a commit that does not contain a freshly fetched `origin/main`, and a bypass of Git hooks (its header says what each guard recognises; a [PreToolUse](https://code.claude.com/docs/en/hooks) hook with `"onFailure": "block"`, which needs Claude Code 2.1.295 or later); `run-record.sh` publishes a record of each run on its issue. It is published at session end (`run-record.sh session-end`) only in a session launched by `identity/claude-agent.sh`, which raises Claude Code's 1.5-second SessionEnd budget to the hook's `timeout`: a plugin hook's `timeout` does not raise it ([SessionEnd](https://code.claude.com/docs/en/hooks-reference#sessionend)). In any other session, it is published at the next session start in the workspace (`run-record.sh session-start`). |
@@ -28,7 +29,7 @@ In `plugins/agent-delivery/`:
 | `bin/` | The commands a product's own skills call: see [Commands on the Bash tool's PATH](#commands-on-the-bash-tools-path). |
 | `identity/` | The GitHub App identity of an agent workspace, for git and `gh`, and `claude-agent.sh`, the launcher of agent sessions, run from a stable copy of this repository: see [its README](plugins/agent-delivery/identity/README.md). |
 
-The scripts need `bash`, `git`, `gh` and `jq`; the agreement review and the design also need `pnpm` and the Codex
+The scripts need `bash`, `git`, `gh` and `jq`; the agreement review and both designs also need `pnpm` and the Codex
 CLI, and the identity needs `curl`, `openssl`, `flock` and the Doppler CLI.
 
 ## Commands on the Bash tool's PATH
@@ -87,6 +88,52 @@ Implements design: <URL of the record's first comment, or path of a tracked file
 Each Codex call is bounded by the profile's `minutes_per_codex_review`; the profile's format does not
 change.
 
+## Design a Business Process
+
+```
+/agent-delivery:design-bp <issue number>
+```
+
+Only a person starts it. The issue holds a feature in a few sentences; the result is one pull request with
+`process.md` and `acceptance.md`, which the maintainer merges. A business rule comes from an active
+source or from one of the maintainer's answers, never from a model. Start the same command again after each
+answer: a script reads GitHub and `main`, and prints the mode.
+
+| Mode | When | What the run does |
+| --- | --- | --- |
+| `explore` | No decision file is posted | Triage; two independent explorations, Claude's and Codex's; one decision file on the issue, with at most eight questions |
+| `waiting` | A question has no answer, or the pull request waits to be read | Names it, and ends |
+| `write` | Every question of the series is answered, no pull request is open | Ends at once if a question left is still unanswered (below). Otherwise the documents and their trace, a check without a model, at most two review cycles, one pull request |
+| `revise` | The maintainer asked for a change on the pull request | Those changes, one review cycle, one commit |
+| `done` | Both documents are validated on `main` | Names the next step |
+
+The maintainer answers in a comment on the issue, for example `Q1 a, Q2 b, Q3: only the owner`, with `Paths: yes` on
+a line of its own to approve the protected paths that the file names. Only the login `logins.maintainer`
+is read. An answer that is missing, or that names no option and has no text of its own, leaves the question open. So does a
+range: `Q1-Q4 a` answers none of the four, each is answered on its own.
+
+There are at most two series of questions. When a business question is still open after both, the run posts it on
+the issue and ends. One comment of the maintainer there, in their own words, settles it or cuts the scope; until
+then a new run names the question and ends before any review.
+
+A rule's source is an active document, an answer, or the maintainer's exact words: in the issue's body when that login wrote it, or in
+a comment on the issue after the first decision file, quoted lines excluded. The agent's own words are never a source.
+
+It needs one key in the product's profile, optional for everything else. Without it, `design-bp` stops
+and names it. An example, with invented values:
+
+```json
+"business_process": {
+  "directory": "docs/processes",
+  "domain": "docs/domain",
+  "situations": ["no network", "a parcel that arrives late", "two people acting at once"],
+  "forbidden_terms": ["PostgreSQL", "REST", "webhook"]
+}
+```
+
+`situations` are examined by both explorations of every feature, besides someone without the right, someone from
+another company and a repeated action. `forbidden_terms` may not appear in the business documents, whatever their case.
+
 ## Enable it in a product
 
 One pull request in the product's repository.
@@ -115,7 +162,7 @@ One pull request in the product's repository.
 
 2. `.claude/agent-profile.json`, the product's profile, format `agent-profile/1`: the repository, the
    agent's and the maintainer's logins, the decisions index, the issues convention, the protected
-   paths, the verification rules and the run bounds. The header of
+   paths, the verification rules and the run bounds; `business_process`, for `design-bp`, is optional. The header of
    [`profile.sh`](plugins/agent-delivery/skills/fix-issue/profile.sh) describes every key;
    `profile.sh check`, run in the product's work tree, names each key at fault. A run stops at
    step 1 when the profile is missing or invalid.
@@ -179,6 +226,7 @@ fixes the repository.
 | `AGENTS.md` and `CLAUDE.md`, at the root | 1.3.0 |
 | The profile's `decisions_index` and `issues.convention` files | 1.3.0 |
 | The headings `## Verification`, `## Review` and `## Closing` in the pull request template | 1.5.0 |
+| For `design-bp` only: the profile's key `business_process`. `profile.sh files` does not ask for it | 1.6.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`
@@ -238,13 +286,13 @@ Two properties of Claude Code to know:
 ## Tests
 
 From the repository root; nothing reaches GitHub, Doppler or Codex, which the tests replace with
-stubs. `review.test.sh` and `design.test.sh` need `pnpm` and download `ajv-cli` from the npm registry.
+stubs. `review.test.sh`, `design.test.sh` and `bp.test.sh` need `pnpm` and download `ajv-cli` from the npm registry.
 
 ```bash
 for t in $(git ls-files '*.test.sh'); do echo "## $t"; bash "$t" | tail -n 1; done
 bash ci/check-review-schema.sh
 ```
 
-`ci/check-review-schema.sh` checks every output schema, the review's and the design's, against the rules of OpenAI's Structured
+`ci/check-review-schema.sh` checks every output schema, the review's, the design's and the exploration's, against the rules of OpenAI's Structured
 Outputs strict mode, which Codex applies to it. `.github/workflows/test.yml` runs every suite and this
 check on each pull request and on `main`.

@@ -82,5 +82,18 @@ ok "SKILL.md: step 9 says what to weigh" 'section 9 10 | grep -qF "To weigh befo
 ok "README: names every file the check requires, and the reference template" \
   '(for f in .claude/agent-profile.json .github/pull_request_template.md AGENTS.md CLAUDE.md decisions_index issues.convention instructions templates/pull_request_template.md "profile.sh files"; do grep -qF -- "$f" "$ROOT/README.md" || exit 1; done)'
 
+# 10. The skill that designs a Business Process (issue #12)
+BS="$PLUG/skills/design-bp/SKILL.md"; BR="$PLUG/skills/design-bp/derivation-rules.md"
+ok "skill: design-bp's frontmatter names it" 'front "$BS" | grep -qx "name: design-bp"'
+ok "skill: design-bp runs only when a person asks" 'front "$BS" | grep -qx "disable-model-invocation: true"'
+ok "design-bp: under 500 lines" '[ -f "$BS" ] && [ "$(wc -l < "$BS")" -lt 500 ]'
+ok "design-bp: scripts through \${CLAUDE_PLUGIN_ROOT}" '[ -f "$BS" ] && ! grep -nE "(^|[^}])/?\.claude/(skills|hooks|agents|identity)/" "$BS"'
+ok "design-bp: declares no stop, and starts no skill" '[ -f "$BS" ] && ! grep -qF "declare-stop.sh" "$BS"'
+ok "design-bp: applies the agreement review, never a copy" 'grep -qF "Agreement review" "$BS" && ! grep -qF "sandbox" "$BS"'
+ok "design-bp: ends on the question left, and reads its answer first" 'grep -qF "bp.sh post \$ARGUMENTS <dir> open" "$BS" && sed -n "/^## 1/,/^## 2/p" "$BS" | grep -qF "\`open:\`" && sed -n "/^## 4/,/^### Review/p" "$BS" | grep -qF "comments as written"'
+ok "design-bp: the eight rules of derivation, once" '[ "$(grep -cE "^[1-8]\. " "$BR" 2>/dev/null)" = 8 ] && grep -qF "derivation-rules.md" "$BS"'
+ok "README: design-bp and its profile key" 'grep -qF "/agent-delivery:design-bp" "$ROOT/README.md" && grep -qF "\"business_process\"" "$ROOT/README.md"'
+ok "plugin.json: 1.6.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.6.0 ]'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -54,6 +54,12 @@ jobs:
       - name: Design
         run: bash plugins/agent-delivery/skills/design/design.test.sh
 
+      - name: Design of a Business Process
+        run: bash plugins/agent-delivery/skills/design-bp/bp.test.sh
+
+      - name: Documents of a Business Process
+        run: bash plugins/agent-delivery/skills/design-bp/check.test.sh
+
       - name: Design checks of an issue
         run: bash plugins/agent-delivery/skills/fix-issue/design-checks.test.sh
 
