@@ -177,6 +177,26 @@ ok "  no file left" '[ -z "$(ls "$D" | grep targeted)" ]'; echo "The plan." > "$
 targeted codex; answered codex "$NONE" "$NONE" '[["X1","unresolved"]]'; points "$(dispute X1)"; settle; expect "settle: a choice changed after the check" 2 $?
 state hard "$NONE" "$XF" "$NONE" "$NONE" '[["P0",false,"A tenant reads another","x"]]' '[["X1","unresolved"]]'; points "$(revise X1)"
 targeted codex; expect "targeted: a review that stops has none" 2 $?; settle; expect "settle: nor anything to settle" 2 $?
+# settle never run: what is left open is not lost either
+xopen never; O=("$D/plan-c1-claude.json" "$D/plan-c1-codex.json" "$D/plan-c2-claude.json" "$D/plan-c2-codex.json"); C2=("$D/plan-c2-claude.json" "$D/plan-c2-codex.json")
+bash "$R" obligations "${O[@]}" --carry "${C2[@]}" --out "$D/o.json" >"$W/log" 2>&1; expect "obligations: a point left open, and settle never run" 2 $?
+ok "  names what to run, and writes nothing" 'grep -qF "review.sh settle" "$W/log" && [ ! -e "$D/o.json" ]'
+bash "$R" obligations --carry "${C2[@]}" >"$W/log" 2>&1; expect "  the same from --carry alone" 2 $?
+bash "$R" obligations "${O[@]}" >"$W/log" 2>&1; expect "  the same without --carry" 2 $?
+state ordinary "$NONE" "$XF" "$CF" "$NONE" "$NONE" '[["X1","resolved"]]'
+ok "an ordinary run: decide continues" '[ "$(bash "$R" decide plan 2 "$D"/plan-c2-{claude,codex}.json "$D"/plan-c2-{claude,codex}.ids | head -1)" = "decide: continue" ]'
+bash "$R" obligations "$D"/plan-c{1,2}-{claude,codex}.json --carry "$D"/plan-c2-{claude,codex}.json --out "$D/o.json" >"$W/log" 2>&1; expect "  its obligations need no --settled" 0 $?
+ok "  and hold what was carried" '[ "$(jq -r "[.[] | .id + \" \" + .title] | join(\"; \")" "$D/o.json")" = "O1 The retry has no bound" ]'
+# a first cycle that cannot be read matters only to a reviewer whose own point is open
+for c in "not JSON" "missing"; do
+  xopen "c1-$c"; if [ "$c" = missing ]; then rm "$D/plan-c1-claude.json"; else echo "I could not review." > "$D/plan-c1-claude.json"; fi
+  points "$(revise X1)"; targeted codex; expect "targeted: the other reviewer's first cycle is $c" 0 $?
+  points "$(dispute X1)"; rm -f "$D"/plan-targeted-codex.*; settle; expect "settle: the other reviewer's first cycle is $c" 0 $?
+  ok "  the point is settled" 'settled continue && grep -q "^disagreement: .*X1" "$W/log"'
+  xopen "own-$c"; if [ "$c" = missing ]; then rm "$D/plan-c1-codex.json"; else echo "I could not review." > "$D/plan-c1-codex.json"; fi
+  points "$(revise X1)"; targeted codex; expect "targeted: its own first cycle is $c" 2 $?
+  points "$(dispute X1)"; settle; expect "settle: its own first cycle is $c" 2 $?
+done
 
 # 10. Real stops of michaelatsey/saas-btp, replayed from their "Run plan:" comments. The comments give the
 # verdicts, identifiers, priorities, titles and regressions; they do not hold the reviewers' outputs. The

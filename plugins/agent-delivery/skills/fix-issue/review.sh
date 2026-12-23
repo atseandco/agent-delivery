@@ -59,7 +59,8 @@
 #       them (issue #11), numbered last, each with its criterion and origin.
 #   review.sh obligations ... --settled <plan-settled.json>
 #       also what `settle` wrote (ADR-ORG-017 section 4), numbered before the design's checks. Without it, 2
-#       when that file is beside one of the plan's outputs given: a disagreement is never dropped in silence.
+#       when that file is beside one of the plan's outputs given, or when a second-cycle one (plan-c2-*)
+#       leaves a point unresolved: a disagreement is never dropped in silence.
 #   review.sh obligations ... --out <file>
 #       writes the array to <file>, outside the repository, instead of stdout (issue #17).
 #   review.sh noids   <file>...                0 none, 10 a finding identifier found
@@ -476,6 +477,12 @@ cmd_obligations() {
     for f in "${plain[@]}" "${carried[@]}"; do
       case "$(basename "$f")" in plan-c*) [ ! -e "$(dirname "$f")/plan-settled.json" ] || die 2 "give --settled $(dirname "$f")/plan-settled.json too: what was settled is an obligation" ;; esac
     done
+    # settle not run, or stopped: after a `continue` of decide, the second cycle leaves nothing unresolved
+    for f in "${plain[@]}" "${carried[@]}"; do
+      case "$(basename "$f")" in plan-c2-*) ;; *) continue ;; esac
+      ! jq -e 'any(.resolutions[]?; .status == "unresolved")' "$f" > /dev/null 2>&1 \
+        || die 2 "$f leaves a point unresolved: run review.sh settle, then give its plan-settled.json with --settled"
+    done
   fi
   [ ${#plain[@]} -eq 0 ] || obl="$(jq -s '[.[].verification_obligations[]]' "${plain[@]}")"
   # ADR-ORG-012: a new P1 of the plan review's second cycle, neither a regression nor
@@ -683,13 +690,16 @@ read_open() { # <dir> <points.json>
   D="$1"; POINTS="$2"; OPEN='[]'
   outside_repo "$D"
   for r in claude codex; do
-    for p in c1.json c2.json c2.ids; do
+    for p in c2.json c2.ids; do
       [ -f "$(plan_file "${p%.*}" "$r").${p#*.}" ] || die 2 "no such file: $(plan_file "${p%.*}" "$r").${p#*.}"
     done
   done
   said="$(cmd_decide plan 2 "$(plan_file c2 claude).json" "$(plan_file c2 codex).json" "$(plan_file c2 claude).ids" "$(plan_file c2 codex).ids")" || die 2 "cannot read the decision of the second cycle"
   [ "${said%%$'\n'*}" = "decide: settle" ] || die 2 "nothing to settle: ${said%%$'\n'*}"
   for r in claude codex; do
+    # a first cycle refused twice, or missing, matters only to the reviewer whose own point is open
+    jq -e 'any(.resolutions[]; .status == "unresolved")' "$(plan_file c2 "$r").json" > /dev/null || continue
+    [ -f "$(plan_file c1 "$r").json" ] || die 2 "no such file: $(plan_file c1 "$r").json"
     if [ "$r" = claude ]; then p=C; else p=X; fi
     OPEN="$(jq -c --arg r "$r" --arg p "$p" --slurpfile a "$(plan_file c1 "$r").json" --slurpfile b "$(plan_file c2 "$r").json" '. +
       [ $b[0].resolutions[] | select(.status == "unresolved") | . as $o
