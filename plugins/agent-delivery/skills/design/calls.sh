@@ -72,7 +72,7 @@ validated() { # <name> <output> <schema>
   log="$(bash "$REVIEW" validate "$out" "$3" --markers "$D/$CALL.markers" 2>&1)" || rc=$?
   if [ "$rc" -ne 0 ]; then
     printf '%s\n' "$log" > "$D/$name.refused"
-    printf '%s\n' "$log" | sed "s/^check:/$CALL_PREFIX: $name,/; s/, counts as one blocking finding//"
+    printf '%s\n' "$log" | sed "s/^check:/$CALL_PREFIX: $name,/"
     [ "$rc" -eq 5 ] || return "$rc"
     echo "$CALL_PREFIX: $name REFUSED"; return 5
   fi

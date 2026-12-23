@@ -168,6 +168,7 @@ case "$MODE" in
     name="$(jq -r '.command_name // empty' <<<"$input")"; args="$(jq -r '.command_args // empty' <<<"$input")"
     [[ "$name" =~ (^|:)fix-issue$ ]] || exit 0
     issue="${args%% *}"; case "$issue" in ''|*[!0-9]*) exit 0 ;; esac
+    rm -f -- "$STATE/$session.opened"   # the pull request of the session's earlier run (pr-checks.sh)
     t="$(now)"
     for f in "$STATE"/run-*.json; do
       [ -e "$f" ] || continue

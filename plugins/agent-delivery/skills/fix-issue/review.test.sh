@@ -21,6 +21,7 @@ cleanup() {
     "$REPO/review-mark-fixture.in" "$REPO/review-mark-fixture.in.markers"
   [ "$made_fixtures" -eq 1 ] && rm -f "$REPO/.env.review-fixture" "$REPO/review-copy-fixture.tmp" "$REPO/review-link-fixture.tmp"
   [ "$made_codex_dir" -eq 1 ] && rm -rf "$REPO/.codex"
+  [ -d "$REPO/review-mount-fixture" ] && rmdir "$REPO/review-mount-fixture"
   [ "$made_worktree" -eq 1 ] && { git -C "$REPO" worktree remove --force "$W/wt" 2>/dev/null; git -C "$REPO" worktree prune; }
   rm -rf "$W"
 }
@@ -878,6 +879,178 @@ ok "obligations --out: the file holds what stdout would" 'cmp -s "$W/out17.json"
 bash "$R" obligations "$F/h363-codex.json" --out >/dev/null 2>&1; expect "obligations --out without a file" 2 $?
 bash "$R" obligations "$F/h363-codex.json" --out "$PWD/out17.json" >"$W/out17.log" 2>&1; expect "obligations --out inside the repository" 2 $?
 ok "obligations --out inside the repository: refused, nothing written" 'grep -qF "refused, inside the repository" "$W/out17.log" && [ ! -e "$PWD/out17.json" ]'
+
+# ---- issue #23: a refused output is asked for once more (ADR-ORG-017 section 5) --------------------
+# The stub answers what $W/answer.json holds, with the read markers of its input where the fixture says
+# "@MARKERS", keeps that input, and reports its tokens.
+cat > "$W/bin/codex" <<STUB
+#!/usr/bin/env bash
+case "\$1" in --version) echo "codex-cli 0.0.0-stub"; exit;; login) echo "Logged in using ChatGPT"; exit;; esac
+echo call >> "$W/rep-calls"; cat > "$W/rep-stdin"
+out=""; while [ \$# -gt 0 ]; do [ "\$1" = "-o" ] && out="\$2"; shift; done
+printf 'model: stub-model\nreasoning effort: high\ntokens used\n%s\n' "\$(cat "$W/tokens")" >&2
+[ ! -e "$W/rep-fails" ] || { cp "$W/answer.json" "\$out"; exit 1; }
+jq --argjson m "\$(grep -xE 'read-marker-[0-9]{10}' "$W/rep-stdin" | jq -R . | jq -s .)" 'if .read_markers == ["@MARKERS"] then .read_markers = \$m else . end' "$W/answer.json" > "\$out"
+STUB
+chmod +x "$W/bin/codex"; echo 1,111 > "$W/tokens"
+rcalls() { if [ -f "$W/rep-calls" ]; then grep -c . "$W/rep-calls"; else echo 0; fi; }
+answer() { jq '.read_markers = ["@MARKERS"]' "$F/$1" > "$W/answer.json"; }           # what Codex answers next
+says() { jq --argjson m "$(jq -R . "$1.in.markers" | jq -s .)" '.read_markers = $m' "$F/$2" > "$1.json"; }  # the subagent's message
+review_input() { # <prefix> [<identifiers file>]: a call's input, marked, and its identifiers
+  mkdir -p "$(dirname "$1")"; { echo "Review the plan below."; seq -f 'plan line %g' 250; } > "$1.in"; cp "$1.in" "$1.orig"
+  cp "${2:-$W/ids-none}" "$1.ids"; bash "$R" mark "$1.in" >/dev/null 2>&1; }
+cdx() { PATH="$W/bin:$PATH" bash "$R" codex "$1.in" "$1.json" "$1" "$1.ids" >"$W/rep.log" 2>&1; }
+rpt() { bash "$R" repeat "$@" >"$W/rep.log" 2>&1; }
+unmarked() { grep -vxE 'read-marker-[0-9]{10}' "$1"; }
+rv unasked.json approve '[]' '[]' '[["X1","resolved"],["X2","resolved"]]'
+
+# 110. Codex: refused, then accepted. The same rule under a plan's, a breakdown's and a document's names
+for step in plan breakdown documents; do
+  C="$W/rep-$step/$step-c1-codex"; review_input "$C"; cp "$C.in" "$W/first.in"; cp "$C.in.markers" "$W/first.markers"; : > "$RUN_LOG_DIR/codex-calls.jsonl"
+  echo 1,111 > "$W/tokens"; answer unasked.json; cdx "$C"; expect "$step: a first output that answers what it was not asked" 5 $?
+  ok "$step: check says how it is asked for once more" 'grep -F "review.sh repeat" "$W/rep.log" | grep -qF "$C"'
+  cp "$C.json" "$W/first.json"
+  rpt "$C"; expect "$step: repeat" 0 $?
+  ok "$step: the refused output and its files are kept under other names" \
+    'cmp -s "$C.refused.json" "$W/first.json" && cmp -s "$C.refused.in" "$W/first.in" && cmp -s "$C.refused.in.markers" "$W/first.markers" && [ -s "$C.refused.stderr" ] && [ -s "$C.refused.call.json" ] && [ -s "$C.refused.before" ] && [ ! -e "$C.json" ]'
+  ok "$step: the same input, then the check's error, and nothing else" \
+    '[ -s "$C.in" ] && cmp -s <(unmarked "$C.in" | head -n 251) "$C.orig" && unmarked "$C.in" | tail -n +252 | grep -qF "not asked or answered twice X1,X2" && [ "$(unmarked "$C.in" | wc -l)" -le 256 ]'
+  ok "$step: the error names no path of this machine" '! unmarked "$C.in" | tail -n +252 | grep -qF "/"'
+  ok "$step: fresh read markers" '[ "$(grep -c . "$C.in.markers")" = 2 ] && [ -z "$(sort "$C.in.markers" "$W/first.markers" | uniq -d)" ]'
+  echo 2,222 > "$W/tokens"; answer valid-approve.json; cdx "$C"; expect "$step: the repeat, accepted" 0 $?
+  ok "$step: Codex read the repeat's input" 'cmp -s "$W/rep-stdin" "$C.in"'
+  ok "$step: the accepted output has the usual name, the refused one stays" 'jq -e ".resolutions == []" "$C.json" >/dev/null && cmp -s "$C.refused.json" "$W/first.json"'
+  ok "$step: both calls in the run's Codex log, in one cycle, each with its tokens" \
+    'jq -se --arg s "$step" "map([.step, .cycle, .tokens]) == [[\$s, 1, 1111], [\$s, 1, 2222]]" "$RUN_LOG_DIR/codex-calls.jsonl" >/dev/null'
+  n="$(rcalls)"; cdx "$C"; expect "$step: an accepted call is not made again" 12 $?
+  ok "$step: Codex not called" '[ "$(rcalls)" = "$n" ]'
+done
+
+# 111. refused twice: invalid, and no third call
+C="$W/rep-twice/plan-c2-codex"; review_input "$C" "$W/ids-x1-p1"
+answer unasked.json; cdx "$C"; cp "$C.json" "$W/first.json" 2>/dev/null; n="$(rcalls)"
+cdx "$C"; expect "a refused call is not made again without its repeat" 12 $?
+rpt "$C"; expect "the repeat of a second cycle" 0 $?
+cdx "$C"; expect "refused twice" 5 $?
+ok "refused twice: check says that it counts as invalid" 'grep -qF "invalid" <(grep "^check: refused twice" "$W/rep.log")'
+cp "$C.in" "$W/second.in"
+rpt "$C"; expect "a second repeat of the same call" 12 $?
+ok "a second repeat: says that the output is invalid, and changes nothing" 'grep -qF "invalid" "$W/rep.log" && cmp -s "$C.in" "$W/second.in" && cmp -s "$C.refused.json" "$W/first.json"'
+cdx "$C"; expect "a third call to Codex" 12 $?
+ok "one repeat, no third call" '[ "$(rcalls)" = "$((n + 1))" ]'
+dec refused-twice-c1 revise plan 1 "$F/approve.json" invalid
+dec refused-twice-c2 stop plan 2 "$F/approve.json" invalid
+
+# 112. Claude: the same rule, the same files
+for step in plan breakdown documents; do
+  C="$W/rep-$step/$step-c2-claude"; review_input "$C" "$W/ids-c1-p1"; bash "$R" guard "$C.before" >/dev/null; bash "$R" guard "$C.after" >/dev/null
+  cp "$C.in" "$W/first.in"; says "$C" unasked.json; cp "$C.json" "$W/first.json"
+  bash "$R" check "$C.json" "$C.ids" --markers "$C.in.markers" >"$W/rep.log" 2>&1; expect "$step, Claude: refused" 5 $?
+  rpt "$C"; expect "$step, Claude: repeat" 0 $?
+  ok "$step, Claude: kept, and a new input with other markers" \
+    'cmp -s "$C.refused.json" "$W/first.json" && cmp -s "$C.refused.in" "$W/first.in" && [ -e "$C.refused.before" ] && [ -e "$C.refused.after" ] && [ ! -e "$C.json" ] && ! cmp -s "$C.in.markers" "$C.refused.in.markers" && unmarked "$C.in" | tail -n 5 | grep -qF "not answered C1"'
+  says "$C" c1-resolved.json; bash "$R" check "$C.json" "$C.ids" --markers "$C.in.markers" >"$W/rep.log" 2>&1; expect "$step, Claude: the repeat, accepted" 0 $?
+  rpt "$C"; expect "$step, Claude: no second repeat" 12 $?
+done
+# the first call's message does not pass for the repeat's: its markers are the first input's
+C="$W/rep-old/plan-c1-claude"; review_input "$C"; says "$C" unasked.json; rpt "$C"; cp "$C.refused.in.markers" "$W/old.markers" 2>/dev/null
+jq --argjson m "$(jq -R . "$W/old.markers" 2>/dev/null | jq -s .)" '.read_markers = $m' "$F/valid-approve.json" > "$C.json"
+bash "$R" check "$C.json" "$C.ids" --markers "$C.in.markers" >"$W/rep.log" 2>&1; expect "the first input's markers are refused for the repeat" 5 $?
+
+# 113. each kind of refusal reaches the repeat, without the noise of the validator nor a path
+C="$W/rep-kinds/plan-c1-claude"
+kind() { # <name> <text the input must hold>, the output on stdin
+  rm -rf "$W/rep-kinds"; review_input "$C"; cat > "$C.json"; rpt "$C"; expect "repeat after $1" 0 $?
+  ok "  the error, alone" 'unmarked "$C.in" | tail -n +252 | grep -qF -- "'"$2"'" && ! unmarked "$C.in" | tail -n +252 | grep -qE "/home|/tmp|sha256|pnpm|counts as|review.sh"'; }
+echo 'Here is my review.' | kind "a text that is not JSON" "not a JSON document"
+jq 'del(.summary)' "$F/valid-approve.json" | kind "a field missing" "must have required property 'summary'"
+cat "$F/verdict-disagrees.json" | kind "a verdict that disagrees" "INCONSISTENT"
+cat "$F/valid-approve.json" | kind "read markers missing" "INVALID read markers"
+
+# 114. what is not a repeat: exits 3, 4, 6, 7, 8 and 9 keep their meaning, and nothing is moved
+rep_none() { ok "  nothing moved" '[ -z "$(ls "$(dirname "$C")" | grep refused)" ] && cmp -s "$C.in" "$W/first.in"'; }
+C="$W/rep-valid/plan-c1-claude"; review_input "$C"; cp "$C.in" "$W/first.in"; says "$C" valid-approve.json; rpt "$C"; expect "repeat of an output that passes" 2 $?; rep_none
+rm "$C.json"; rpt "$C"; expect "repeat of a review that did not come back" 2 $?; rep_none
+says "$C" unasked.json; rpt "$W/rep-valid/plan-c1"; expect "repeat: a name that is no call's" 2 $?
+(PATH="$W/nopnpm:$PATH"; rpt "$C"); expect "repeat: the validator fails" 7 $?; rep_none
+mv "$C.ids" "$C.x"; rpt "$C"; expect "repeat without the identifiers file" 2 $?; mv "$C.x" "$C.ids"; rep_none
+rpt "$REPO/plan-c1-claude"; expect "repeat inside the repository" 2 $?
+C="$W/rep-secret/plan-c1-claude"; mkdir -p "$(dirname "$C")"; printf 'plan\n%s\n' "$tok" > "$C.in"; : > "$C.ids"; bash "$R" mark "$C.in" >/dev/null; cp "$C.in" "$W/first.in"; says "$C" unasked.json
+rpt "$C"; expect "repeat: a secret in the input" 3 $?; rep_none
+C="$W/rep-path/plan-c1-claude"; mkdir -p "$(dirname "$C")"; printf 'plan\nat %s/x\n' "$REPO" > "$C.in"; : > "$C.ids"; bash "$R" mark "$C.in" >/dev/null; cp "$C.in" "$W/first.in"; says "$C" unasked.json
+rpt "$C"; expect "repeat: a path of the repository in the input" 9 $?; rep_none
+# a call that failed (6), even with a partial output, is made again as it is, and is not a repeat
+C="$W/rep-six/diff-c1-codex"; review_input "$C"; cp "$C.in" "$W/first.in"; answer valid-approve.json
+touch "$W/rep-fails"; cdx "$C"; expect "Codex unavailable, with a partial output" 6 $?; rm "$W/rep-fails"; rep_none
+cdx "$C"; expect "the refused call, made again once repaired" 0 $?
+
+# 115. the two stops that this rule is about, replayed from their public comments on michaelatsey/saas-btp.
+# "(not in the comment)" stands for each text that the schema requires and the comment does not give:
+# #275's Codex obligations lack their detail, basis and priority, set to P1 since check refuses a P0 there;
+# no comment gives a resolution's evidence. The repeats never ran: their outputs are suppositions.
+nic="(not in the comment)"
+out_() { # <file> <verdict> <obligations: [[title, criterion]]> <resolutions> <non-blocking titles>
+  jq -n --arg v "$2" --argjson o "$3" --argjson r "$4" --argjson b "$5" --arg nic "$nic" '{verdict: $v, summary: $nic, blocking_findings: [],
+    verification_obligations: [$o[] | {title: .[0], detail: $nic, location: null, basis: {kind: "requirement", reference: $nic}, priority: "P1", criterion: .[1]}],
+    resolutions: [$r[] | {finding_id: .[0], status: .[1], evidence: $nic}],
+    non_blocking_findings: [$b[] | {title: ., detail: $nic, location: null, basis: {kind: "convention", reference: $nic}, recommendation: $nic}], read_markers: []}' > "$F/$1"; }
+printf 'X1\tP1\tThe notice service excludes recovery delivery and retry.\nX2\tP1\tA scheduler outage can permanently lose a daily volume alert.\n' > "$W/ids-275"
+nb275='["The provider identifier needs a call result carried by CallOutcome","The notice day count'"'"'s place in the lock order","The stop-link hand-off"]'
+out_ r275-claude.json approve '[]' '[["X1","resolved"],["X2","resolved"]]' "$nb275"
+out_ r275-claude-again.json approve '[]' '[]' "$nb275"
+out_ r275-codex.json approve '[["Carry each provider message identifier through the scheduler runner.","Integration tests exercise both SendRecordedAsync and NoticeRetries with distinct provider identifiers and verify that each identifier is stored against the correct notice and account."],["Isolate individual send failures within a batch.","An integration test uses a batch in which one send succeeds, the next throws a non-cancellation exception, and a later send succeeds."]]' '[["X1","resolved"],["X2","resolved"]]' '[]'
+bash "$R" check "$F/r275-codex.json" "$W/ids-275" >"$W/rep.log" 2>&1; expect "#275: Codex's output passes" 0 $?
+C="$W/r275/plan-c2-claude"; review_input "$C"; says "$C" r275-claude.json
+rpt "$C"; expect "#275: the subagent's refused output is asked for once more" 0 $?
+ok "#275: with the error the comment quotes" 'grep -qF "INVALID resolutions: not asked or answered twice X1,X2" "$C.in"'
+says "$C" r275-claude-again.json; bash "$R" check "$C.json" "$C.ids" --markers "$C.in.markers" >"$W/rep.log" 2>&1; expect "#275: the repeat without them passes" 0 $?
+dec replay-275-before stop plan 2 invalid "$F/r275-codex.json" "$W/ids-none" "$W/ids-275"
+dec replay-275-now continue plan 2 "$C.json" "$F/r275-codex.json" "$W/ids-none" "$W/ids-275"
+ok "#275: it goes on with Codex's two obligations" 'grep -qxF "obligations: 2" "$W/dec-replay-275-now.log"'
+# #272: its Codex output said block without a blocking finding, so check, which reads the verdict first, had seen
+# an unresolved identifier: which one is not in the comment. Nor is how the repeat would have stated its one point,
+# and the decision depends on it.
+printf 'C1\tP1\t(not in the comment)\n' > "$W/ids-272"
+point="Restore the INV_ACCESS_01 no-profile assertion on the real creation path"
+out_ r272-claude.json approve '[["The module TestServer runs the authorization and token endpoints in a unit of work equivalent to OpenIddictUnitOfWorkMiddleware","(1) the module TestServer wraps the authorization and token endpoints in ITransactionalUnitOfWork.ExecuteAsync"]]' '[["C1","resolved"]]' '[]'
+out_ r272-codex.json block "[[\"$point\",\"$nic\"]]" '[["C1","resolved"],["O1","unresolved"],["O2","resolved"],["O3","resolved"],["O4","resolved"],["O5","resolved"]]' '[]'
+C="$W/r272/plan-c2-codex"; review_input "$C"; answer r272-codex.json; cdx "$C"; expect "#272: Codex's output is refused" 5 $?
+ok "#272: with the error the comment quotes" 'grep -qF "not asked or answered twice C1,O1,O2,O3,O4,O5" "$W/rep.log"'
+rpt "$C"; expect "#272: asked for once more" 0 $?
+dec replay-272-before stop plan 2 "$F/r272-claude.json" invalid "$W/ids-272" "$W/ids-none"
+out_ r272-obligation.json approve "[[\"$point\",\"$nic\"]]" '[]' '[]'
+answer r272-obligation.json; cdx "$C"; expect "#272: a repeat that keeps its obligation passes" 0 $?
+dec replay-272-obligation continue plan 2 "$F/r272-claude.json" "$C.json" "$W/ids-272" "$W/ids-none"
+rv r272-new.json block "[[\"P1\",false,\"$point\"]]" '[]' '[]'; rv r272-regression.json block "[[\"P1\",true,\"$point\"]]" '[]' '[]'
+dec replay-272-new-p1 continue plan 2 "$F/r272-claude.json" "$F/r272-new.json" "$W/ids-272" "$W/ids-none"
+dec replay-272-regression stop plan 2 "$F/r272-claude.json" "$F/r272-regression.json" "$W/ids-272" "$W/ids-none"
+
+# 116. issue #23, #323: a container had mounted a folder of the work tree that a test run deleted. The mount
+# is still there and answers [ -e ]; mountinfo alone says "//deleted", and the sandbox cannot start over it.
+# A mount needs a namespace: the user's own, or sudo's where the system refuses it (GitHub's runners).
+cat > "$W/dead.sh" <<'EOF'
+#!/usr/bin/env bash
+src="$1" at="$2"; shift 2; mount --bind "$src" "$at" && rmdir "$src" && exec "$@"
+EOF
+at="$W/mounted folder"; mkdir "$at"
+in_dead_mount() { # <folder> <command...>
+  local src="$1"; shift; mkdir -p "$src"
+  if unshare -Urm mount --bind "$W" "$W" 2>/dev/null; then unshare -Urm bash "$W/dead.sh" "$src" "$at" "$@"
+  else sudo -n unshare -m bash "$W/dead.sh" "$src" "$at" sudo -n -u "#$(id -u)" env "PATH=$PATH" "HOME=$HOME" "RUN_LOG_DIR=$RUN_LOG_DIR" "AGENT_PROFILE=$AGENT_PROFILE" "$@"; fi
+}
+C="$W/dead/diff-c1-codex"; review_input "$C"; answer valid-approve.json; n="$(rcalls)"
+in_dead_mount "$REPO/review-mount-fixture" env "PATH=$W/bin:$PATH" bash "$R" codex "$C.in" "$C.json" "$C" "$C.ids" >"$W/rep.log" 2>&1; expect "a denied path whose folder was deleted" 6 $?
+ok "it names the path, and the folder" 'grep -F "$at" "$W/rep.log" | grep -qF "./review-mount-fixture"'
+ok "Codex not called, not even its version" '[ "$(rcalls)" = "$n" ] && ! grep -qF "0.0.0-stub" "$W/rep.log"'
+ok "no lock left" '[ -z "$(ls -A "$RUN_LOG_DIR/reviews" 2>/dev/null)" ]'
+in_dead_mount "$W/elsewhere" env "PATH=$W/bin:$PATH" bash "$R" codex "$C.in" "$C.json" "$C" "$C.ids" >"$W/rep.log" 2>&1; expect "a deleted folder mounted from elsewhere is not denied" 0 $?
+# a denied path that merely does not exist does not stop the sandbox: a worktree whose directory is gone
+if git -C "$REPO" worktree add -q --detach "$W/wt" HEAD >/dev/null 2>&1; then
+  made_worktree=1; rm -rf "$W/wt"; C="$W/gone/diff-c1-codex"; review_input "$C"
+  cdx "$C"; expect "a worktree whose directory is gone stops nothing" 0 $?
+  ok "it is denied all the same" 'grep "^permissions:" "$W/rep.log" | grep -qF "$W/wt"'
+  git -C "$REPO" worktree prune; made_worktree=0
+else echo "FAIL could not create a temporary worktree"; fail=$((fail+1)); fi
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

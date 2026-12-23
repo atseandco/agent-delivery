@@ -60,6 +60,14 @@ case "${1:-}" in
     exit 0
     ;;
   pre-tool-use)
+    # Once the run has opened its pull request, which pr-checks.sh notes (issue #23), no stop is declared:
+    # one would count as an attempt on an issue whose work is delivered.
+    opened="$(head -n 1 "$STATE/$session.opened" 2>/dev/null | tr -cd '#0-9')"
+    if [ -n "$opened" ] && declared_stop; then
+      jq -n --arg reason "The pull request $opened of this run is open: no stop is declared any more. Say in the conversation what is left, and end." \
+        '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
+      exit 0
+    fi
     limit="$(jq -er '.run_bounds.minutes_per_run | select(type == "number" and . > 0)' "$BOUNDS" 2>/dev/null)" || {
       declared_stop setup && exit 0
       fail "cannot read a positive minutes_per_run from $BOUNDS. Every tool call is refused except one: in a fix-issue run, declare the stop with $STOP_SCRIPT <issue> setup - - \"<what the repository profile lacks; the maintainer fixes the repository, not the run>\", then report the same in the conversation and stop"
@@ -78,7 +86,9 @@ case "${1:-}" in
     declared_stop && exit 0
 
     reason="Run bound reached: duration. This run has lasted $elapsed minutes; the limit is $limit minutes (minutes_per_run in the repository profile). Every tool call is now refused except one: declare the stop on the issue with $STOP_SCRIPT <issue> duration \"$elapsed min\" \"$limit min\" \"<what was done: branch, commits, pull request, last step reached>\". Then report the same in the conversation and stop."
-    jq -n --arg reason "$reason" --arg msg "Run bound reached: duration $elapsed min, limit $limit min. Tool calls are refused; the run declares its stop and stops." '{
+    [ -z "$opened" ] || reason="Run bound reached: duration. This run has lasted $elapsed minutes; the limit is $limit minutes (minutes_per_run in the repository profile). Its pull request $opened is open. Declare no stop: say in the conversation what is known of its checks, and end. Every tool call is now refused."
+    ends="declares its stop and stops"; [ -z "$opened" ] || ends="has opened $opened, and ends"
+    jq -n --arg reason "$reason" --arg msg "Run bound reached: duration $elapsed min, limit $limit min. Tool calls are refused; the run $ends." '{
       systemMessage: $msg,
       hookSpecificOutput: {
         hookEventName: "PreToolUse",

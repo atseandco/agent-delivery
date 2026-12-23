@@ -13,6 +13,15 @@
 #       (identifier, then optionally a tab and a title); without it, none.
 #       --markers: the markers file `mark` wrote for the input; the output's read_markers
 #       must be every one of them, in order, and nothing else (ADR-ORG-013).
+#   review.sh repeat  <dir>/<step>-c<n>-<claude|codex>
+#       asks once more for an output that check refused (ADR-ORG-017 section 5, issue #23), under the
+#       names every review gives a call's files: <call>.in, .in.markers, .ids, .json ... It checks the
+#       output itself, writes a new <call>.in, the same input and then the check's error, scans it and
+#       marks it afresh, and keeps the refused output and the call's other files as <call>.refused.*.
+#       <call>.ids stays. The call is then made as the first one was, and its output takes the usual
+#       name. 0; 12 when this call was repeated already: its output is invalid; 2 on usage, on an
+#       output that is missing or passes its checks; 3, 7 or 9 as scan and check. Anything but 0
+#       leaves every file as it was.
 #   review.sh ids     <prefix> <output.json|invalid>
 #       the identifiers of a first cycle's blocking findings: <prefix>1, <prefix>2 ...,
 #       each followed by a tab, the finding's priority, a tab and its title; nothing for an
@@ -67,11 +76,15 @@
 #       path, unreadable run bounds), 3 secret, 4 write, 5 invalid, 6 second reviewer
 #       unavailable, 7 validator failed, 8 the call exceeded minutes_per_codex_review
 #       (run_bounds of the repository profile, issues #370 and #460; AGENT_PROFILE overrides it, for tests),
-#       9 the input holds a path of the repository (issue #381).
+#       9 the input holds a path of the repository (issue #381), 12 the call was made already: its
+#       output is there, and a refused one is asked for through `repeat` (issue #23).
+#       6 too, before Codex is called, when a path to deny is a mount whose folder was deleted, which
+#       the sandbox cannot start over: it is named (issue #23). After 4, 6 or 8 an output, if any, is
+#       set aside as <output.json>.partial, so that the same call can be made again.
 #   review.sh ask     <input> <output.json> <prefix> <schema.json> <effort>
 #       the same call to Codex for another skill (skills/design, issue #11), with that skill's
 #       output schema, a model_reasoning_effort, web search disabled, and the directory of
-#       <prefix> denied too; the output is not checked here. Exit codes of codex, 5 excepted.
+#       <prefix> denied too; the output is not checked here. Exit codes of codex, 5 and 12 excepted.
 #   review.sh validate <output.json> <schema.json> [--markers <input.markers>]
 #       the output against a schema, then against the input's read markers: 0, 5 or 7 as check.
 #
@@ -199,7 +212,7 @@ check_schema() {
   case "$out" in *.json) ;; *) die 2 "output must end in .json: $out" ;; esac
   echo "check: $(basename "$out") sha256 $(sha256sum "$out" | cut -c1-16)"
   if ! jq -e . "$out" > /dev/null 2>&1; then
-    echo "check: INVALID, not a JSON document, counts as one blocking finding"
+    echo "check: INVALID, not a JSON document"
     return 5
   fi
   echo "check: pnpm $(pnpm --version 2>/dev/null || echo unavailable), ajv-cli 5.0.0"
@@ -209,7 +222,7 @@ check_schema() {
   if [ "$arc" -eq 0 ] && grep -qxF "$out valid" <<< "$log"; then
     :
   elif grep -qxF "$out invalid" <<< "$log"; then
-    echo "check: INVALID against $schema, counts as one blocking finding"
+    echo "check: INVALID against $schema"
     rc=5
   else
     echo "check: VALIDATOR FAILED (exit $arc), not the reviewer's output, STOP"
@@ -223,7 +236,7 @@ check_markers() {
   nwant="$(grep -c . "$markers" || true)"; ngot="$(jq '.read_markers | length' "$out")"
   if ! jq -e --argjson want "$(grep . "$markers" | jq -R . | jq -s .)" \
        '.read_markers == $want' "$out" > /dev/null; then
-    echo "check: INVALID read markers: $ngot returned, $nwant in the input, not every one in order (ADR-ORG-013), counts as one blocking finding"
+    echo "check: INVALID read markers: $ngot returned, $nwant in the input, not every one in order (ADR-ORG-013)"
     return 5
   fi
   echo "check: read markers: $ngot of $nwant"
@@ -243,19 +256,30 @@ cmd_validate() {
 # Beyond the schema (ADR-ORG-010): the verdict agrees with the blocking findings and the
 # resolutions, a P0 is never an obligation, and the resolutions answer exactly the
 # identifiers the input listed.
+# After a refusal of a call's output, the last line says what comes next: a repeat, or `invalid`.
+CALL_NAME='^.+-c[0-9]+-(claude|codex)$'
 cmd_check() {
+  local rc=0 call="${1%.json}"
+  check_output "$@" || rc=$?
+  if [ "$rc" -eq 5 ] && [[ "$(basename "$call")" =~ $CALL_NAME ]]; then
+    if [ -e "$call.refused.json" ]; then echo "check: refused twice, this output is invalid: it counts as one blocking finding"
+    else echo "check: refused, asked for once more through: review.sh repeat $call"; fi
+  fi
+  return "$rc"
+}
+check_output() {
   local out="$1" ids="${2:-}" markers="${3:-}" want got missing extra p0
   outside_repo "$out"
   if [ -n "$ids" ]; then [ -f "$ids" ] || die 2 "no such identifiers file: $ids"; fi
   if [ -n "$markers" ]; then [ -f "$markers" ] || die 2 "no such markers file: $markers"; fi
   check_schema "$out" "$SCHEMA" || return $?
   if ! jq -e '(.verdict == "block") == ((.blocking_findings | length) > 0 or any(.resolutions[]; .status == "unresolved"))' "$out" > /dev/null; then
-    echo "check: INCONSISTENT, verdict $(jq -r .verdict "$out") with $(jq '.blocking_findings | length' "$out") blocking finding(s) and $(jq '[.resolutions[] | select(.status == "unresolved")] | length' "$out") unresolved, counts as one blocking finding"
+    echo "check: INCONSISTENT, verdict $(jq -r .verdict "$out") with $(jq '.blocking_findings | length' "$out") blocking finding(s) and $(jq '[.resolutions[] | select(.status == "unresolved")] | length' "$out") unresolved"
     return 5
   fi
   p0="$(jq -r '.verification_obligations[] | select(.priority == "P0") | .title' "$out")"
   if [ -n "$p0" ]; then
-    echo "check: INVALID, a P0 is always blocking, never an obligation (ADR-ORG-010): $(paste -sd';' <<< "$p0"), counts as one blocking finding"
+    echo "check: INVALID, a P0 is always blocking, never an obligation (ADR-ORG-010): $(paste -sd';' <<< "$p0")"
     return 5
   fi
   [ -z "$markers" ] || check_markers "$out" "$markers" || return $?
@@ -264,10 +288,43 @@ cmd_check() {
   missing="$(comm -23 <(printf '%s\n' "$want" | sed '/^$/d') <(printf '%s\n' "$got" | sed '/^$/d') | paste -sd, -)"
   extra="$(comm -13 <(printf '%s\n' "$want" | sed '/^$/d' | sort -u) <(printf '%s\n' "$got" | sed '/^$/d') | paste -sd, -)"
   if [ -n "$missing" ] || [ -n "$extra" ]; then
-    echo "check: INVALID resolutions:${missing:+ not answered $missing;}${extra:+ not asked or answered twice $extra;} counts as one blocking finding"
+    echo "check: INVALID resolutions:${missing:+ not answered $missing}${missing:+${extra:+;}}${extra:+ not asked or answered twice $extra}"
     return 5
   fi
   echo "check: verdict $(jq -r .verdict "$out"), blocking $(jq '.blocking_findings | length' "$out"), obligations $(jq '.verification_obligations | length' "$out"), resolved $(jq '[.resolutions[] | select(.status == "resolved")] | length' "$out") of $(jq '.resolutions | length' "$out"), non-blocking $(jq '.non_blocking_findings | length' "$out")"
+}
+
+# The repeat of a refused output (ADR-ORG-017 section 5). The reason is the check's own, without the
+# validator's preamble and without a path of this machine, since the next input may hold none.
+cmd_repeat() {
+  local call="$1" dir name rc=0 log next f
+  dir="$(dirname "$call")"; name="$(basename "$call")"
+  outside_repo "$call"
+  [[ "$name" =~ $CALL_NAME ]] || die 2 "not the name of a call, <step>-c<n>-<claude|codex>: $name"
+  [ ! -e "$call.refused.json" ] || die 12 "$name was asked for once more already, and there is no third call: its output, if refused, is invalid"
+  for f in in in.markers ids; do [ -f "$call.$f" ] || die 2 "no such file: $call.$f"; done
+  [ -s "$call.json" ] || die 2 "no output at $call.json: a review that did not come back is not a refused output"
+  log="$(check_output "$call.json" "$call.ids" "$call.in.markers" 2>&1)" || rc=$?
+  case "$rc" in
+    5) ;;
+    0) die 2 "$name passes its checks: nothing to ask for once more" ;;
+    *) printf '%s\n' "$log"; return "$rc" ;;
+  esac
+  # The schema's error is what the validator prints between its verdict on the file and pnpm's own last line
+  log="$(F="$call.json invalid" awk '$0 == ENVIRON["F"] { on = 1; next } /^Done in .* using pnpm / { next }
+    on || /^check: (INVALID|INCONSISTENT)/' <<< "$log")"
+  log="${log//"$dir/"/}"; log="${log//"$HERE/"/}"; log="${log//"$REPO"/.}"
+  next="$call.next.in"
+  { grep -vxE -e "$MARKER_RE" -- "$call.in" || true
+    printf '\nAn earlier answer to this input was refused by the script that checks it, for this reason. Do not repeat it.\n%s\n' "$log"
+  } > "$next"
+  cmd_scan "$next" || { rc=$?; rm -f -- "$next"; echo "repeat: not made, nothing changed"; return "$rc"; }
+  rm -f -- "$next.markers"; cmd_mark "$next" > /dev/null
+  for f in json in in.markers before after stdout stderr call.json; do
+    [ ! -e "$call.$f" ] || mv -- "$call.$f" "$call.refused.$f"
+  done
+  mv -- "$next" "$call.in"; mv -- "$next.markers" "$call.in.markers"
+  echo "repeat: $name is asked for once more, in the same cycle: $call.in, $(grep -c . "$call.in.markers") new read marker(s); the refused output is $call.refused.json"
 }
 
 # The identifiers of a first cycle's blocking findings, which the second cycle's input
@@ -575,6 +632,20 @@ mount_paths() {
   done < /proc/self/mountinfo
 }
 
+# The mounts among some paths whose folder was deleted since: "<mount point><tab><folder>" (issue #23).
+# A container that mounted a folder of the work tree leaves one behind when a command deletes that
+# folder. The mount point still answers [ -e ]; mountinfo alone tells, by "//deleted" after the root.
+# Codex's sandbox cannot mount over it (bwrap: No such file or directory), while a path that merely does
+# not exist, as a worktree whose directory is gone, does not stop it.
+dead_mounts() { # <paths, one per line>
+  local id parent dev root mp rest
+  while read -r id parent dev root mp rest; do
+    root="$(unescape "$root")"; mp="$(unescape "$mp")"
+    [[ "$root" == *//deleted ]] && grep -qxF -e "$mp" <<< "$1" || continue
+    root="${root%//deleted}"; printf '%s\t%s\n' "$mp" "${root/#"$REPO"\//./}"
+  done < /proc/self/mountinfo
+}
+
 repo_paths() {
   local r
   repo_roots | while IFS= read -r r; do mount_paths "$r"; done | sort -u
@@ -626,7 +697,7 @@ log_call() { # prefix rc seconds
 # but the check of the output. The arguments after the schema go to codex exec as they are.
 DENY_ALSO=""   # one more directory to deny, set by cmd_ask
 run_codex() { # input out prefix schema [codex argument...]
-  local input="$1" out="$2" prefix="$3" schema="$4" rc=0 wrc=0 p paths more fs="" denied="" began seconds
+  local input="$1" out="$2" prefix="$3" schema="$4" rc=0 wrc=0 p paths more fs="" denied="" dead began seconds
   shift 4
   outside_repo "$input"; outside_repo "$out"; outside_repo "$prefix"
   case "$out" in *.json) ;; *) die 2 "output must end in .json: $out" ;; esac
@@ -654,6 +725,14 @@ run_codex() { # input out prefix schema [codex argument...]
     fs="$fs${fs:+,}\"$p\"=\"deny\""; denied="$denied${denied:+, }$p"
   done <<< "$paths"
   [ -n "$fs" ] || die 2 "no path to deny for $REPO"
+
+  dead="$(dead_mounts "$paths")"
+  if [ -n "$dead" ]; then
+    while IFS=$'\t' read -r p more; do
+      echo "codex: UNAVAILABLE, not called: its sandbox cannot start over $p, a mount of $more, which was deleted. To repair: end what mounts it (a container started with that folder), then make the same call again"
+    done <<< "$dead"
+    return 6
+  fi
 
   echo "codex: $(codex --version 2>&1 | grep -m1 -E '^codex-cli' || echo 'version unknown')"
   auth_record
@@ -690,13 +769,15 @@ run_codex() { # input out prefix schema [codex argument...]
   echo "codex: tokens used $(grep -A1 -m1 -E '^tokens used' "$prefix.stderr" | tail -1 | tr -d '[:space:]' || true)"
   log_call "$prefix" "$rc" "$seconds"
 
+  # an output that did not come from a completed call never has the usual name
+  if [ -e "$out" ] && { [ "$wrc" -ne 0 ] || [ "$rc" -ne 0 ]; }; then mv -f -- "$out" "$out.partial"; fi
   [ "$wrc" -eq 0 ] || return 4
   if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
     echo "codex: TIMED OUT, bound minutes_per_codex_review reached: limit $minutes min, STOP, not retried"
     return 8
   fi
   if [ "$rc" -ne 0 ] || [ ! -s "$out" ]; then
-    echo "codex: UNAVAILABLE (exit $rc, output $( [ -s "$out" ] && echo present || echo missing )), STOP, not retried"
+    echo "codex: UNAVAILABLE (exit $rc, output $( [ -s "$out" ] || [ -s "$out.partial" ] && echo present || echo missing )), STOP, not retried"
     tail -5 "$prefix.stderr" | sed 's/^/codex stderr: /'
     return 6
   fi
@@ -704,6 +785,8 @@ run_codex() { # input out prefix schema [codex argument...]
 
 cmd_codex() {
   local input="$1" out="$2" prefix="$3" ids="${4:-}"
+  # one call, then at most one repeat: an output that is there is never asked for again by hand
+  [ ! -s "$out" ] || die 12 "this call was made: $out is there. A refused output is asked for once more through: review.sh repeat <dir>/<step>-c<n>-codex, and only once"
   run_codex "$input" "$out" "$prefix" "$SCHEMA"   # on its own, so that set -e stays on inside it
   if [ -f "$input.markers" ]; then
     cmd_check "$out" "$ids" "$input.markers" || return $?
@@ -738,6 +821,7 @@ case "${1:-}" in
              esac
            done
            cmd_check "$check_out" "$check_ids" "$check_markers" ;;
+  repeat)  [ $# -eq 2 ] || die 2 "usage: repeat <dir>/<step>-c<n>-<claude|codex>"; cmd_repeat "$(abs "$2")" ;;
   mark)    [ $# -eq 2 ] || die 2 "usage: mark <input>";                 cmd_mark "$(abs "$2")" ;;
   ids)     [ $# -eq 3 ] || die 2 "usage: ids <prefix> <output.json|invalid>"
            if [ "$3" = invalid ]; then cmd_ids "$2" invalid; else cmd_ids "$2" "$(abs "$3")"; fi ;;
@@ -769,5 +853,5 @@ case "${1:-}" in
              5) [ "$4" = --markers ] || die 2 "$usage_validate"; validate_markers="$(abs "$5")" ;;
              *) die 2 "$usage_validate" ;; esac
            cmd_validate "$(abs "$2")" "$(abs "$3")" "$validate_markers" ;;
-  *) die 2 "usage: review.sh scan|guard|compare|mark|check|ids|obligations|pending|idsfile|noids|decide|codex|ask|validate ..." ;;
+  *) die 2 "usage: review.sh scan|guard|compare|mark|check|repeat|ids|obligations|pending|idsfile|noids|decide|codex|ask|validate ..." ;;
 esac

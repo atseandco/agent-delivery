@@ -232,5 +232,36 @@ done
 hook pre-tool-use "$(tool s2 Bash 'ls')" "$W/missing.json" 2>"$W/39.err" >/dev/null
 ok "unreadable profile: the refusal gives the command that declares the stop" 'grep -qF "$D <issue> setup - -" "$W/39.err"'
 
+# 40-43. issue #23. Once the pull request is open (pr-checks.sh notes it), no stop is declared, whatever
+# the wait for its checks meets, the duration bound included
+echo "#50" > "$P/.claude/logs/runs/s3.opened"
+hook pre-tool-use "$(tool s3 Bash 'ls')" >"$W/40.out"; expect "past the bound, pull request open" 0 $?
+ok "refused, and told to declare nothing" 'jq -r .hookSpecificOutput.permissionDecisionReason "$W/40.out" | grep -F "#50" | grep -qF "Declare no stop" && ! grep -qF "$D" "$W/40.out"'
+for s in s2 s3; do
+  [ "$s" = s2 ] && echo "#50" > "$P/.claude/logs/runs/s2.opened"
+  for r in duration failure review; do
+    hook pre-tool-use "$(tool $s Bash "$D 270 $r - - \"step 10\"")" >"$W/41.out"
+    ok "pull request open ($s): a declared stop is refused, $r" '[ "$(jq -r .hookSpecificOutput.permissionDecision "$W/41.out")" = deny ] && grep -qF "no stop" "$W/41.out"'
+  done
+done
+hook pre-tool-use "$(tool s2 Bash 'ls')" >"$W/42.out"; ok "within the bound, everything else goes on" '[ ! -s "$W/42.out" ]'
+rm "$P/.claude/logs/runs/s2.opened" "$P/.claude/logs/runs/s3.opened"
+# the stop of a reviewer that could not start says what stands, what to repair and how to go on
+G="$W/tree"; git init -q "$G"; printf '.claude/logs/\n' > "$G/.gitignore"; git -C "$G" add -A; git -C "$G" -c user.name=t -c user.email=t@example.invalid commit -qm one
+stop_() { # <reason> <body copy> [VAR=value...]
+  local r="$1" b="$2"; shift 2
+  env -u CLAUDE_CODE_SESSION_ID PATH="$W/bin:$PATH" GH_BODY_COPY="$b" CLAUDE_PROJECT_DIR="$G" AGENT_PROFILE="$W/bounds.json" "$@" bash "$D" 270 "$r" - - "step 7, exit 6; to repair: the container that mounts ./x" >/dev/null 2>&1; }
+echo change > "$G/file"; stop_ reviewer-unavailable "$W/43.body"; expect "reviewer-unavailable, with a change in the work tree" 0 $?
+ok "it says that the change is uncommitted, and where" 'grep -F "To go on:" "$W/43.body" | grep -F "uncommitted" | grep -qF "tree"'
+ok "it says to repair, then to ask the same session to go on from the refused call" 'grep -F "To go on:" "$W/43.body" | grep -F "epair" | grep -F "same session" | grep -qF "refused call"'
+ok "it never says to start a new run" '! grep -qiE "new run|new attempt|fix-issue" "$W/43.body"'
+ok "the fixed lines stay" 'for l in "- Value: -" "- Limit: -" "- Done: step 7"; do grep -qF -- "$l" "$W/43.body" || exit 1; done; grep -qF -- "- Stopped at: " "$W/43.body"'
+mkdir -p "$G/.claude/logs/runs"; date +%s > "$G/.claude/logs/runs/s9.start"; stop_ reviewer-unavailable "$W/44.body" CLAUDE_CODE_SESSION_ID=s9
+until="$(date -u -d "@$(( $(cat "$G/.claude/logs/runs/s9.start") + 180 * 60 ))" +%Y-%m-%dT%H:%MZ)"
+ok "it says until when that session can go on, its duration bound" 'grep -F "To go on:" "$W/44.body" | grep -qF "$until"'
+rm "$G/file"; stop_ reviewer-unavailable "$W/45.body"; ok "without a change, it does not claim one" 'grep -F "To go on:" "$W/45.body" | grep -qF "same session" && ! grep -qF "uncommitted" "$W/45.body"'
+stop_ review "$W/46.body"; ok "another reason has no such line" '[ -s "$W/46.body" ] && ! grep -qF "To go on:" "$W/46.body"'
+echo '[]' > "$W/t.json"; jq -s . <(cm_file "$W/43.body") > "$W/c.json"; attempts > "$W/43.out"; ok "the stop is still not counted" 'grep -qF "attempts: 0 on #270" "$W/43.out"'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

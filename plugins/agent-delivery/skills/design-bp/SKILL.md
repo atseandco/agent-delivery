@@ -19,7 +19,7 @@ validates. You never answer for them, never approve for them, and never merge.
 - It is not an attempt: declare no stop. If a hook refuses a call with "Run bound reached: duration", do
   not run the command it gives: say where the design stands, and end there.
 - Its model calls are bounded, and the script counts them. Split: three calls to each model.
-  Explore: two explorations. Each may repeat a refused output once. Write: two review cycles, each one call to each reviewer. Revise: one cycle.
+  Explore: two explorations. Each may repeat a refused output once. Write: two review cycles, each one call to each reviewer, plus one repeat of a refused output. Revise: one cycle.
 - Start no other skill. Codex runs only through the commands below.
 
 Each snippet below that runs one of the plugin's scripts is one complete command: the script's full
@@ -362,7 +362,7 @@ to 4, The ledger, and Deciding), with these differences and no other:
   ${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh review $ARGUMENTS <dir> 1
   ```
 
-- Record what Claude Code reports for the reviewer subagent, as for an explorer:
+- Record what Claude Code reports for the reviewer subagent, as for an explorer, after each call and before a repeat:
 
   ```bash
   ${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh ran <dir> <cycle> [--model <id>] [--tokens <n>] [--seconds <n>]
