@@ -585,8 +585,31 @@ dec diff-c2-unlisted stop diff 2 "$F/c1-open.json" "$F/approve.json" "$W/ids-non
 # 68. an obligation left open with an earlier P1 resolved -> draft; with a regression -> stop
 dec diff-c2-obligation draft diff 2 "$F/c1-o1-open.json" "$F/approve.json" "$W/ids-c1-o1" "$W/ids-none"
 dec diff-c2-open-and-regression stop diff 2 "$F/c1-open-regression.json" "$F/approve.json" "$W/ids-c1-p1" "$W/ids-none"
-# 69. the plan and the breakdown keep ADR-ORG-010: an earlier P1 left unresolved stops
-dec plan-c2-earlier-p1 stop plan 2 "$F/c1-open.json" "$F/approve.json" "$W/ids-c1-p1" "$W/ids-none"
+# 69. the breakdown keeps ADR-ORG-010: an earlier P1 left unresolved stops. At the plan review it is settled
+# since ADR-ORG-017 section 4 (issue #25), when nothing else stops; settle.test.sh tests what follows
+dec plan-c2-earlier-p1 settle plan 2 "$F/c1-open.json" "$F/approve.json" "$W/ids-c1-p1" "$W/ids-none"
+ok "decide names the open point" 'grep -qF "open: claude: unresolved P1 C1 Done when item 2 has no step" "$W/dec-plan-c2-earlier-p1.log"'
+printf 'X1\tP1\tThe meaning of Done when item 3\n' > "$W/ids-x1-p1"
+rv x1-open.json block '[]' '[]' '[["X1","unresolved"]]'
+dec plan-c2-earlier-p1-both settle plan 2 "$F/c1-open.json" "$F/x1-open.json" "$W/ids-c1-p1" "$W/ids-x1-p1"
+ok "decide names the open points of both reviewers" '[ "$(grep -c "^open: " "$W/dec-plan-c2-earlier-p1-both.log")" = 2 ]'
+rv c1-open-new-p1.json block '[["P1",false,"The retry has no bound"]]' '[]' '[["C1","unresolved"]]'
+dec plan-c2-earlier-p1-carried settle plan 2 "$F/c1-open-new-p1.json" "$F/p1-obligation.json" "$W/ids-c1-p1" "$W/ids-none"
+ok "decide still carries the new P1, and counts it" 'grep -qF "carried: claude: P1 The retry has no bound" "$W/dec-plan-c2-earlier-p1-carried.log" && grep -qx "obligations: 2" "$W/dec-plan-c2-earlier-p1-carried.log"'
+stops_with() { # <name> <reason> <decide's arguments after the cycle...>: stops, and names the open P1 too
+  local name="$1" reason="$2" log="$W/dec-$1.log"; shift 2; dec "$name" stop plan 2 "$@"
+  ok "  its reasons hold both" 'grep "^reason: " "$log" | grep -qF -- "$reason" && grep -q "^reason: .*unresolved P1 C1" "$log" && ! grep -q "^open: " "$log"'; }
+rv late-p0.json block '[["P0",false,"A tenant reads another"]]' '[]' '[]'
+stops_with plan-c2-earlier-p1-and-p0 "blocking P0" "$F/c1-open.json" "$F/late-p0.json" "$W/ids-c1-p1" "$W/ids-none"
+stops_with plan-c2-earlier-p1-and-regression "The revision drops the retry header" "$F/c1-open-regression.json" "$F/approve.json" "$W/ids-c1-p1" "$W/ids-none"
+stops_with plan-c2-earlier-p1-and-invalid "codex: invalid" "$F/c1-open.json" invalid "$W/ids-c1-p1" "$W/ids-none"
+jq '.blocking_findings[0].escalation = "product_choice"' "$F/c1-open-new-p1.json" > "$F/c1-open-escalated.json"
+stops_with plan-c2-earlier-p1-and-escalated "escalated product_choice" "$F/c1-open-escalated.json" "$F/approve.json" "$W/ids-c1-p1" "$W/ids-none"
+stops_with plan-c2-earlier-p1-and-unknown "unresolved X1" "$F/c1-open.json" "$F/x1-open.json" "$W/ids-c1-p1" "$W/ids-none"
+dec plan-c2-unknown-priority stop plan 2 "$F/c1-open.json" "$F/approve.json" "$W/ids-none" "$W/ids-none"
+dec plan-c2-no-ids stop plan 2 "$F/c1-open.json" "$F/approve.json"
+dec plan-c2-earlier-p0 stop plan 2 "$F/c1-open.json" "$F/approve.json" "$W/ids-c1-p0" "$W/ids-none"
+dec plan-c1-disputed revise plan 1 "$F/c-block-p1.json" "$F/approve.json"
 dec breakdown-c2-earlier-p1 stop breakdown 2 "$F/c1-open.json" "$F/approve.json" "$W/ids-c1-p1" "$W/ids-none"
 # 70. usage: one identifiers file without the other, or one that does not exist -> 2
 bash "$R" decide diff 2 "$F/approve.json" "$F/approve.json" "$W/ids-none" >"$W/70.log" 2>&1; expect "decide with one identifiers file" 2 $?

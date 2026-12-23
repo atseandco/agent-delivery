@@ -168,6 +168,14 @@ ok "the subagent: one entry for each review of this run, no other agent, session
 ok "the subagent: seconds from its start to its end" 'jq -e ".claude_reviews[0].seconds | . >= 2 and . < 30" "$j" >/dev/null'
 ok "the subagent: a review without an end has null seconds" 'jq -e ".claude_reviews[2] | has(\"seconds\") and .seconds == null" "$j" >/dev/null'
 ok "the record's format and the total its reader sums stay" '[ "$(jq -r "[.schema, .codex.total_tokens] | join(\" \")" "$j")" = "run-record/1 2105" ]'
+# a targeted check of the plan (issue #25) has a name of its own and no cycle, and is no cycle of the plan
+echo '[]' > "$G/comments.json"; rm -f "$L"/run-*.json "$L"/*.jsonl
+rr expansion <<<'{"session_id":"s15","command_name":"fix-issue","command_args":"281"}'; se="$(jq -r .started_epoch "$(runfile)")"
+rstart s15 a1; rread s15 a1 /s/plan-c2-claude.in; rstop s15 a1; rstart s15 a2; rread s15 a2 /s/plan-targeted-claude.in; rstop s15 a2
+printf '{"at_epoch":%s,"step":"plan","cycle":2,"exit":0,"tokens":5}\n{"at_epoch":%s,"step":"plan-targeted","cycle":null,"exit":0,"tokens":7}\n' "$se" "$se" > "$L/codex-calls.jsonl"
+rr session-end <<<'{"session_id":"s15","reason":"other"}'; last_record
+ok "a targeted check: named, without a cycle, for both reviewers" '[ "$(jq -c "[(.codex.calls[1] | [.step, .cycle, .tokens]), (.claude_reviews[1] | [.step, .cycle])]" "$j")" = "[[\"plan-targeted\",null,7],[\"plan-targeted\",null]]" ]'
+ok "  the plan's cycles are counted without it, its tokens with it" '[ "$(jq -c "[.review_cycles, .codex.total_tokens]" "$j")" = "[{\"plan\":2},12]" ]'
 # a log that cannot be read is null, never an empty list
 echo '[]' > "$G/comments.json"; rr expansion <<<'{"session_id":"s13","command_name":"fix-issue","command_args":"279"}'; echo 'not json' > "$L/claude-reviews.jsonl"
 rr session-end <<<'{"session_id":"s13","reason":"other"}'; last_record; ok "an unreadable log of the reviews: null" 'jq -e "has(\"claude_reviews\") and .claude_reviews == null" "$j" >/dev/null'
