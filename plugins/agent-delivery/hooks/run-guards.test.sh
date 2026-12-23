@@ -361,5 +361,36 @@ while IFS= read -r c; do
   allowed "snippet: ${c//"$PLUG"/}" "$(tool s1 Bash "$(bash_in "$c")")"
 done < "$W/7.bp"
 
+# 9. Both reviewers at the same time (issue #10): the subagent's hooks and the real review.sh codex, with a
+# stub Codex that waits. In both orders of start and of end, review.sh runs, and an edit waits for the last one.
+mkdir -p "$W/bin"; cat > "$W/bin/codex" <<STUB
+#!/usr/bin/env bash
+case "\$1" in --version) echo "codex-cli 0.0.0-stub"; exit;; login) echo "Not logged in"; exit 1;; esac
+touch "$W/codex-runs"; for i in \$(seq 200); do [ -e "$W/codex-end" ] && break; sleep 0.1; done; exit 1
+STUB
+chmod +x "$W/bin/codex"; S="$W/scratch"; echo "Review the plan below." > "$S/plan-c1-codex.in"; : > "$S/plan-c1-codex.ids"; CODEX=""
+start_codex() { rm -f "$W/codex-runs" "$W/codex-end"
+  (cd "$P" && CLAUDE_PROJECT_DIR="$P" AGENT_PROFILE="$W/profile.json" PATH="$W/bin:$PATH" bash "$R" codex "$S/plan-c1-codex.in" "$S/plan-c1-codex.json" "$S/plan-c1-codex" "$S/plan-c1-codex.ids") > "$W/codex.log" 2>&1 & CODEX=$!
+  for _ in $(seq 100); do [ -e "$W/codex-runs" ] && break; sleep 0.1; done; }
+end_codex() { touch "$W/codex-end"; wait "$CODEX"; }
+start_subagent() { hook subagent-start "$(sub SubagentStart s1 "$RV" p1)" > /dev/null; }
+end_subagent() { hook subagent-stop "$(sub SubagentStop s1 "$RV" p1)" > /dev/null; }
+refused_both() { denied "$1: an edit" "$(tool s1 Edit "$(edit_in "$P/file.txt")")" "$2"
+  allowed "$1: review.sh" "$(tool s1 Bash "$(bash_in "$R check $S/plan-c1-claude.json $S/plan-c1-claude.ids --markers $S/plan-c1-claude.in.markers")")"
+  allowed "$1: review.sh repeat" "$(tool s1 Bash "$(bash_in "$R repeat $S/plan-c1-claude")")"
+  allowed "$1: the subagent's output, in the scratch directory" "$(tool s1 Write "$(jq -cn --arg f "$S/plan-c1-claude.json" '{file_path: $f, content: "x"}')")"; }
+for first in subagent codex; do for last in subagent codex; do
+  n="$first starts first, $last ends last"; rm -f "$S/plan-c1-codex.json"*
+  if [ "$first" = subagent ]; then start_subagent
+    allowed "$n: review.sh codex beside the subagent" "$(tool s1 Bash "$(bash_in "$R codex $S/plan-c1-codex.in $S/plan-c1-codex.json $S/plan-c1-codex $S/plan-c1-codex.ids")")"; start_codex
+  else start_codex; allowed "$n: the subagent beside review.sh codex" "$(tool s1 Agent '{"subagent_type":"agent-delivery:reviewer","prompt":"x"}')"; start_subagent; fi
+  ok "$n: both hold their lock" '[ -f "$LOCKS/agent.s1.p1" ] && ls "$LOCKS" | grep -q "^codex\."'
+  refused_both "$n, both running" "review.sh codex, the reviewer subagent|the reviewer subagent, review.sh codex"
+  if [ "$last" = subagent ]; then end_codex; refused_both "$n, one left" "the reviewer subagent"; end_subagent
+  else end_subagent; refused_both "$n, one left" "review.sh codex"; end_codex; fi
+  allowed "$n, both ended: an edit" "$(tool s1 Edit "$(edit_in "$P/file.txt")")"
+done; done
+start_subagent; denied "bp.sh ran waits for both reviewers" "$(tool s1 Bash "$(bash_in "$PLUG/skills/design-bp/bp.sh ran $S 1 --tokens 5")")" "review in progress"; end_subagent
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

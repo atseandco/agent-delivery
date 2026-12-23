@@ -39,7 +39,8 @@ cat > "$F/convention-blocking.json" <<'EOF'
     {
       "title": "The plan does not cite the provider documentation",
       "detail": "CLAUDE.md requires reading the provider's current documentation before wiring an external service.",
-      "location": "Plan, opening paragraph",
+      "location": "input:1",
+      "evidence": { "source": "input", "quote": "clean input of the fixture" },
       "basis": { "kind": "convention", "reference": "CLAUDE.md, Working rules" },
       "priority": "P1",
       "trigger": "The service is wired.",
@@ -63,7 +64,8 @@ cat > "$F/verdict-disagrees.json" <<'EOF'
     {
       "title": "Done when item 2 is not addressed",
       "detail": "The plan has no step for it.",
-      "location": null,
+      "location": "input:2",
+      "evidence": { "source": "input", "quote": "clean input of the fixture" },
       "basis": { "kind": "requirement", "reference": "Issue Done when, item 2" },
       "priority": "P1",
       "trigger": "Any run of the change.",
@@ -414,7 +416,7 @@ fi
 rv() {
   jq -n --arg v "$2" --argjson b "$3" --argjson o "$4" --argjson r "$5" '{
     verdict: $v, summary: "Fixture.",
-    blocking_findings: [$b[] | {title: .[2], detail: "d", location: "Plan, step 1",
+    blocking_findings: [$b[] | {title: .[2], detail: "d", location: "input:12", evidence: {source: "input", quote: "plan line 12 plan line 13"},
       basis: {kind: "requirement", reference: "Issue Done when, item 1"}, priority: .[0],
       trigger: "t", consequence: "c", regression: .[1], recommendation: "x", escalation: null}],
     verification_obligations: [$o[] | {title: .[1], detail: "d", location: "Plan, step 2",
@@ -863,9 +865,12 @@ ask "$W/secret.in" "$W/askdir/s.json" "$W/askdir/s" "$W/ask.schema.json" high >"
 ask "$W/root.in" "$W/askdir/r.json" "$W/askdir/r" "$W/ask.schema.json" high >"$W/99b.log" 2>&1; expect "ask: repository path in the input" 9 $?
 ask "$W/clean.in" "$W/askdir/n.json" "$W/askdir/n" "$W/none.schema.json" high >"$W/99c.log" 2>&1; expect "ask: no such schema" 2 $?
 ask "$W/clean.in" "$W/askdir/e.json" "$W/askdir/e" "$W/ask.schema.json" 'high"' >"$W/99d.log" 2>&1; expect "ask: unusable effort" 2 $?
-# the review's own call keeps its settings
+# the review's own call sets its effort too, by the same means, at the one level written in the script (issue #10)
 PATH="$W/bin:$PATH" bash "$R" codex "$W/clean.in" "$W/askdir/rev.json" "$W/askdir/plan-c1-codex" >"$W/100.log" 2>&1
-ok "codex: no effort nor web search setting" '[ -s "$W/args" ] && ! grep -qE "model_reasoning_effort|web_search" "$W/args"'
+level="$(sed -n 's/^REVIEW_EFFORT="\([a-z]*\)".*/\1/p' "$R")"
+ok "codex: the effort is written once in the script" '[ -n "$level" ] && [ "$(grep -c "REVIEW_EFFORT=" "$R")" = 1 ]'
+ok "codex: that effort is given, once, and no web search setting" '[ -s "$W/args" ] && [ "$(grep "model_reasoning_effort" "$W/args")" = "model_reasoning_effort=\"$level\"" ] && ! grep -q "web_search" "$W/args"'
+ok "codex: the effort that Codex used is printed" 'grep -qx "codex: reasoning effort high" "$W/100.log"'
 # validate: a schema and the read markers, for the same skill
 bash "$R" validate "$W/askdir/out.json" "$W/ask.schema.json" >"$W/101.log" 2>&1; expect "validate" 0 $?
 echo '{"answer": 1, "read_markers": []}' > "$W/askdir/bad.json"
@@ -1051,6 +1056,97 @@ if git -C "$REPO" worktree add -q --detach "$W/wt" HEAD >/dev/null 2>&1; then
   ok "it is denied all the same" 'grep "^permissions:" "$W/rep.log" | grep -qF "$W/wt"'
   git -C "$REPO" worktree prune; made_worktree=0
 else echo "FAIL could not create a temporary worktree"; fail=$((fail+1)); fi
+
+# ---- issue #10: exact locations, quotes that a script looks for, and two reviewers at once ---------------
+# 117. a call's output gives, for each blocking finding, an exact location and a quote with its source
+E="$W/ev/plan-c1-claude"; review_input "$E"
+evo() { jq --argjson m "$(jq -R . "$E.in.markers" | jq -s .)" '.read_markers = $m' "$F/c-block-p1.json" | jq "${1:-.}" > "$E.json"; }   # [<jq change>]
+evc() { bash "$R" check "$E.json" "$E.ids" --markers "$E.in.markers" >"$W/ev.log" 2>&1; }
+evq() { evo ".blocking_findings[0].evidence = $(jq -cn --arg s "$1" --arg q "$2" '{source: $s, quote: $q}')"; evc; }   # <source> <quote>
+evo; evc; expect "a blocking finding with its place and its quote" 0 $?
+for l in '"src/a.cs:12"' '"src/a.cs:12-14"' '"input:3"'; do evo ".blocking_findings[0].location = $l"; evc; expect "location $l" 0 $?; done
+for l in null '""' '"Plan, step 1"' '"src/a.cs"' '"src/a.cs:0"' '"line 12"'; do evo ".blocking_findings[0].location = $l"; evc; expect "location $l is not exact" 5 $?; done
+evo 'del(.blocking_findings[0].evidence)'; evc; expect "a blocking finding without a quote" 5 $?
+evo '.blocking_findings[0].evidence |= del(.source)'; evc; expect "a quote without its source" 5 $?
+evo '.non_blocking_findings = [{title: "t", detail: "d", location: null, basis: {kind: "convention", reference: "r"}, recommendation: "x"}]'; evc; expect "a non-blocking finding may still have no place" 0 $?
+
+# 118. the quote is looked for where the finding says, white space apart; the report names each finding
+found() { ok "$1" 'grep "^evidence: finding 1 " "$W/ev.log" | grep -qF "quote found in"'; }
+absent() { ok "$1" 'grep "^evidence: finding 1 " "$W/ev.log" | grep -F "Done when item 2 has no step" | grep -qF -- "'"$2"'"'; }   # <name> <what it says>
+evq input "plan line 12
+   plan	line 13"; expect "a quote in the input, wrapped otherwise" 0 $?; found "  found"
+evq input "plan line 200 plan line 201"; found "a quote across a read marker is found"
+# a reviewer cannot always count its input's lines: the report gives the line where the quote starts
+n="$(grep -nx "plan line 200" "$E.in" | cut -d: -f1)"; ok "  and the line where it starts is given" 'grep "^evidence: finding 1 " "$W/ev.log" | grep -qF "quote found in the input, line $n"'
+evq input "line 240 plan line 241"; n="$(grep -nx "plan line 240" "$E.in" | cut -d: -f1)"; ok "  after a read marker too, in the input as it was given" 'grep "^evidence: finding 1 " "$W/ev.log" | grep -qF "line $n"'
+evq input "plan line 999 plan line 1000"; expect "a quote that is not in the input is no refusal" 0 $?; absent "  named beside its finding" "quote NOT FOUND in the input"
+ok "  the count says it" 'grep -qxF "evidence: 1 blocking finding(s), 1 without a quote that was found" "$W/ev.log"'
+bash "$R" decide plan 1 "$E.json" "$F/approve.json" >"$W/ev-dec1" 2>&1; evo; bash "$R" decide plan 1 "$E.json" "$F/approve.json" >"$W/ev-dec2" 2>&1
+ok "  and changes no decision" 'grep -qx "decide: revise" "$W/ev-dec1" && cmp -s "$W/ev-dec1" "$W/ev-dec2"'
+evq README.md "Merging stays human. Each product repository keeps"; found "a quote in a file of the work tree"
+evq ./README.md:5 "Merging stays human. Each product repository keeps"; found "  its path given with ./ and a line"
+evq README.md "plan line 12 plan line 13"; absent "a quote of the input is not in that file" "quote NOT FOUND in README.md"
+evq no/such/file.cs "plan line 12 plan line 13"; expect "a source that does not exist is no refusal" 0 $?; absent "  named" "no such file of the work tree"
+evq "../$(basename "$W")/clean.in" "plan line 12 plan line 13"; absent "a source outside the work tree is not read" "no such file of the work tree"
+ig="$REPO/.env.review-fixture"
+if [ -e "$ig" ]; then echo "FAIL fixture path already exists, left untouched: $ig"; fail=$((fail+1)); else
+  made_fixtures=1; echo "a value that only an ignored file holds" > "$ig"
+  evq .env.review-fixture "a value that only an ignored file holds"; absent "a file that git ignores is not read" "no such file of the work tree"
+  ln -s .env.review-fixture "$REPO/review-link-fixture.tmp"
+  evq review-link-fixture.tmp "a value that only an ignored file holds"; absent "  nor through a link" "no such file of the work tree"
+  rm -f "$ig" "$REPO/review-link-fixture.tmp"; made_fixtures=0
+fi
+# 119. a quote that proves nothing: empty, too short, trivial, too long. It is reported, never refused
+evq input ""; expect "an empty quote is no refusal" 0 $?; absent "  proves nothing" "proves nothing: it is empty"
+evq input "plan line 1"; absent "a short quote proves nothing" "proves nothing: under 15 characters"
+evq input "---------- {} ---------- (); ----------"; absent "a trivial quote proves nothing" "proves nothing: under 10 letters or digits"
+evq input "$(seq -f 'plan line %g' 100)"; absent "an over-long quote proves nothing" "proves nothing: over 600 characters"
+evq input "$(head -1 "$E.in.markers")"; absent "a read marker is not a quote" "quote NOT FOUND in the input"
+ok "the schema gives the reviewers the same bounds" \
+  'jq -r ".\"\$defs\".evidence.properties.quote.description" "$HERE/review-output.schema.json" | grep -F "15 to 600 characters" | grep -qF "10 letters or digits"'
+# 120. a secret-shaped value is never printed, whether in the quote or in the title
+evq input "GH_TOKEN=$tok"; expect "a secret-shaped quote" 0 $?; absent "  its shape is named" "github-token shape"
+ok "  and it is not printed" '! grep -qF "$tok" "$W/ev.log"'
+evo ".blocking_findings[0].title = \"leak $tok\""; evc; ok "a secret-shaped title is not printed" 'grep -q "^evidence: finding 1 " "$W/ev.log" && ! grep -qF "$tok" "$W/ev.log"'
+# 121. Codex's call reports its quotes too, and refuses the earlier form even when its input was not marked
+C="$W/ev/plan-c1-codex"; review_input "$C"; jq '.blocking_findings[0].evidence.quote = "words that nobody wrote"' "$F/c-block-p1.json" > "$F/ev-codex.json"
+answer ev-codex.json; cdx "$C"; expect "codex: a quote that is not found is no refusal" 0 $?
+ok "codex: it is named" 'grep "^evidence: finding 1 " "$W/rep.log" | grep -qF "quote NOT FOUND in the input"'
+earlier() { jq '.blocking_findings[] |= (del(.evidence) | .location = null)' "$1"; }
+earlier "$F/c-block-p1.json" > "$F/ev-earlier.json"
+C="$W/ev/unmarked"; answer ev-earlier.json; jq '.read_markers = []' "$W/answer.json" > "$W/a.tmp" && mv "$W/a.tmp" "$W/answer.json"
+PATH="$W/bin:$PATH" bash "$R" codex "$W/clean.in" "$C.json" "$C" >"$W/rep.log" 2>&1; expect "codex: the earlier form is refused, its input unmarked" 5 $?
+# 122. an output that an earlier version saved: read as it is, and never taken for a call's
+earlier "$F/c-block-p1.json" > "$F/ev-saved.json"
+bash "$R" check "$F/ev-saved.json" >"$W/ev.log" 2>&1; expect "a saved output of an earlier version, without markers" 0 $?
+ok "  check says that it is one" 'grep -qF "form of a version before 1.10.0" "$W/ev.log"'
+jq '.blocking_findings[0].location = null' "$F/c-block-p1.json" > "$F/ev-mixed.json"
+bash "$R" check "$F/ev-mixed.json" >"$W/ev.log" 2>&1; expect "  one that has the quote has the whole new form" 5 $?
+jq 'del(.blocking_findings[0].priority)' "$F/ev-saved.json" > "$F/ev-nopri.json"
+bash "$R" check "$F/ev-nopri.json" >"$W/ev.log" 2>&1; expect "  and the rest of the form still holds" 5 $?
+evo 'del(.blocking_findings[0].evidence) | .blocking_findings[0].location = null'; evc; expect "  with the markers of a call, it is refused" 5 $?
+bash "$R" ids C "$F/ev-saved.json" >"$W/ev.log" 2>&1; ok "ids reads a saved output" 'grep -q "^C1" "$W/ev.log"'
+rm -f "$W/ev.ids"; bash "$R" idsfile "$W/ev.ids" C --previous "$F/ev-saved.json" >/dev/null 2>&1; ok "idsfile too" 'grep -q "^C1" "$W/ev.ids"'
+dec saved-output revise plan 1 "$F/ev-saved.json" "$F/approve.json"
+bash "$R" obligations --carry "$F/ev-saved.json" >"$W/ev.log" 2>&1; ok "obligations --carry too" '[ "$(jq length "$W/ev.log")" = 1 ]'
+
+# 123. Codex fails while the subagent's output is there: that output is kept, passes, and serves the decision
+# once the same Codex call is made again (exits 6, 7 and 8)
+for x in 6 7 8; do
+  A="$W/keep-$x/diff-c1-claude"; C="$W/keep-$x/diff-c1-codex"; review_input "$A"; review_input "$C"; cp "$C.in" "$W/first.in"
+  says "$A" valid-approve.json; cp "$A.json" "$W/kept.json"; answer valid-approve.json
+  case "$x" in
+    6) touch "$W/rep-fails"; cdx "$C"; r=$?; rm "$W/rep-fails" ;;
+    7) (PATH="$W/nopnpm:$PATH"; PATH="$W/bin:$PATH" bash "$R" codex "$C.in" "$C.json" "$C" "$C.ids") >"$W/rep.log" 2>&1; r=$? ;;
+    8) mv "$W/bin/codex" "$W/codex.kept"; printf '#!/usr/bin/env bash\ncase "$1" in --version|login) echo ok;; *) sleep 30;; esac\n' > "$W/bin/codex"; chmod +x "$W/bin/codex"
+       AGENT_PROFILE="$W/bounds-short.json" cdx "$C"; r=$?; mv "$W/codex.kept" "$W/bin/codex" ;;
+  esac
+  expect "Codex fails with $x beside a finished subagent" "$x" "$r"
+  ok "  the subagent's output is as it was" 'cmp -s "$A.json" "$W/kept.json"'
+  if [ "$x" = 7 ]; then bash "$R" check "$C.json" "$C.ids" --markers "$C.in.markers" >"$W/rep.log" 2>&1; else cdx "$C"; fi; expect "  the refused call goes on" 0 $?
+  bash "$R" check "$A.json" "$A.ids" --markers "$A.in.markers" >"$W/rep.log" 2>&1; expect "  the subagent's output still passes" 0 $?
+  dec "after-exit-$x" continue diff 1 "$A.json" "$C.json"
+done
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

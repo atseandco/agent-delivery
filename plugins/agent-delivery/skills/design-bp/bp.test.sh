@@ -359,6 +359,11 @@ B calls "$R"; expect "calls, with the repeats" 0 $?
 ok "calls: both calls of each reviewer, each with its tokens" \
   '[ "$(grep -c "^| review 1, Codex | stub-model | high | 12345 |" "$W/log")" = 2 ] && grep -qF "| review 1, Claude | m1 | not read | 500 | 5 |" "$W/log" && grep -qF "| review 1, Claude | m1 | not read | 600 | 6 |" "$W/log"'
 ok "calls: the refused ones are named, and still one cycle" '[ "$(grep -cE "^\| review 1, .*refused" "$W/log")" = 2 ] && grep -qF "Review cycles: 1 of at most 2, plus one repeat" "$W/log"'
+# The guards refuse bp.sh while the other reviewer runs, so the refused call may be recorded after its repeat (issue #10)
+rm -f "$C.refused.call.json" "$C.call.json"; B ran "$R" 1 --refused --model m1 --tokens 700 --seconds 7; expect "ran --refused, after the repeat" 0 $?
+B ran "$R" 1 --model m1 --tokens 800 --seconds 8; B calls "$R"
+ok "calls: each on its own line" 'grep -F "| 700 | 7 | refused, asked once more |" "$W/log" | grep -qF "review 1, Claude" && grep -qF "| 800 | 8 | returned |" "$W/log"'
+mv "$C.refused.json" "$C.x"; B ran "$R" 1 --refused --tokens 1; expect "ran --refused without a refused output" 12 $?; mv "$C.x" "$C.refused.json"
 jq -n "$finding | .read_markers = [\"@MARKERS\"]" | jq --argjson m "$(jq -R . "$C.in.markers" | jq -s .)" '.read_markers = $m' > "$C.json"
 printf '### C1\nAdded a refusal.\n' > "$W/changes.md"
 B review 7 "$R" 2 "$C.json" "$R/documents-c1-codex.json" "$W/changes.md"; expect "documents: the second cycle reads the accepted outputs" 0 $?

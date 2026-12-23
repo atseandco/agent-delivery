@@ -141,5 +141,41 @@ jq -n --arg t "$s10" '[{body: "Run stopped: setup\n\n- Value: -", created_at: $t
 rr0 session-end <<<'{"session_id":"s10","reason":"other"}'; expect "setup stop: session-end" 0 $?
 ok "setup stop: recorded with its reason" 'head -1 "$G/posts/$n.md" | grep -qE "^Run record: stopped \(setup\) on #277"'
 
+# 14. What each review cost (issue #10): Codex's model, effort and seconds; the subagent's step, cycle and
+#     seconds, from the hooks as hooks.json runs them, each repeat an entry of its own
+fired() { # <event> <json>: runs each run-record.sh command that hooks.json gives this event, its matcher included
+  local a; while IFS= read -r a; do rr "$a" <<<"$2"; done < <(jq -r --arg e "$1" --argjson i "$2" '.hooks[$e][]
+    | select((.matcher // "*") as $m | $m == "*" or (($i.tool_name // $i.agent_type) as $v | $v | test("^(" + $m + ")$")))
+    | .hooks[].command | select(contains("run-record.sh")) | sub(".*run-record.sh\" *"; "")' "$PLUG/hooks/hooks.json"); }
+ev() { jq -cn --arg e "$1" --arg s "$2" --arg a "$3" --arg t "${5:-agent-delivery:reviewer}" --arg f "${4:-}" \
+  '{session_id: $s, hook_event_name: $e, agent_id: $a, agent_type: $t} + (if $e == "PreToolUse" then {tool_name: "Read", tool_input: {file_path: $f}} else {} end)'; }
+rstart() { fired SubagentStart "$(ev SubagentStart "$@")"; }; rread() { fired PreToolUse "$(ev PreToolUse "$@")"; }; rstop() { fired SubagentStop "$(ev SubagentStop "$@")"; }
+last_record() { sed -n '/^```json$/,/^```$/p' "$G/posts/$(( $(ls "$G/posts" | wc -l) - 1 )).md" | sed '1d;$d' > "$j"; }
+echo '[]' > "$G/comments.json"; rm -f "$L"/run-*.json "$L"/*.jsonl
+rstart s11 old; rread s11 old /s/plan-c9-claude.in; rstop s11 old; sleep 1   # before the run
+rr expansion <<<'{"session_id":"s11","command_name":"fix-issue","command_args":"278"}'; se="$(jq -r .started_epoch "$(runfile)")"
+rstart s11 a1; rread s11 a1 /repo/AGENTS.md; rread s11 a1 /s/plan-c1-claude.in; rread s11 a1 /s/diff-c2-claude.in; sleep 2; rstop s11 a1
+rstart s11 a2; rread s11 a2 /s/plan-c1-claude.in; rstop s11 a2                 # the repeat of a refused output
+rstart s11 a3; rread s11 a3 /s/diff-c1-claude.in                              # interrupted: no end
+rstart s11 a4; rstop s11 a4                                                   # it never read an input
+rstart s11 x1 "" Explore; rread s11 x1 /s/plan-c1-claude.in Explore; rstop s11 x1 "" Explore
+rstart s12 b1; rread s12 b1 /s/plan-c7-claude.in; rstop s12 b1                # another session
+printf '{"at_epoch":%s,"step":"plan","cycle":1,"exit":0,"tokens":1200,"model":"m-1","effort":"high","seconds":310}\n{"at_epoch":%s,"step":"plan","cycle":1,"exit":0,"tokens":900,"model":"m-1","effort":"high","seconds":200}\n{"at_epoch":%s,"step":"diff","cycle":1,"exit":0,"tokens":5}\n' "$se" "$se" "$se" > "$L/codex-calls.jsonl"
+rr session-end <<<'{"session_id":"s11","reason":"other"}'; expect "the reviews: session-end" 0 $?; last_record
+ok "Codex: model, effort and seconds, the repeat too" '[ "$(jq -c "[.codex.calls[:2][] | [.step,.cycle,.exit,.tokens,.model,.effort,.seconds]]" "$j")" = "[[\"plan\",1,0,1200,\"m-1\",\"high\",310],[\"plan\",1,0,900,\"m-1\",\"high\",200]]" ]'
+ok "Codex: a line that an earlier version logged gives null, not nothing" '[ "$(jq -c ".codex.calls[2]" "$j")" = "{\"step\":\"diff\",\"cycle\":1,\"exit\":0,\"tokens\":5,\"model\":null,\"effort\":null,\"seconds\":null}" ]'
+ok "the subagent: one entry for each review of this run, no other agent, session or time" '[ "$(jq -c "[.claude_reviews[] | [.step,.cycle]]" "$j")" = "[[\"plan\",1],[\"plan\",1],[\"diff\",1],[null,null]]" ]'
+ok "the subagent: seconds from its start to its end" 'jq -e ".claude_reviews[0].seconds | . >= 2 and . < 30" "$j" >/dev/null'
+ok "the subagent: a review without an end has null seconds" 'jq -e ".claude_reviews[2] | has(\"seconds\") and .seconds == null" "$j" >/dev/null'
+ok "the record's format and the total its reader sums stay" '[ "$(jq -r "[.schema, .codex.total_tokens] | join(\" \")" "$j")" = "run-record/1 2105" ]'
+# a log that cannot be read is null, never an empty list
+echo '[]' > "$G/comments.json"; rr expansion <<<'{"session_id":"s13","command_name":"fix-issue","command_args":"279"}'; echo 'not json' > "$L/claude-reviews.jsonl"
+rr session-end <<<'{"session_id":"s13","reason":"other"}'; last_record; ok "an unreadable log of the reviews: null" 'jq -e "has(\"claude_reviews\") and .claude_reviews == null" "$j" >/dev/null'
+# a record that an earlier version closed and could not post is published as it is
+echo '[]' > "$G/comments.json"; rm -f "$L"/run-*.json "$L"/*.jsonl
+jq -n '{schema: "run-record/1", run_id: "s14-1", issue: 280, workspace: "w", session_id: "s14", status: "closed", started_epoch: 1, started_at: "2026-01-01T00:00:00Z", ended_at: "2026-01-01T00:10:00Z", end_source: "session-end", duration_seconds: 600, attempts_before: 0, attempt_limit: 2, review_cycles: {plan: 1}, codex: {calls: [{step: "plan", cycle: 1, exit: 0, tokens: 7}], total_tokens: 7}, docker: null, claude_cost: null}' > "$L/run-s14-1.json"
+rr publish; expect "a record closed by an earlier version" 0 $?; last_record
+ok "published with what it holds, the rest null" '[ "$(jq -c "[.run_id, .codex.calls[0].tokens, .codex.total_tokens, .claude_reviews]" "$j")" = "[\"s14-1\",7,7,null]" ]'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

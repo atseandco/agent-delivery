@@ -115,7 +115,17 @@ ok "SKILL.md: going on after exit 6, in the same session" 'flat < "$FS" | grep -
 ok "design-bp: the repeat is within its bounds" 'sed -n "1,/^## 1\./p" "$BS" | flat | grep -qE "two review cycles, each one call to each reviewer,? plus one repeat"'
 ok "README: 1.8.0 and what it needs of a product" 'grep -qF "| 1.8.0 |" "$ROOT/README.md" && grep -qF "pr-checks.sh" "$ROOT/README.md"'
 
-ok "plugin.json: 1.9.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.9.0 ]'
+# 12. Both reviewers at the same time, and what they rest on (issue #10)
+cycle() { sed -n "/^### One cycle/,/^### The ledger/p" "$FS" | flat; }
+ok "SKILL.md: both inputs first, then both reviewers together, and the cycle waits for both" 'cycle | grep -F "both inputs are built, marked and scanned" | grep -F "start together" | grep -qF "waits for both"'
+ok "SKILL.md: a failure of one does not lose the other" 'cycle | grep -F "is kept" | grep -qF "not asked again"'
+ok "SKILL.md: a repeat does not wait for the other reviewer" 'cycle | grep -qF "does not wait for the other reviewer"'
+ok "SKILL.md: a quote that is not found goes to the ledger and to the pull request" 'sed -n "/^### The ledger/,/^### Deciding/p" "$FS" | grep -qF "\`evidence:\`" && section 10 11 | grep -qF "\`evidence:\`" && section 9 10 | grep -qF "\`evidence:\`"'
+ok "design-bp: the subagent is recorded once both reviewers have ended" 'part "### Review" "### Whenever" | flat | grep -F "once both reviewers have ended" | grep -qF -- "--refused"'
+ok "agent: reviewer is told of the place and the quote" 'flat < "$PLUG/agents/reviewer.md" | grep -F "\`evidence\`" | grep -F "\`location\`" | grep -qF "input:<line>"'
+ok "README: 1.10.0 and what it needs of a product" 'grep -qF "| 1.10.0 |" "$ROOT/README.md"'
+
+ok "plugin.json: 1.10.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.10.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
