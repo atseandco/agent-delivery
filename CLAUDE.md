@@ -58,6 +58,7 @@ bash plugins/agent-delivery/skills/fix-issue/profile.test.sh
 bash plugins/agent-delivery/skills/fix-issue/protected-paths.test.sh
 bash plugins/agent-delivery/skills/fix-issue/review.test.sh      # needs pnpm and the npm registry
 bash plugins/agent-delivery/skills/fix-issue/run-plan.test.sh
+bash plugins/agent-delivery/skills/fix-issue/settle.test.sh      # needs pnpm and the npm registry
 bash plugins/agent-delivery/skills/fix-issue/verified-diff.test.sh
 bash ci/check-review-schema.test.sh
 bash ci/check-review-schema.sh

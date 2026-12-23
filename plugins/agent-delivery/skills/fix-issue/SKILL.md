@@ -128,14 +128,16 @@ files to touch, the order of work, the tests, and the decisions in the decisions
 
 Then run the agreement review (below) on the plan, against the issue and the decisions
 index. The plan reaches the reviewers through a scratch file outside the repository.
-Create the branch only when the review's decision is `continue`; otherwise stop for the
-maintainer.
+Create the branch only when the review's decision is `continue`, given by `decide` or, after
+its `settle`, by `review.sh settle` (An earlier P1 left open at the plan review, below);
+otherwise stop for the maintainer.
 
 Before creating the branch or stopping, whatever the decision, post the plan on the issue,
 so that a later attempt starts from it. Write to the scratch directory a file with three
 sections, each heading on its own line: `## Plan` (the plan as last given to the
 reviewers), `## Obligations` (the
 content of `<dir>/obligations.json`, or `none`) and `## Ledger` (the step's ledger, The ledger below).
+When a disagreement is held, a fourth one, `## Question` (An earlier P1 left open at the plan review).
 Then:
 
 ```bash
@@ -262,6 +264,9 @@ is one, the line `Draft for the maintainer's arbitration (ADR-ORG-010 §5): open
 below.` followed by one line per open finding: its identifier, title, evidence, the
 criterion that resolves it and, when its quote was not found, what its `evidence:` line says. Never mark
 it ready for review: that is the maintainer's.
+Then, after the protected-paths line and the draft's lines when they exist, and before the first heading, one line per disagreement
+carried from step 2: the `pull request:` line that `review.sh settle` printed for it, without that prefix, its last words
+replaced by what step 7 found on that obligation, in one sentence: the evidence, or that it is left open.
 Its title is the commit subject. Its body follows `.github/pull_request_template.md`;
 "Verification" states only what was run or observed in this session, and carries the
 report of step 10, so that the maintainer reviews without re-running anything; "To weigh before
@@ -275,7 +280,7 @@ tick once they have read the full diff; "Closing" ends with `Closes #$ARGUMENTS`
 - how to go back, when reverting the commit is not enough (data, a published version, a setting);
 - what only the maintainer can do or observe.
 
-Leave out a point that has nothing to say, and write `Nothing.` when none has. Details stay in
+It repeats none of the lines on disagreements at the top of the body. Leave out a point that has nothing to say, and write `Nothing.` when none has. Details stay in
 "Verification". When the product's template has no `## To weigh before merging`, write it all the
 same, as `### To weigh before merging`, the last part of "Summary", or before the template's first
 heading when it has no "Summary" either: a template that lacks it never stops a run.
@@ -320,6 +325,7 @@ Report, in the pull request body and in the conversation:
 - the verification output;
 - each reviewer's verdict in each cycle of steps 2 and 7, whether a first cycle blocked,
   and the `decide` line of each cycle;
+- when step 2 settled a point: each targeted check and its answer, and what `review.sh settle` printed;
 - the verification obligations of step 2, and the evidence step 7 found for each;
 - the `Run plan:` comment step 2 started from, if any, and the one it posted;
 - every finding of the three reviews (the `reviewer` subagent, `/code-review`, the
@@ -407,7 +413,8 @@ if any other refusal is wrong, stop and say so.
 
 A step that needs approval advances without the maintainer on the decision of the
 agreement rule, within two cycles (ADR-ORG-010; ADR-ORG-011 for the diff review's second
-cycle; ADR-ORG-012 for the plan review's second cycle and for escalated findings). What makes a finding blocking, its
+cycle; ADR-ORG-012 for the plan review's second cycle and for escalated findings; ADR-ORG-017
+section 4 for an earlier P1 left open at the plan review). What makes a finding blocking, its
 priority and its disposition are defined there and in `AGENTS.md`; the output contract is
 `${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review-output.schema.json`; `review.sh decide` gives the
 decision of each cycle.
@@ -418,7 +425,7 @@ The reviewers:
   `Glob` and `Grep`);
 - the second reviewer, Codex, run only through `review.sh codex`.
 
-`review.sh` (next to this file) holds the mechanical checks, and `review.test.sh` tests
+`review.sh` (next to this file) holds the mechanical checks, and `review.test.sh` and `settle.test.sh` test
 them.
 
 ### Scratch directory
@@ -628,7 +635,8 @@ revised once, and goes back to each reviewer under its own. For each record its 
 priority, basis, the author's change and its resolution per cycle. Record the obligations
 of step 2 under their identifiers (`<dir>/obligations.json`), every non-blocking finding and what
 was done with it, each refused output with the check's error, the `evidence:` line of each blocking
-finding, and each cycle's `decide` output.
+finding, each cycle's `decide` output, and, for a point settled at the plan review, both positions, the
+author's answers and what `settle` printed.
 
 ### Deciding
 
@@ -673,15 +681,80 @@ without them, any unresolved identifier stops.
 - `draft` (step 7, second cycle only): a P1 is left open, new, earlier or an obligation,
   with no P0, regression or invalid output (ADR-ORG-011). Go on to step 8, and open the
   pull request as a draft listing the open findings (step 9).
+- `settle` (step 2, second cycle only): nothing stops but the earlier P1s on the `open:` lines. Go on
+  with the next section; the `carried:` lines are read as after `continue`.
 - `stop`: stop for the maintainer. An escalated finding stops the plan review and the diff
   review at either cycle, with its reason (ADR-ORG-012).
 - A blocking finding the author disputes: a disagreement, stop for the maintainer,
-  whatever the decision. The author never dismisses a blocking finding, never changes a
+  whatever the decision. One exception, at the plan review: a P1 that the author disputes at the first cycle, whose decision
+  is `revise`, goes to the second cycle with the author's evidence, which the reviewer can check, in place of what
+  the author changed; left unresolved there, it is settled in the next section. The author never dismisses a blocking finding, never changes a
   priority, a disposition or a resolution, and never edits an output.
 
 A blocking finding or an obligation is resolved only when a reviewer's `resolutions`
 says so with its evidence: the finding's own reviewer for a finding, both reviewers for
 an obligation, each in the first cycle or, if not then, in the second.
+
+### An earlier P1 left open at the plan review
+
+Step 2 of this skill only (ADR-ORG-017 section 4). The diff review, the issue breakdown review and the review of business
+documents keep their rules (ADR-ORG-010, ADR-ORG-011): `decide` never answers `settle` there, there is no targeted check,
+and what stops there still stops. It is no third cycle, and no model arbitrates: never ask a reviewer whether a
+choice is local or reversible.
+
+1. For each `open:` point, choose one of two:
+   - `revise` the plan to the finding's own criterion. If that criterion breaks an active decision, do not: stop with
+     reason `decision`, naming both the criterion and the decision;
+   - `dispute` it, with evidence that the reviewer can check. It gets no targeted check.
+
+   Revise the plan for the `carried:` points too. Then write `<dir>/plan-points.json`, an array with one object per open point:
+
+   ```json
+   {"id": "X1", "choice": "revise", "change": "what the plan now says, and where",
+    "reviewer_says": "their position, in one sentence.", "author_says": "yours, in one sentence.",
+    "files": ["path/from/the/root.ext"],
+    "revert_is_enough": true, "revert_because": "why nothing is left behind",
+    "reused_elsewhere": false, "reuse_because": "where you looked"}
+   ```
+
+   A disputed point has `"choice": "dispute"` and `evidence` in place of `change`. `files` names every file the choice touches,
+   whichever position prevails. `revert_is_enough` is true when reverting the commit undoes the choice, with no data,
+   published version or external setting left behind. `reused_elsewhere` is false when no other issue, contract or decision
+   record will reuse it. These answers are yours, and serve only if the point ends as a disagreement: when in doubt, write the
+   answer that holds it.
+2. For each reviewer with a revised point, build the input of its one targeted check, with the issue as the cycles gave it (the
+   maintainer's direction included) and the revised plan, each in a file:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh targeted <dir> <claude|codex> <issue file> <plan file> <dir>/plan-points.json
+   ```
+
+   It writes `<dir>/plan-targeted-<reviewer>.in`, scanned and marked, and its `.ids`: the points of that reviewer revised for, no other. `10`
+   names a finding identifier to take out of the plan or of `change`; `12`: that reviewer had its check, and there is no second one. Then
+   make the call as in One cycle, items 2 to 4, with `plan-targeted` in place of `<step>-c<n>` in every file name: the two start
+   together when both reviewers have one, and a refused output is asked for once more. A reviewer without a revised point is not called.
+3. Once each call has ended, or at once when every point is disputed:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh settle <dir> <dir>/plan-points.json
+   ```
+
+   It reads the outputs and your answers, and refuses as neither local nor reversible a point with an answer missing, or with a protected path. `5`: a
+   refused output has not been asked for once more. Write an answer that was forgotten and run it again; never change one to get past it.
+   - `settle: continue`: the step goes on. What is left is in `<dir>/plan-settled.json`: each disagreement, with the reviewer's own criterion,
+     and what a targeted check raised. Revise the plan for its `carried:` lines, which no one reviews again. Write the obligations with
+     the outputs of both cycles that passed `check`, never a targeted one, and `--design` as above:
+
+     ```bash
+     ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh obligations <outputs...> --carry <dir>/plan-c2-claude.json <dir>/plan-c2-codex.json --settled <dir>/plan-settled.json --out <dir>/obligations.json
+     ```
+
+     Step 7 verifies them like the others, and your change meets the criterion of a disagreement whatever your position was.
+   - `settle: stop`: stop for the maintainer with reason `review`. When a point is `held:`, the file of the `Run plan:`
+     comment has the section `## Question`: for each held point, both positions and why it is held; then one question to
+     the maintainer, its options, the consequences of each, and your recommendation.
+
+### Stopping
 
 To stop for the maintainer: state the reason, the ledger and the scratch directory,
 declare the stop on the issue (Bounds of a run), and wait.

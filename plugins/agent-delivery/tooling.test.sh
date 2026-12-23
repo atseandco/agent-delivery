@@ -125,7 +125,18 @@ ok "design-bp: the subagent is recorded once both reviewers have ended" 'part "#
 ok "agent: reviewer is told of the place and the quote" 'flat < "$PLUG/agents/reviewer.md" | grep -F "\`evidence\`" | grep -F "\`location\`" | grep -qF "input:<line>"'
 ok "README: 1.10.0 and what it needs of a product" 'grep -qF "| 1.10.0 |" "$ROOT/README.md"'
 
-ok "plugin.json: 1.10.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.10.0 ]'
+# 13. An earlier P1 left open at the plan review (issue #25)
+open_p1() { sed -n "/^### An earlier P1 left open at the plan review/,/^### /p" "$FS" | flat; }
+deciding() { sed -n "/^### Deciding/,/^### /p" "$FS" | flat; }
+ok "SKILL.md: settle is step 2's alone, said in the section that other skills apply" 'open_p1 | grep -F "Step 2 of this skill only" | grep -F "diff review" | grep -F "issue breakdown" | grep -qF "business documents"'
+ok "SKILL.md: an earlier P1 is settled by the scripts" 'deciding | grep -qF "\`settle\`" && open_p1 | grep -F "review.sh targeted" | grep -F "review.sh settle" | grep -qF -- "--settled"'
+ok "SKILL.md: a P1 disputed at the plan's first cycle goes to the second" 'deciding | grep -qF "goes to the second cycle with the author'"'"'s evidence"'
+ok "SKILL.md: a held point gives one question, its options and a recommendation" 'open_p1 | grep -F "## Question" | grep -F "both positions" | grep -F "options" | grep -qF "recommendation"'
+ok "SKILL.md: step 9 says a disagreement first" 'section 9 10 | flat | grep -F "one line per disagreement" | grep -qF "repeats none"'
+ok "design-bp: applies decide diff, which settles nothing" 'grep -qF "decide diff" "$BS"'
+ok "README: 1.11.0 and what it needs of a product" 'grep -qF "| 1.11.0 |" "$ROOT/README.md"'
+
+ok "plugin.json: 1.11.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.11.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
