@@ -19,7 +19,7 @@ In `plugins/agent-delivery/`:
 
 | Path | Content |
 | --- | --- |
-| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`) and run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`). |
+| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`) and report the checks of the pull request (`pr-checks.sh`). |
 | `skills/design/` | The skill `/agent-delivery:design <issue or brief file> [local\|structural]`: Claude and Codex design one decision together, before any plan. See [Design a decision](#design-a-decision). Its script, `design.sh`, builds what each designer is given, refuses what they may not answer, computes the version they sign, the outcome of each choice and the record; its three `*.schema.json` are the forms of an answer, a proposal and a verdict. |
 | `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `split.sh`, with `split.jq` and the three `split*.schema.json`, holds the split of a feature by two models, its record and its issues; `check.sh` checks the documents and their trace without a model; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
@@ -55,6 +55,22 @@ agent-delivery-review scan <input>
 each one is named `agent-delivery-*`. The `gh` of `identity/bin/` is not one of them; it is put first
 on `PATH` by `identity/claude-agent.sh` when the session is launched. claude.ai and Cowork do not install a plugin that has a
 top-level `bin/`.
+
+## A refused output, and what follows the pull request
+
+When a reviewer's output fails its checks, `review.sh repeat` asks for it once more, in the same cycle: the same input, the
+check's error, new read markers. The refused output stays beside the accepted one, as `<call>.refused.json`. Refused twice, it
+is one blocking finding, as before
+([ADR-ORG-017](https://github.com/michaelatsey/saas-btp/tree/main/.claude-context/context/decisions), section 5).
+
+Once its pull request is open, a `fix-issue` run waits for the checks in the background, at most 30 minutes, and reports each
+failed one with its annotations in the conversation. It corrects nothing, and declares no stop any more. The App has
+no permission on [checks](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps), and its token
+is refused with one more than its list (`identity/README.md`): do not add it. A public repository's checks are read without it;
+where GitHub refuses, the run says so in one line. Commit statuses are not read.
+
+A stop `reviewer-unavailable` leaves the change uncommitted in the work tree. Its comment says what to repair, and until when
+the same session can go on from the refused call: `minutes_per_run` after that session started.
 
 ## Design a decision
 
@@ -243,6 +259,7 @@ fixes the repository.
 | The headings `## Verification`, `## Review` and `## Closing` in the pull request template | 1.5.0 |
 | For `design-bp` only: the profile's key `business_process`. `profile.sh files` does not ask for it | 1.6.0 |
 | For `design-bp` only: an agent's token that may open issues, and set their labels, type, parent and dependencies; `issues.labels` that allows the labels which the issues convention gives to a Business Process. What is refused is named, and does not stop a run | 1.7.0 |
+| Nothing new. The App's permissions stay as they are: where they do not let the run read a pull request's checks, it says so and goes on. A skill of the product that applies the "Agreement review" section gets the repeat with it, and finds files named `<call>.refused.*` beside the usual ones | 1.8.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`

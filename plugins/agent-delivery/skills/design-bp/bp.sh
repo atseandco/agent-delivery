@@ -39,7 +39,7 @@
 #   bp.sh review    <issue> <dir> 1            writes both reviewers' inputs for a cycle
 #   bp.sh review    <issue> <dir> 2 <claude.json|invalid> <codex.json|invalid> <changes.md>
 #   bp.sh ran       <dir> <cycle> [--model <id>] [--tokens <n>] [--seconds <n>]   the reviewer
-#                                              subagent's cost, as Claude Code reported it
+#                                              subagent's cost, as Claude Code reported it, before a repeat of its call
 #   bp.sh push      <issue> <dir> [--unfinished]   pushes the branch, and prints the first line of
 #                                              the pull request's body
 #   bp.sh revised   <issue> <dir> <reply.md>   answers on the pull request, and marks as taken the
@@ -54,7 +54,7 @@
 # request that no "BP revision" comment took; done, both documents are validated on origin/main.
 #
 # Bounds: a split, three calls to each model, plus one repeat of a refused output for each call; explore, two calls, plus one repeat of a refused output for each; write, two review cycles;
-# revise, one. Two series of at most eight questions each.
+# revise, one; a cycle, one call to each reviewer, plus one repeat of a refused output for each (review.sh repeat). Two series of at most eight questions each.
 #
 # <dir> is outside the repository and belongs to one run: nothing in it is a state that the next run
 # needs. issues.json: {issues: [{process: <n>, title, body, labels: [...], type: null|text, parent:
@@ -710,15 +710,16 @@ cmd_calls() { # <dir>
   for c in 1 2; do
     [ ! -e "$D/documents-c$c-claude.in" ] || n=$c
     for who in Claude Codex; do
-      f="$D/documents-c$c-${who,,}.call.json"; [ -f "$f" ] || continue
-      jq -r --arg w "$who" --arg c "$c" 'def n: if . == null then "not read" else tostring end;
-        "| review \($c), \($w) | \(.model | n) | \(.effort | n) | \(.tokens | n) | \(.seconds | n) | \(if (.exit // 0) == 0 then "returned" else "exit \(.exit)" end) |"' "$f"
+      for f in "$D/documents-c$c-${who,,}".{refused.call,call}.json; do [ -f "$f" ] || continue
+      jq -r --arg w "$who" --arg c "$c" --arg f "$f" 'def n: if . == null then "not read" else tostring end;
+        "| review \($c), \($w) | \(.model | n) | \(.effort | n) | \(.tokens | n) | \(.seconds | n) | \(if ($f | endswith(".refused.call.json")) then "refused, asked once more" elif (.exit // 0) == 0 then "returned" else "exit \(.exit)" end) |"' "$f"
+      done
     done
   done
   [ ! -f "$D/view.json" ] || [ "$(v .mode)" != revise ] || max=1
   echo
   [ ! -f "$D/split-state.json" ] || (STATE=split-state.json; echo "Split: $(made claude) call(s) to Claude and $(made codex) to Codex, of at most $SPLIT_MAX each, plus one repeat of a refused output each.")
-  echo "Explorations: $([ -f "$D/state.json" ] && count || echo 0) of at most 2, plus one repeat of a refused output each. Review cycles: $n of at most $max."
+  echo "Explorations: $([ -f "$D/state.json" ] && count || echo 0) of at most 2, plus one repeat of a refused output each. Review cycles: $n of at most $max, plus one repeat of a refused output for each call."
 }
 
 # ---- the push -------------------------------------------------------------------------------------------

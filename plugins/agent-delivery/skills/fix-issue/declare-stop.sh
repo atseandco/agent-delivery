@@ -29,6 +29,10 @@
 #   - Done: <done>
 #   - Stopped at: <UTC time>
 #
+# With reviewer-unavailable only, a line "- To go on: ..." before the last one (issue #23): whether the
+# change is uncommitted in the work tree, that what Done names is to be repaired, and that the same
+# session then goes on from the refused call, until its duration bound when that can be read.
+#
 # Its first line alone identifies it; every stop except "attempts",
 # "reviewer-unavailable" and "setup" counts as an attempt, and "main-moved" only beyond
 # main_moved_free_stops_per_issue (attempts.sh).
@@ -48,6 +52,19 @@ body="$(mktemp)"
 trap 'rm -f "$body"' EXIT
 printf 'Run stopped: %s\n\n- Value: %s\n- Limit: %s\n- Done: %s\n- Stopped at: %s\n' \
   "$reason" "$value" "$limit" "$done_text" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$body"
+if [ "$reason" = reviewer-unavailable ]; then
+  root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; until=""; tree=""
+  start="$(cat "$root/.claude/logs/runs/${CLAUDE_CODE_SESSION_ID:-none}.start" 2>/dev/null || true)"
+  limit_s="$(jq -r '.run_bounds.minutes_per_run | select(type == "number" and . > 0) * 60 | floor' "${AGENT_PROFILE:-$root/.claude/agent-profile.json}" 2>/dev/null || true)"
+  if [[ "$start" =~ ^[0-9]+$ ]] && [[ "$limit_s" =~ ^[0-9]+$ ]]; then
+    until=" It can until $(date -u -d "@$((start + limit_s))" +%Y-%m-%dT%H:%MZ), when it reaches its duration bound."
+  fi
+  if [ -n "$(git -C "$root" status --porcelain 2>/dev/null || true)" ]; then
+    tree="the change is uncommitted in the work tree of $(basename "$root"): leave it there. "
+  fi
+  go="${tree}repair what Done names, then ask the same session to go on from the refused call.$until"
+  LINE="- To go on: ${go}" awk '/^- Stopped at: / { print ENVIRON["LINE"] } { print }' "$body" > "$body.new" && mv "$body.new" "$body"
+fi
 
 url="$(gh api "repos/{owner}/{repo}/issues/$issue/comments" -F "body=@$body" --jq '.html_url')" \
   || die "could not post the stop on issue #$issue"

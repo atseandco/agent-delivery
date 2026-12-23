@@ -66,6 +66,9 @@ jobs:
       - name: Design checks of an issue
         run: bash plugins/agent-delivery/skills/fix-issue/design-checks.test.sh
 
+      - name: Checks of a pull request
+        run: bash plugins/agent-delivery/skills/fix-issue/pr-checks.test.sh
+
       - name: Repository profile
         run: bash plugins/agent-delivery/skills/fix-issue/profile.test.sh
 

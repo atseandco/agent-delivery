@@ -993,7 +993,7 @@ out_() { # <file> <verdict> <obligations: [[title, criterion]]> <resolutions> <n
   jq -n --arg v "$2" --argjson o "$3" --argjson r "$4" --argjson b "$5" --arg nic "$nic" '{verdict: $v, summary: $nic, blocking_findings: [],
     verification_obligations: [$o[] | {title: .[0], detail: $nic, location: null, basis: {kind: "requirement", reference: $nic}, priority: "P1", criterion: .[1]}],
     resolutions: [$r[] | {finding_id: .[0], status: .[1], evidence: $nic}],
-    non_blocking_findings: [$b[] | {title: ., detail: $nic, location: null, basis: {kind: "convention", reference: $nic}}], read_markers: []}' > "$F/$1"; }
+    non_blocking_findings: [$b[] | {title: ., detail: $nic, location: null, basis: {kind: "convention", reference: $nic}, recommendation: $nic}], read_markers: []}' > "$F/$1"; }
 printf 'X1\tP1\tThe notice service excludes recovery delivery and retry.\nX2\tP1\tA scheduler outage can permanently lose a daily volume alert.\n' > "$W/ids-275"
 nb275='["The provider identifier needs a call result carried by CallOutcome","The notice day count'"'"'s place in the lock order","The stop-link hand-off"]'
 out_ r275-claude.json approve '[]' '[["X1","resolved"],["X2","resolved"]]' "$nb275"
