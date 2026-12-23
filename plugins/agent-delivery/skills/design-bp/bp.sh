@@ -24,7 +24,7 @@
 #                                              Whatever its exit code, each of these commands ends with a
 #                                              line "split: ...": what comes next, or the result
 #   bp.sh issues    <issue> <dir> <issues.json>   opens the issue of each other process of the recorded
-#                                              split, once, and names it in the record
+#                                              split, once, or uses the one that exists, and names it in the record
 #   bp.sh next      <issue> <dir>              the process of the recorded split to go on with
 #   bp.sh brief     <issue> <dir> <brief.md>   starts the explorations, after the split; the brief holds exactly the
 #                                              sections "## Triage", "## Touched", "## Drafts and
@@ -59,7 +59,9 @@
 # <dir> is outside the repository and belongs to one run: nothing in it is a state that the next run
 # needs. issues.json: {issues: [{process: <n>, title, body, labels: [...], type: null|text, parent:
 # <issue>|null}]}, one for each process but the one that this issue keeps, after the product's convention;
-# the body quotes the needs of the process and names this issue. A decision file, first series:
+# the body quotes the needs of the process and names this issue; searched: what was looked for among the open issues,
+# not_carried: why none found carries the process. Or {process: <n>, issue: <n>} and nothing else: the open issue
+# that carries it already, which is linked, named, and otherwise left as it is but for one comment. A decision file, first series:
 #   { kind: "new"|"change", bp: "BP-nnn", branch, summary, paths: [...],
 #     applied_together: {situations: [1, 2 ...], corrected: [text]}, every situation of the file, to which
 #                       all the recommended options and the proposed choices were applied together;
@@ -122,24 +124,31 @@ protected() { "$FIX/protected-paths.sh" -; }     # those of stdin that the profi
 status_at_base() { git show "$BASE:$1" 2> /dev/null | awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit } sub(/^status:[ \t]*/, "") { sub(/[ \t\r]+$/, ""); print; exit }'; }
 
 # view <issue>: reads GitHub and origin/main, and prints the view as JSON
+# What is left to do with an issue that the last split of its origin does not name: jq, on .orphan
+ORPHAN='"\(if .contested then "the maintainer contests it, and it is made again there first; then " else "" end)run bp.sh issues on #\(.number) again, which names the issue of each process, or this one is dropped, and closing it is the maintainer'"'"'s"'
 view() {
-  local n="$1" issue comments v branch="" f prot pull=null requests='[]' kept k on_origin=false valid=true held trace=null from parent=null
+  local n="$1" issue comments v branch="" f prot pull=null requests='[]' kept k on_origin=false valid=true held trace=null from own parent=null orphan=null
   fetch
   issue="$(gh api "repos/$REPOSITORY/issues/$n")" || die 2 "cannot read issue #$n"
   comments="$(list "repos/$REPOSITORY/issues/$n/comments?per_page=100")" || exit $?
   v="$(jq --arg agent "$AGENT" --arg maintainer "$MAINT" -f "$HERE/view.jq" <<< "$comments")" \
     || die 2 "the comments of #$n cannot be read: a decision file, a split or a trace was edited"
-  # The issue that this one was opened from, by the split of a feature: only when the record of that
-  # split, which a trusted login posted there, names this one.
-  from="$(jq -r '.body // "" | gsub("\r"; "") | [scan("(?m)^<!-- design-bp: (.*) -->$")[0]] | last // "null" | (fromjson? // null) | .split_from? // empty | tostring | select(test("^[0-9]+$"))' <<< "$issue")"
-  if [ -n "$from" ] && [ "$from" != "$n" ]; then
+  # The issue whose split holds the process that this one carries. A comment names it, on an issue that existed
+  # before (issue #26), or the mark of the issue that the split opened. It counts only when the last record of
+  # that split, which a trusted login posted there, names this one: "parent". When none does, "orphan" is the
+  # one that a trusted login pointed to: this issue is not designed on its own.
+  own="$(jq -r '.body // "" | gsub("\r"; "") | [scan("(?m)^<!-- design-bp: (.*) -->$")[0]] | last // "null" | (fromjson? // null) | .split_from? // empty | tostring | select(test("^[0-9]+$"))' <<< "$issue")"
+  while IFS= read -r from; do
+    [ -n "$from" ] && [ "$from" != "$n" ] || continue
     held="$(list "repos/$REPOSITORY/issues/$from/comments?per_page=100" | jq --arg agent "$AGENT" --arg maintainer "$MAINT" -f "$HERE/view.jq")" || die 2 "cannot read the split of #$from, which #$n comes from"
     if jq -e --argjson n "$n" '.split != null and any(.split.data.processes[]; .issue == $n)' <<< "$held" > /dev/null; then
       parent="$(gh api "repos/$REPOSITORY/issues/$from")" || die 2 "cannot read issue #$from"
       parent="$(jq --argjson s "$(jq .split <<< "$held")" --argjson c "$(jq 'if .contested then .contests[-1] | {url, text} else null end' <<< "$held")" --arg m "$MAINT" '{number, title, body: ((.body // "") | gsub("\r"; "")), trusted: (.user.login == $m), url: $s.url, data: $s.data,
-        contested: $c}' <<< "$parent")"
+        contested: $c}' <<< "$parent")"; orphan=null; break
     fi
-  fi
+    [ "$orphan" = null ] || continue
+    orphan="$(jq --argjson f "$from" --argjson v "$v" --arg a "$AGENT" --argjson i "$issue" 'if .split != null and ($i.user.login == $a or any($v.origins[]; . == $f)) then {number: $f, url: .split.url, contested} else null end' <<< "$held")"
+  done < <(jq -r --arg own "$own" '[.origins[] | tostring] + [$own] | reduce .[] as $o ([]; if index($o) then . else . + [$o] end) | .[]' <<< "$v")
   if jq -e '.bp' <<< "$v" > /dev/null; then
     branch="$(jq -r .bp.branch <<< "$v")"
     while IFS= read -r f; do case "$f" in */process.md|*/acceptance.md) [ "$(status_at_base "$f")" = validated ] || valid=false ;; esac; done < <(jq -r '.bp.paths[]' <<< "$v")
@@ -173,13 +182,14 @@ view() {
     fi
   fi
   jq --argjson issue "$issue" --arg m "$MAINT" --argjson pull "$pull" --argjson requests "$requests" \
-     --argjson prot "${prot:-[]}" --argjson on "$on_origin" --argjson valid "$valid" --argjson current "$trace" --argjson parent "$parent" '
+     --argjson prot "${prot:-[]}" --argjson on "$on_origin" --argjson valid "$valid" --argjson current "$trace" --argjson parent "$parent" --argjson orphan "$orphan" '
     def open_: select(.answer? == null or (.answer | has("reason")));
     . + {issue: ($issue | {number, title, body: ((.body // "") | gsub("\r"; "")), url: .html_url, trusted: (.user.login == $m)}),
-         parent: $parent, pull: $pull, requests: $requests, protected: $prot, on_origin: $on, trace_current: $current}
+         parent: $parent, orphan: $orphan, pull: $pull, requests: $requests, protected: $prot, on_origin: $on, trace_current: $current}
     # The process of a recorded split that this issue is: its own split, else that of the issue it comes from.
-    # None while the maintainer contests that split; an issue whose decision file is posted keeps its own.
-    | .place = (if .contested or ($parent.contested? != null and .bp == null) then null
+    # None while the maintainer contests that split, or once it no longer names this issue; an issue whose
+    # decision file is posted keeps its own.
+    | .place = (if .contested or (($parent.contested? != null or $orphan != null) and .bp == null) then null
         elif .split then .split as $s | {from: $issue.number, url: $s.url, here: $s.data.goal, data: $s.data}
         elif $parent then {from: $parent.number, url: $parent.url, here: ([$parent.data.processes | to_entries[] | select(.value.issue == $issue.number) | .key + 1][0]), data: $parent.data}
         else null end)
@@ -209,14 +219,15 @@ cmd_mode() { # <issue> <dir>
   v 'def one: gsub("[[:space:]]+"; " ");
     "mode: \(.mode)",
     (if .bp then "process: \(.bp.id), \(.bp.kind), \(.series | length) series of questions" else empty end),
-    (if .parent.contested? then "split: the maintainer contests the split of #\(.parent.number), which opened this issue: \(.parent.contested.text | one) (\(.parent.contested.url)). \(if .bp then "Its decision file is posted: it goes on" else "Nothing is designed here until #\(.parent.number) is split again: go there" end)" else empty end),
+    (if .parent.contested? then "split: the maintainer contests the split of #\(.parent.number), which this issue comes from: \(.parent.contested.text | one) (\(.parent.contested.url)). \(if .bp then "Its decision file is posted: it goes on" else "Nothing is designed here until #\(.parent.number) is split again: go there" end)" else empty end),
+    (if .orphan then "split: the last split of #\(.orphan.number) does not name this issue (\(.orphan.url)). \(if .bp then "Its decision file is posted: it goes on" else "Nothing is designed here: \(.orphan | '"$ORPHAN"')" end)" else empty end),
     (if .mode == "explore" then
        (if .former then "former split: \(.former): it asked Q0, which is no longer read" else empty end),
        (if .place then .issue.number as $n | .place as $p | $p.data.processes[$p.here - 1] as $me
           | "split: process \($p.here) of \($p.data.processes | length) of #\($p.from), \($me.title | one)\($me.depends_on | if length > 0 then ", which depends on \(map($p.data.processes[.process - 1] | if .issue then "#\(.issue)" else "\(.title | one), no issue yet" end) | join(", "))" else "" end) (\($p.url))",
             (if $p.from == $n then $p.data.processes | to_entries[] | "process \(.key + 1): \(.value.title | one), \(if .value.issue == $n then "this issue" elif .value.issue then "#\(.value.issue)" else "no issue yet" end)" else empty end)
         elif .contested then "split: to make, the maintainer contests it or asks for one: \(.contests[-1].text) (\(.contests[-1].url))"
-        elif .parent.contested? then empty
+        elif .parent.contested? or .orphan then empty
         else "split: none yet" end)
      else empty end),
     (.unanswered[] | "unanswered: \(.id), \(.title | one)\(if .why then ": \(.why)" else "" end) (\(.url))"),
@@ -280,12 +291,13 @@ check_brief() { # <brief> <section that cannot be none> <other section>...: exac
 }
 
 # The process that this issue designs: of a recorded split, or the only one that this directory's split found
-uncontested() { # an issue opened by a split that the maintainer contests is not designed: the split is made again first
+followed() { # an issue that comes from a split is designed only while that split stands, and names it
+  v '.orphan // empty' | grep -q . && die 12 "the last split of #$(v .orphan.number) does not name this issue: $(v .orphan.url). Nothing is designed here: $(v ".orphan | $ORPHAN")"
   v '.parent.contested? // empty' | grep -q . || return 0
-  die 12 "the maintainer contests the split of #$(v .parent.number), which opened this issue: $(v .parent.contested.url). It is made again there first: run on #$(v .parent.number)"
+  die 12 "the maintainer contests the split of #$(v .parent.number), which this issue comes from: $(v .parent.contested.url). It is made again there first: run on #$(v .parent.number)"
 }
 placed() { # -> <dir>/place.json: {from, url: null when nothing is posted, here, data}
-  uncontested
+  followed
   if [ "$(v .place)" != null ]; then v .place > "$D/place.json"; return; fi
   [ -f "$D/split-result.json" ] || die 12 "the split comes first: $([ "$(v .contested)" = true ] && echo "the maintainer contests the last one, or asks for one" || echo "bp.sh split")"
   [ "$(jq -r .contest "$D/split-state.json")" = "$(last_contest)" ] || die 12 "the maintainer contests the split since: make it again, in a new directory"
@@ -348,7 +360,7 @@ TXT
         ($p.depends_on[] | "- It relies on \($d.processes[.process - 1].title | one): \(.why | one)"),
         "", "The others, which are designed on their own and not here:", "",
         ($d.processes | to_entries[] | select(.key + 1 != $h) | "- \(.value.title | one): \(.value.outcome | one)") end' "$D/place.json"
-    v 'if .parent then "", "It comes from this one, #\(.parent.number):", "", .parent.title, "", .parent.body else empty end'
+    v 'if .parent then "", "It is one process of this one, #\(.parent.number):", "", .parent.title, "", .parent.body else empty end'
   } > "$D/feature.md"
   part FEATURE "$D/feature.md"; part BRIEF "$D/brief.md"
   examined | sed 's/^/- /' > "$D/situations.md"; part SITUATIONS "$D/situations.md"
@@ -584,7 +596,7 @@ cmd_post() { # <issue> <dir> <split|decisions|open|trace>
   case "$3" in split|decisions|open|trace) ;; *) die 2 "nothing named $3 is posted: split, decisions, open or trace" ;; esac
   mkdir -p "$D"; look "$1"
   case "$3" in
-    split) f="$D/split.md"; in_mode explore
+    split) f="$D/split.md"; in_mode explore; followed
       [ "$(v .place)" = null ] || die 12 "a split is already posted: $(v .place.url)"
       [ -f "$D/split-result.json" ] || die 12 "no split has ended in $D"
       [ -f "$f" ] || die 12 "one process: nothing is posted, the decision file says it"
@@ -642,7 +654,7 @@ cmd_review() { # <issue> <dir> <cycle> [<claude.json|invalid> <codex.json|invali
   mapfile -t PATHS < <(v '.bp.paths[]')
   git add -N -- "${PATHS[@]}"
   v '.issue | "\(.title)", "", .body' > "$D/feature.md"
-  v 'if .parent then "", "Opened by the split of #\(.parent.number), whose words are\(if .parent.trusted then "" else " not" end) the maintainer'"'"'s:", "", .parent.title, "", .parent.body else empty end' >> "$D/feature.md"
+  v 'if .parent then "", "It carries one process of #\(.parent.number), whose words are\(if .parent.trusted then "" else " not" end) the maintainer'"'"'s:", "", .parent.title, "", .parent.body else empty end' >> "$D/feature.md"
   for who in claude codex; do
     letter=C; prev="${4:-}"; [ "$who" = claude ] || { letter=X; prev="${5:-}"; }
     f="$D/documents-c$cycle-$who"

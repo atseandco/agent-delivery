@@ -42,9 +42,11 @@ A script computes it; do only what it says. Exit `3`: the profile lacks somethin
 
 - `explore`: step 2. Its `split:` lines say whether the feature is split already. `split: none yet` or `to make`: from the
   triage. A recorded split where this issue is `this issue`: go to "The issues, and the next process", which also resumes it. An issue that
-  another one's split opened: go to "Brief of the exploration".
-  When a `split:` line says that the maintainer contests the split that opened this issue, and that nothing is designed here:
+  is a process of another one's split: go to "Brief of the exploration".
+  When a `split:` line says that the maintainer contests the split that this issue comes from, and that nothing is designed here:
   give the comment's URL, name the issue that was split, on which the next run is to be started, and end.
+  When it says that the last split does not name this issue, and that nothing is designed here: give the record's URL, name the issue that was
+  split, on which `issues` is run again, or say that this one is dropped, and that only the maintainer closes it. End.
 - `waiting`: name each unanswered question, and each proposed choice refused or questioned, with its URL and the reason printed, or the pull request that waits to be
   read. End.
 - `write`: step 4. When it prints `open:`, a question left by an earlier run is still unanswered: give that question
@@ -164,10 +166,23 @@ ${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh settle <dir> <checks.json>
 
 ### The issues, and the next process
 
-This issue keeps the process that carries its own goal. Each other one gets its own. Read the product's issues convention, at
-the path that `issues` gives in the profile, and write `issues.json`: for each other process, its title, labels, type, parent and body as
-that convention says. The body quotes each need the process carries, word for word, and names this issue as `#<number>`. The
-dependencies come from the split.
+This issue keeps the process that carries its own goal. Each other one gets its own, and an open issue may carry it already, whoever
+opened it. Look for it before you write anything: list the open issues, then read whole each one that could be it.
+
+```bash
+gh issue list --state open --limit 1000 --json number,title
+```
+
+An issue carries a process when it asks for the same outcome, whatever its words and even with a point more or less: not when it only
+touches the same subject. In doubt it does not: open one, and name the other in `not_carried`. Then read the product's issues
+convention, at the path that `issues` gives in the profile, and write `issues.json`, one entry for each other process:
+
+- An open issue carries it: `process` and `issue`, its number, and nothing else. It is linked and named in the record, and one comment there
+  says where it comes from. Its title, body, labels, type and parent stay as they are.
+- None does: its title, labels, type, parent and body as that convention says. The body quotes each need the process carries, word for word,
+  and names this issue as `#<number>`. `searched` says what you looked for, and `not_carried` why none of the issues found carries it.
+
+The dependencies come from the split.
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh get issues
@@ -177,7 +192,7 @@ ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh get issues
 ${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh issues $ARGUMENTS <dir> <issues.json>
 ```
 
-It uses the issues that an earlier run opened, so it can always be run again. Say each `refused:` line, which does not end the run,
+It uses the issues that an earlier run opened or named, so it can always be run again. Exit `5`: correct what each line names. Say each `refused:` line, which does not end the run,
 and each `dropped:` one: an issue that the split no longer has, which only the maintainer closes. Then:
 
 ```bash

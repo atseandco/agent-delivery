@@ -1,7 +1,7 @@
 # What an issue's comments say of a Business Process's design (issue #12), without inference.
 # Input: the comments, as GitHub gives them, in order. Arguments: $agent, $maintainer.
 # Output: {split, former, contests, contested, series, questions, situations, proposed, bp, answers, said,
-# words, opens, open, approval, trace}.
+# words, opens, open, approval, trace, named, origins}.
 #
 # An answer is read from the maintainer's comments that follow the question, the last one counts:
 #   "Q1 a"           an option, whatever its case; "Q1: a", "**Q1** a" and "Q1 option a" too
@@ -20,6 +20,10 @@
 # "split" is the last record of a split, with its data; "former" the URL of one of the first form, which
 # asked Q0 and is not read any more. "contests" are the maintainer's comments that begin with "Split:",
 # before the first decision file; "contested" says that one came after the split.
+#
+# "named" are the issues that the records of a split name, the last one first, each with its process; "origins"
+# the issues whose split was said, here, to hold the process that this issue carries (issue #26), the last
+# one first: a comment of a trusted login, on an issue that existed before the split.
 #
 # "words" are what the maintainer wrote on the issue after the first decision file, one entry for each
 # comment, a quoted line replaced by U+0001 so that nothing reads across it: a source, word for word.
@@ -116,7 +120,7 @@ def own: "^[[:space:]:=.)–—-]*" as $start | "[[:space:].,;!]*" as $stop
         else {text: $text} end end;
 
 [to_entries[] | {i: .key, id: .value.id, url: .value.html_url, login: (.value.user.login // ""), body: (.value.body // "")}
-  | .ours = (.body | lines[0] | test("^BP (decisions|split|open|trace|revision): "))] as $c
+  | .ours = (.body | lines[0] | test("^BP (decisions|split|open|trace|revision|origin): "))] as $c
 | [$c[] | select(.ours and (.login == $agent or .login == $maintainer))] as $posts
 | [$c[] | select(.login == $maintainer and (.ours | not))] as $said
 | def posted($kind): [$posts[] | select(.body | startswith("BP \($kind): ")) | . + {data: (.body | data)}];
@@ -130,6 +134,8 @@ def own: "^[[:space:]:=.)–—-]*" as $start | "[[:space:].,;!]*" as $stop
     | if $a == null then null elif $a.range then {reason: "\($a.range) is a range, which answers nothing: answer one by one", url: $a.url} else ($a.rest | interpret($letters)) + {url: $a.url} end;
   {
     split: ($splits[-1] // null | if . then {id, url, body, data} else . end),
+    named: ([$splits[] | .data.processes[] | select(.issue != null) | {number: .issue, process: {title, actor, trigger, outcome, changes}}] | reverse | unique_by(.number)),
+    origins: (posted("origin") | map(.data.split_from) | reverse),
     former: ([$allsplits[] | select(.data.processes | not)] | last // null | if . then .url else . end),
     contests: $contests,
     contested: (($contests | length) > 0 and $contests[-1].i > ($splits[-1].i // -1)),

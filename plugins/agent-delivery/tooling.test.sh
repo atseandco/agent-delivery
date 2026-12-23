@@ -101,6 +101,9 @@ ok "design-bp: the questions, whole, in the maintainer's language" 'part "## 3" 
 ok "design-bp: a refused choice waits" '! grep -qF "waits for nobody" "$BS" && part "## 1" "## 2" | tr "\n" " " | grep -qF "refused"'
 ok "design-bp: the short view lists every proposed choice" 'part "## 5" "## 6" | grep -qF "P1"'
 ok "design-bp: the reviewers are told of redundant scenarios" 'grep -qE "redundant" "$PLUG/skills/design-bp/bp.sh"'
+# An issue that exists already, and one that a new split no longer names (issue #26)
+ok "design-bp: an open issue is looked for before one is opened" 'part "### The issues" "### Brief" | grep -qF "gh issue list --state open" && part "### The issues" "### Brief" | grep -qF "not_carried"'
+ok "design-bp: an issue that the last split does not name is not designed" 'part "## 1" "## 2" | tr "\n" " " | grep -qF "last split does not name"'
 ok "agent: designer knows its call for a split" 'grep -qF "how a feature is split" "$DA"'
 
 # 11. A refused output, the checks of the pull request, a reviewer that cannot start (issue #23)
@@ -112,7 +115,7 @@ ok "SKILL.md: going on after exit 6, in the same session" 'flat < "$FS" | grep -
 ok "design-bp: the repeat is within its bounds" 'sed -n "1,/^## 1\./p" "$BS" | flat | grep -qE "two review cycles, each one call to each reviewer,? plus one repeat"'
 ok "README: 1.8.0 and what it needs of a product" 'grep -qF "| 1.8.0 |" "$ROOT/README.md" && grep -qF "pr-checks.sh" "$ROOT/README.md"'
 
-ok "plugin.json: 1.8.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.8.0 ]'
+ok "plugin.json: 1.9.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.9.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

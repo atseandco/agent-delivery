@@ -128,10 +128,13 @@ other. When both see one process, that is the split. Otherwise Claude writes a c
 which must have a source, is corrected or answered once, then judged once more. What still stands is checked at its source by the
 session, and a script gives the result: at most three calls to each model, plus one repeat of a refused output for each call. A call
 that fails does not stop the split. Several processes are recorded in one comment, `BP split: <n> processes`, which asks nothing. The issue
-keeps the process of its own goal, the run opens an issue for each other one after the product's issues convention, and goes on
+keeps the process of its own goal. For each other one, the run uses the open issue that carries it already, whoever opened it: it links it, names it in
+the record and leaves one comment there, and changes nothing else of it. When there is none, it opens one after the product's issues convention. It goes on
 with the first that depends on no other. To have it split again, the maintainer comments on that issue, before its decision file, with
-`Split:` and their own words. The issues opened for a process that is dropped stay open, named for them.
-Until the new split is recorded, an issue that the contested one opened is not designed, unless its decision file is already posted.
+`Split:` and their own words. The issues of a process that is dropped stay open, named for them.
+Until the new split is recorded, an issue that comes from the contested one is not designed, unless its decision file is already posted.
+On the same condition, an issue that the last split does not name is not designed on its own: `mode` names the issue that was split, where the
+next run names it again, or the maintainer closes it.
 
 The decision file also holds small choices, P1, P2 ..., proposed instead of asked: nothing that touches a right, security,
 money, personal data or a legal duty. `P2: <their own words>` changes one; one left without a word, or agreed to
@@ -147,7 +150,7 @@ the issue and ends. One comment of the maintainer there, in their own words, set
 then a new run names the question and ends before any review.
 
 A rule's source is an active document, an answer, or the maintainer's exact words: in the issue's body when that login wrote it, in the body of
-the issue whose recorded split opened this one, on the same condition, or in
+the issue whose recorded split names this one, on the same condition, or in
 a comment on the issue after the first decision file, quoted lines excluded. The agent's own words are never a source.
 
 It needs one key in the product's profile, optional for everything else. Without it, `design-bp` stops
@@ -260,6 +263,7 @@ fixes the repository.
 | For `design-bp` only: the profile's key `business_process`. `profile.sh files` does not ask for it | 1.6.0 |
 | For `design-bp` only: an agent's token that may open issues, and set their labels, type, parent and dependencies; `issues.labels` that allows the labels which the issues convention gives to a Business Process. What is refused is named, and does not stop a run | 1.7.0 |
 | Nothing new. The App's permissions stay as they are: where they do not let the run read a pull request's checks, it says so and goes on. A skill of the product that applies the "Agreement review" section gets the repeat with it, and finds files named `<call>.refused.*` beside the usual ones | 1.8.0 |
+| Nothing new. For `design-bp`, the agent's token also comments on an issue that existed before the split, with the permission it already uses to comment | 1.9.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`

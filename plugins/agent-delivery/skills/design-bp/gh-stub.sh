@@ -64,7 +64,7 @@ if [ "$group" = api ]; then
     "PATCH issues/"*) write --arg n "$n" --arg t "$type" '.issues[$n].type = $t' ;;
     "GET issues/comments/"*) jq --argjson i "${p##*/}" '[.comments[][] | select(.id == $i)][0] // error("no comment")' "$db" | show ;;
     "GET issues/"*"/comments") n="${p#issues/}"; jq --arg n "${n%%/*}" '.comments[$n] // []' "$db" | show ;;
-    "GET issues/"*) jq -e --arg n "${p#issues/}" '.issues[$n]' "$db" | show ;;
+    "GET issues/"*) jq -e --arg n "${p#issues/}" '.issues[$n]' "$db" | show || die "HTTP 404" ;;
     "POST issues/"*"/comments") n="${p#issues/}"; n="${n%%/*}"
       write --arg n "$n" --arg b "$body" "$next"' as $id | .me as $me | .comments[$n] += [{id: $id, html_url: "https://github.invalid/issues/\($n)#issuecomment-\($id)", user: {login: $me}, body: $b}]'
       jq --arg n "$n" '.comments[$n][-1]' "$db" | show ;;
@@ -81,6 +81,7 @@ fi
 case "$group $sub" in
   "issue view") if [ -n "$json" ]; then jq --arg n "$number" '.issues[$n]' "$db" | show
     else jq -r --arg n "$number" '.issues[$n] | "\(.title)\nauthor: \(.user.login)\n--\n\(.body)"' "$db"; fi ;;
+  "issue list") jq '[.issues[] | select(.state != "closed" and (has("pull_request") | not))]' "$db" | show ;;
   "pr create") [ -n "$head" ] || head="$(git branch --show-current)"
     write --arg b "$body" --arg t "$title" --arg h "$head" --argjson d "$draft" "$next"' as $id | .me as $me | .repository as $r
       | .pulls += [{number: $id, html_url: "https://github.invalid/pull/\($id)", state: "open", merged_at: null, title: $t, body: $b, draft: $d, user: {login: $me}, head: {ref: $h, repo: {full_name: $r}}}]'
