@@ -1,79 +1,13 @@
 #!/usr/bin/env bash
 # Tests for bp.sh (the design-bp skill, issue #12): the mode, the answers, the explorations, the
-# decision file, the review inputs, the push. Every fixture is built at runtime under mktemp -d:
-# a small product with a local origin, a profile, gh-stub.sh as gh and a stub of codex. Nothing
-# reaches GitHub or Codex. The explorations are validated by the real ajv-cli.
+# decision file, the review inputs, the push; split.test.sh tests the split. The fixtures are those of
+# fixtures.sh, built at runtime under mktemp -d. Nothing reaches GitHub or Codex. The explorations are validated by the real ajv-cli.
 #
 #   bash plugins/agent-delivery/skills/design-bp/bp.test.sh      # from the repository root
 set -u
 HERE="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
 S="$HERE/bp.sh"
-W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
-export TMPDIR="$W/tmp"; mkdir -p "$TMPDIR" "$W/bin"
-pass=0; fail=0
-expect() { if [ "$2" = "$3" ]; then echo "PASS $1 (exit $3)"; pass=$((pass+1)); else echo "FAIL $1 (expected $2, got $3)"; fail=$((fail+1)); [ -f "$W/log" ] && tail -3 "$W/log" | sed 's/^/    /'; fi; }
-ok() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1"; fail=$((fail+1)); [ -f "$W/log" ] && tail -3 "$W/log" | sed 's/^/    /'; fi; }
-
-# ---- the product: BP-001 exists, BP-004 is cited, BP-002 existed once -------------------------
-P="$W/product"; git init -q -b main "$P"; git init -q --bare -b main "$W/origin.git"
-G() { git -C "$P" -c user.name=t -c user.email=t@example.invalid "$@"; }
-mkdir -p "$P/docs/bp/BP-001-found" "$P/docs/bp/BP-002-old" "$P/docs/domain"
-printf 'You are a reviewer.\n' > "$P/AGENTS.md"; printf '.claude/logs/\n' > "$P/.gitignore"
-printf '| ADR | Title | Status |\n| --- | --- | --- |\n| ADR-1 | One | accepted |\n' > "$P/docs/decisions.md"
-doc() { printf -- '---\nid: %s\ntitle: T\nstatus: %s\nvalidated_by: maint\nvalidated_on: 2026-01-01\napplies: []\n---\n\n# T\n\n%s\n' "$1" "$2" "${3:-}"; }
-doc BP-001 validated 'Inviting belongs to BP-004.' > "$P/docs/bp/BP-001-found/process.md"; doc BP-001-acceptance validated > "$P/docs/bp/BP-001-found/acceptance.md"
-doc BP-002 validated > "$P/docs/bp/BP-002-old/process.md"
-G add -A; G commit -qm one; G rm -rq docs/bp/BP-002-old; G commit -qm two
-G remote add origin "$W/origin.git"; G push -q origin main
-jq -n '{schema: "agent-profile/1", repository: "o/r", logins: {agent: "bot", maintainer: "maint"},
-  decisions_index: "docs/decisions.md", issues: {convention: "docs/decisions.md", classification: "labels", labels: []},
-  protected_paths: [{class: 7, patterns: ["docs/bp/**", "docs/domain/**"]}],
-  verification: [{paths: ["src/**"], commands: ["true"]}],
-  run_bounds: {attempts_per_issue: 3, main_moved_free_stops_per_issue: 2, minutes_per_run: 180, minutes_per_codex_review: 15},
-  business_process: {directory: "docs/bp", domain: "docs/domain", situations: ["no network", "two people at once"], forbidden_terms: ["PostgreSQL"]}}' > "$W/profile.json"
-export AGENT_PROFILE="$W/profile.json" RUN_LOG_DIR="$W/runlog" GH_STUB="$W/db.json"
-unset CLAUDE_PROJECT_DIR
-ln -s "$HERE/gh-stub.sh" "$W/bin/gh"
-cat > "$W/bin/codex" <<STUB
-#!/usr/bin/env bash
-case "\$1" in --version) echo "codex-cli 0.0.0-stub"; exit;; login) echo "Logged in using ChatGPT"; exit;; esac
-echo call >> "$W/codex-calls"; cat > "$W/stdin"
-out=""; while [ \$# -gt 0 ]; do [ "\$1" = "-o" ] && out="\$2"; shift; done
-printf 'model: stub-model\nreasoning effort: high\n' >&2
-jq --argjson m "\$(grep -xE 'read-marker-[0-9]{10}' "$W/stdin" | jq -R . | jq -s .)" 'if .read_markers == ["@MARKERS"] then .read_markers = \$m else . end' "$W/codex.json" > "\$out"
-printf 'tokens used\n12,345\n' >&2
-STUB
-chmod +x "$W/bin/codex"
-B() { (cd "$P" && PATH="$W/bin:$PATH" bash "$S" "$@") > "$W/log" 2>&1; }
-db() { jq "$@" "$GH_STUB" > "$W/db.new" && mv "$W/db.new" "$GH_STUB"; }
-reset() { jq -n '{me: "bot", repository: "o/r", issues: {"7": {number: 7, title: "Invite", body: "An owner invites someone.", user: {login: "maint"}}}, comments: {"7": []}, pulls: [], reviews: {}, lines: {}}' > "$GH_STUB"; }
-say() { # <login> <text> [<issue>]
-  db --arg l "$1" --arg b "$2" --arg n "${3:-7}" '([.comments[][].id] | (max // 100) + 1) as $id | .comments[$n] += [{id: $id, html_url: "https://github.invalid/c\($id)", user: {login: $l}, body: $b}]'; }
-mode() { B mode 7 "$W/m"; sed -n 's/^mode: //p' "$W/log"; }
-answer() { jq -r --arg q "$1" '.answers[$q] | if . == null then "none" elif .reason then "refused" else "\(.option // "-")|\(.text // "-")" end' "$W/m/view.json"; }
-
-# ---- fixtures: a decision file ----------------------------------------------------------------
-q() { jq -n --arg t "$1" '{title: $t, situation: "someone is invited", question: ("which " + $t + "?"), no_source: "docs/bp and docs/domain say nothing",
-  difference: "the person sees it", choice: "business", options: [{option: "one", consequence: "c1"}, {option: "two", consequence: "c2"}], recommended: "a", reason: "simple", cost: null, from: []}'; }
-decisions() { # <number of questions> [<jq filter>]
-  local i; for ((i = 1; i <= $1; i++)); do q "t$i"; done | jq -s '{kind: "new", bp: "BP-003", branch: "docs/bp-003-invite", summary: "Someone is invited.",
-    paths: ["docs/bp/BP-003-invite/process.md", "docs/bp/BP-003-invite/acceptance.md"], impact: [{path: "docs/domain/access.md", what: "read"}], drafts: [],
-    situations: [{title: "an invitation is sent", must: ["it arrives"], must_never: ["twice"], from: ["A-S1", "B-S1"]}],
-    rules: [], questions: ., technical: [], set_aside: [{id: "A-Q1", why: "answered by docs/decisions.md"}, {id: "B-Q1", why: "same as A-Q1"}]}' | jq "${2:-.}"
-}
-exploration() { jq -n '{situations: [{title: "sent", who: "an owner", what: "sends", must: ["m"], must_never: ["n"]}],
-  examined: [["no network", "two people at once", "someone without the right", "someone from another company", "a repeated action"][] | {situation: ., applies: true, where: ["sent"], why: "w"}],
-  rules: [{rule: "r", source: "docs/decisions.md, One"}],
-  questions: [{situation: "s", question: "q?", options: [{option: "o1", consequence: "c1"}, {option: "o2", consequence: "c2"}], recommended: 1, reason: "r", no_source: "looked"}],
-  technical: ["t"], read_markers: ["@MARKERS"]}' | jq "${1:-.}"; }
-brief() { printf '## Triage\nA new BP, BP-003: an owner, asks to invite, someone is invited.\n\n## Touched\n- docs/domain/access.md: profile.\n\n## Drafts and superseded\nNone found.\n\n## Commit\n%s\n' "$(git -C "$P" rev-parse HEAD)"; }
-claude() { # <dir>, its answer on stdin
-  local in out; B prepare "$1" || return $?
-  in="$(sed -n 's/^input: //p' "$W/log")"; out="$(sed -n 's/^output: //p' "$W/log")"; cp "$in" "$W/claude-stdin"
-  jq --argjson m "$(grep -xE 'read-marker-[0-9]{10}' "$in" | jq -R . | jq -s .)" 'if .read_markers == ["@MARKERS"] then .read_markers = $m else . end' > "$out"
-  B accept "$1" --model m1 --tokens 1000 --seconds 60
-}
-calls() { if [ -f "$W/codex-calls" ]; then grep -c . "$W/codex-calls"; else echo 0; fi; }
+. "$HERE/fixtures.sh"
 
 # ---- 0. the profile's key, the numbers ----------------------------------------------------------
 reset
@@ -89,6 +23,8 @@ ok "explore: nothing posted" '[ "$(mode)" = explore ]'
 say stranger $'BP decisions: 1 questions\n<!-- design-bp: {} -->'
 ok "explore: a decision file of an untrusted login is not one" '[ "$(mode)" = explore ]'
 reset; D="$W/d"; brief > "$W/brief.md"; B mode 7 "$D"
+B brief 7 "$D" "$W/brief.md"; expect "no exploration before the split" 12 $?
+one_process "$D"; expect "one process, for both" 0 $?
 B prepare "$D"; expect "no call before the brief" 12 $?
 sed '/^A new BP/d' "$W/brief.md" > "$W/b"; B brief 7 "$D" "$W/b"; expect "a brief without its triage" 10 $?
 sed 's/^[0-9a-f]\{40\}$/0000/' "$W/brief.md" > "$W/b"; B brief 7 "$D" "$W/b"; expect "a brief of another commit" 10 $?
@@ -104,7 +40,7 @@ exploration '.questions[0].options |= .[:1]' > "$W/codex.json"; B codex "$D"; ex
 B codex "$D"; expect "Codex: at most one repeat" 12 $?
 ok "two Codex calls, no more" '[ "$(calls)" = 2 ]'
 # a second run, both accepted at once
-D="$W/d2"; B mode 7 "$D"; B brief 7 "$D" "$W/brief.md"; exploration | claude "$D"; exploration > "$W/codex.json"; B codex "$D"; expect "Codex's exploration" 0 $?
+D="$W/d2"; one_process "$D"; B brief 7 "$D" "$W/brief.md"; exploration | claude "$D"; exploration > "$W/codex.json"; B codex "$D"; expect "Codex's exploration" 0 $?
 part() { sed -n '/^===== FEATURE/,/^===== END OF SITUATIONS/p' "$1" | grep -vE '^read-marker-'; }
 ok "the same brief in both" '[ -n "$(part "$W/stdin")" ] && [ "$(part "$W/stdin")" = "$(part "$W/claude-stdin")" ]'
 ok "the feature in the maintainer's words" 'grep -qxF "An owner invites someone." "$W/stdin"'
@@ -135,9 +71,22 @@ refused "a new BP that exists" 1 '.bp = "BP-001" | .paths = ["docs/bp/BP-001-x/p
 refused "a path outside the documents" 1 '.paths += ["src/a.cs"]' "src/a.cs"
 refused "without acceptance.md" 1 '.paths |= .[:1]' "acceptance.md"
 refused "main as the branch" 1 '.branch = "main"' "branch"
+refused "recommendations not applied together to the situations" 1 'del(.applied_together)' "applied_together"
+refused "applied to some of them only" 1 '.situations += [.situations[0] | .title = "s2"]' "situation 2"
+refused "a question without its subject" 1 '.questions[0].subject = ""' "Q1"
+refused "a subject taken up again later" 3 '.questions[1].subject = "Duration"' "Q3"
+p1='{title: "left out", choice: "no list to export", reason: "nobody asks for it", otherwise: "a list to export", harmless: "nobody relies on it", from: []}'
+refused "a proposed choice without its reason" 1 ".proposed = [$p1 | .reason = \" \"]" "P1"
+refused "a proposed choice without what would change" 1 ".proposed = [$p1 | .otherwise = null]" "P1"
+refused "a proposed choice that does not say why it can harm nobody" 1 ".proposed = [$p1 | .harmless = \"\"]" "P1"
+refused "a deduced rule without what it follows from" 1 '.deduced = [{rule: "r", from: ""}]' "deduced 1"
+refused "a deduced rule from a question that is not there" 1 '.deduced = [{rule: "r", from: "Q7"}]' "Q7"
 decisions 2 > "$W/dec.json"; B decisions 7 "$D" "$W/dec.json"; expect "a complete decision file" 0 $?
 F="$D/decisions-1.md"
-ok "its first line" '[ "$(head -1 "$F")" = "BP decisions: 2 questions" ]'
+ok "its first line" '[ "$(head -1 "$F")" = "BP decisions: 2 questions asked, 0 choices proposed, 0 deduced, 0 rules already given by a source" ]'
+ok "then how the feature was split, in one line" 'sed -n 3p "$F" | grep -qF "one Business Process"'
+ok "each question under its subject" 'grep -qxF "### Inviting" "$F"'
+ok "it says that the recommendations were applied together" 'grep -qE "Q1, Q2.*applied together.*S1" "$F"'
 ok "options, consequences, recommendation" 'grep -qF "**Q2**" "$F" && grep -qF "a. one" "$F" && grep -qF "c2" "$F" && grep -qE "Recommended: a" "$F"'
 ok "the paths to approve, and how to answer" 'grep -qxF -e "- \`docs/bp/BP-003-invite/process.md\`" "$F" && grep -qF "Paths: yes" "$F"'
 ok "nothing dropped in silence" 'grep -qF "answered by docs/decisions.md" "$F"'
@@ -268,15 +217,27 @@ ok "the maintainer's issue is a source" '[ "$(trusted maint)" = true ]'
 ok "the agent's issue is not" '[ "$(trusted bot)" = false ]'
 ok "nor a stranger's" '[ "$(trusted stranger)" = false ]'
 
-# ---- 5. the split --------------------------------------------------------------------------------
-reset; jq -n '{processes: [{title: "Invite", actor: "owner", trigger: "asks", outcome: "invited"}, {title: "Join", actor: "invited", trigger: "opens", outcome: "member"}], first: 1, reason: "nothing to join before"}' > "$W/split.json"
-rm -rf "$W/m"; B mode 7 "$W/m"; B split 7 "$W/m" "$W/split.json"; expect "a split" 0 $?
-B post 7 "$W/m" split; expect "posted" 0 $?
-ok "waiting for Q0" '[ "$(mode)" = waiting ] && grep -qE "^unanswered: Q0" "$W/log"'
-B brief 7 "$W/m" "$W/brief.md"; expect "nothing else is explored before he answers" 12 $?
-say maint "Q0 a"
-ok "explore again, the split answered" '[ "$(mode)" = explore ] && grep -qF "split: a" "$W/log"'
-jq '.processes |= .[:1]' "$W/split.json" > "$W/x.json"; reset; B split 7 "$W/m" "$W/x.json"; expect "one process is no split" 5 $?
+# ---- 5. the proposed choices ------------------------------------------------------------------------
+reset; rm -rf "$W/dp"; cp -r "$W/d2" "$W/dp"; rm -f "$W/dp"/decisions-*
+decisions 2 ".proposed = [$p1, ($p1 | .title = \"order\")] | .rules = [{rule: \"r\", source: \"s\"}] | .deduced = [{rule: \"d\", from: \"Q1\"}]" > "$W/x.json"; B decisions 7 "$W/dp" "$W/x.json"; expect "a file with proposed choices" 0 $?
+F="$W/dp/decisions-1.md"
+ok "the counts, in one line" '[ "$(head -1 "$F")" = "BP decisions: 2 questions asked, 2 choices proposed, 1 deduced, 1 rule already given by a source" ]'
+ok "each with its choice, its reason and what would change" 'grep -qE "\*\*P2\*\* order" "$F" && grep -qF "no list to export" "$F" && grep -qF "nobody asks for it" "$F" && grep -qF "a list to export" "$F"'
+ok "the one exception to nothing is assumed, said there" 'grep -qE "nothing is assumed.*exception.*P1" "$F"'
+B post 7 "$W/dp" decisions; cp "$GH_STUB" "$W/withp.json"
+change_() { jq -r --arg p "$1" '.proposed[] | select(.id == $p) | .change | if . == null then "stands" elif .reason then "unread" else .text end' "$W/m/view.json"; }
+say maint "Q1 a, Q2 b"; ok "an unanswered P does not leave the mode at waiting" '[ "$(mode)" = write ] && [ "$(change_ P1)" = stands ]'
+cp "$W/withp.json" "$GH_STUB"; say maint "P1: export it, please"; ok "an unanswered Q does" '[ "$(mode)" = waiting ] && [ "$(change_ P1)" = "export it, please" ]'
+with() { cp "$W/withp.json" "$GH_STUB"; say "$2" "$3"; mode > /dev/null; ok "P: $1" '[ "$(answer Q1)/$(answer Q2)/$(change_ P1)/$(change_ P2)" = "'"$4"'" ]'; }
+with "of another login: ignored" stranger "P2: by name" "none/none/stands/stands"
+with "of the agent: ignored" bot "P2: by name" "none/none/stands/stands"
+with "after an answer, on one line" maint "Q1 a, Q2 b, P2: by name" "a|-/b|-/stands/by name"
+with "right after a letter" maint "Q1 a Q2 b P2: by name" "a|-/b|-/stands/by name"
+with "after own words" maint "Q1: only owners. P2: by name" "-|only owners/none/stands/by name"
+with "on lines" maint $'- **P1**: yes, export\n- Q2 a' "none/a|-/yes, export/stands"
+with "named inside an answer" maint "Q1: as in P2 but shorter" "-|as in P2 but shorter/none/stands/stands"
+with "without a colon" maint "P2 is wrong" "none/none/stands/unread"
+ok "and mode says so" 'grep -qE "^proposed: P2.*own words" "$W/log"'
 
 # ---- 6. the reviews, bounded ---------------------------------------------------------------------
 cp "$W/posted.json" "$GH_STUB"; say maint "Q1 a, Q2 b"; R="$W/r"; B mode 7 "$R"

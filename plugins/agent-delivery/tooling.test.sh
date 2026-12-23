@@ -93,7 +93,15 @@ ok "design-bp: applies the agreement review, never a copy" 'grep -qF "Agreement 
 ok "design-bp: ends on the question left, and reads its answer first" 'grep -qF "bp.sh post \$ARGUMENTS <dir> open" "$BS" && sed -n "/^## 1/,/^## 2/p" "$BS" | grep -qF "\`open:\`" && sed -n "/^## 4/,/^### Review/p" "$BS" | grep -qF "comments as written"'
 ok "design-bp: the eight rules of derivation, once" '[ "$(grep -cE "^[1-8]\. " "$BR" 2>/dev/null)" = 8 ] && grep -qF "derivation-rules.md" "$BS"'
 ok "README: design-bp and its profile key" 'grep -qF "/agent-delivery:design-bp" "$ROOT/README.md" && grep -qF "\"business_process\"" "$ROOT/README.md"'
-ok "plugin.json: 1.6.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.6.0 ]'
+# The split by two models, the questions and the scenarios (issue #21)
+part() { sed -n "/^$1/,/^$2/p" "$BS"; }
+ok "design-bp: Q0 no longer exists" '! grep -rnE "\bQ0\b" "$BS" && part "## 2" "## 3" | grep -qF "at most three calls to each model"'
+ok "design-bp: a split is contested, never asked" 'grep -qF "\`Split:\`" "$BS"'
+ok "design-bp: the questions, whole, in the maintainer's language" 'part "## 3" "## 4" | tr "\n" " " | grep -qE "language the maintainer writes in, each whole"'
+ok "design-bp: the short view lists every proposed choice" 'part "## 5" "## 6" | grep -qF "P1"'
+ok "design-bp: the reviewers are told of redundant scenarios" 'grep -qE "redundant" "$PLUG/skills/design-bp/bp.sh"'
+ok "agent: designer knows its call for a split" 'grep -qF "how a feature is split" "$DA"'
+ok "plugin.json: 1.7.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.7.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

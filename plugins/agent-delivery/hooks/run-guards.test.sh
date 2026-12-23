@@ -351,6 +351,8 @@ kill "$SLEEPER"; wait "$SLEEPER" 2>/dev/null; rm -f "$LOCKS/codex.$SLEEPER"; SLE
 # 8. design-bp (issue #12): each command it gives, run alone, is one the guards let through
 if [ -f "$PLUG/skills/design-bp/SKILL.md" ]; then snippets "$PLUG/skills/design-bp/SKILL.md"; fi > "$W/7.bp"
 ok "snippets: found in design-bp" '[ "$(wc -l < "$W/7.bp")" -ge 15 ]'
+ok "snippets: each command of a split is among them" \
+  '(for c in "split " "prepare x proposal" "prepare x common" "prepare x revision" "accept x proposal" "codex x proposal" "codex x verdict" "codex x last-verdict" "settle " "post 9 x split" "issues " "next "; do grep -qF "bp.sh $c" "$W/7.bp" || { echo "  absent: $c"; exit 1; }; done)'
 complete design-bp "$W/7.bp"
 ok "design-bp: says how to run a command before the first snippet" \
   'awk "/\`\`\`bash/ { exit } { print }" "$PLUG/skills/design-bp/SKILL.md" 2>/dev/null | tr "\n" " " | grep -qF "no variable, no \`cd\`, no operator"'
