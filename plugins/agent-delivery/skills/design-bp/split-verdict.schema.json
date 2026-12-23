@@ -1,0 +1,253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "split-verdict.schema.json",
+  "title": "Verdict on a split",
+  "description": "Whether a common version holds, or its defects. Every property is required, so that the schema stays usable as a structured output: an empty list is written as [].",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "verdict",
+    "resolutions",
+    "defects",
+    "remarks",
+    "split",
+    "read_markers"
+  ],
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "holds",
+        "defects"
+      ]
+    },
+    "resolutions": {
+      "description": "In the last verdict, one entry for each defect of the first; otherwise empty.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "defect",
+          "resolved",
+          "why"
+        ],
+        "properties": {
+          "defect": {
+            "type": "string"
+          },
+          "resolved": {
+            "type": "boolean"
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "defects": {
+      "description": "Every defect, no preference.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "what",
+          "source",
+          "processes",
+          "of"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "need_not_carried",
+              "decision_contradicted",
+              "false_fact",
+              "not_a_process",
+              "dependency"
+            ],
+            "description": "need_not_carried: a need is not carried. decision_contradicted: an active decision is contradicted. false_fact: a fact is false. not_a_process: a process has no actor, trigger or outcome of its own, or two of them are states or steps of one process. dependency: one is missing or circular. Anything else is a remark."
+          },
+          "what": {
+            "type": "string",
+            "description": "What is wrong, in one or two sentences."
+          },
+          "source": {
+            "type": "string",
+            "description": "<path>#<section or identifier>, relative to the repository root, or the number of a need, N<n>. One source, nothing else in the field."
+          },
+          "processes": {
+            "description": "The numbers of the processes concerned, in the version judged.",
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "In the last verdict: the defect of the first that still stands, X<n>, or \"revision\" for what the revision broke. In the first verdict: null."
+          }
+        }
+      }
+    },
+    "remarks": {
+      "description": "What you would prefer. It counts for nothing.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "split": {
+      "description": "With a defect, your own complete split, one that has none; otherwise null.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "processes",
+            "goal",
+            "left_out",
+            "questions"
+          ],
+          "properties": {
+            "processes": {
+              "description": "The Business Processes, in the order you would do them.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "title",
+                  "actor",
+                  "trigger",
+                  "outcome",
+                  "changes",
+                  "needs",
+                  "depends_on"
+                ],
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "description": "A short title in business words, unique in the list."
+                  },
+                  "actor": {
+                    "type": "string",
+                    "description": "Who starts it, with an intention of their own."
+                  },
+                  "trigger": {
+                    "type": "string",
+                    "description": "What starts it."
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "description": "The outcome of its own, which somebody can observe."
+                  },
+                  "changes": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "BP-nnn when it changes that existing process; null when it is a new one."
+                  },
+                  "needs": {
+                    "description": "The numbers of the needs it carries: N1, N2 ...",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "depends_on": {
+                    "description": "The processes of this list that must exist before it can be lived; empty when none.",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "process",
+                        "why"
+                      ],
+                      "properties": {
+                        "process": {
+                          "type": "integer",
+                          "description": "Its number in this list, from 1."
+                        },
+                        "why": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "goal": {
+              "type": "integer",
+              "description": "The number, from 1, of the process that carries the feature's own goal, the one the feature is asked for."
+            },
+            "left_out": {
+              "description": "Each need that no process carries, with its reason.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "need",
+                  "reason"
+                ],
+                "properties": {
+                  "need": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "questions": {
+              "description": "The business questions met, which no active source answers. They do not stop the split, and are not settled in it.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "process",
+                  "question",
+                  "why"
+                ],
+                "properties": {
+                  "process": {
+                    "type": "integer",
+                    "description": "The number of the process it concerns."
+                  },
+                  "question": {
+                    "type": "string"
+                  },
+                  "why": {
+                    "type": "string",
+                    "description": "What it would change for people."
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "read_markers": {
+      "description": "Every read marker of the input, in the order the input gives them, and nothing else: a marker is a line of its own of the form read-marker-<ten digits>.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

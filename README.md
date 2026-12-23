@@ -21,7 +21,7 @@ In `plugins/agent-delivery/`:
 | --- | --- |
 | `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`) and run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`). |
 | `skills/design/` | The skill `/agent-delivery:design <issue or brief file> [local\|structural]`: Claude and Codex design one decision together, before any plan. See [Design a decision](#design-a-decision). Its script, `design.sh`, builds what each designer is given, refuses what they may not answer, computes the version they sign, the outcome of each choice and the record; its three `*.schema.json` are the forms of an answer, a proposal and a verdict. |
-| `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `check.sh` checks the documents and their trace without a model; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
+| `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `split.sh`, with `split.jq` and the three `split*.schema.json`, holds the split of a feature by two models, its record and its issues; `check.sh` checks the documents and their trace without a model; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
 | `agents/designer.md` | The Claude designer, the subagent `agent-delivery:designer`, read-only. The other is Codex, run by `review.sh ask`. |
 | `hooks/` | `run-bounds.sh` stops a run that exceeds its duration, and refuses every tool call while the profile's bounds cannot be read, except the declared stop `setup`; `run-guards.sh` refuses an edit of the work tree while a reviewer runs, a push of a commit that does not contain a freshly fetched `origin/main`, and a bypass of Git hooks (its header says what each guard recognises; a [PreToolUse](https://code.claude.com/docs/en/hooks) hook with `"onFailure": "block"`, which needs Claude Code 2.1.295 or later); `run-record.sh` publishes a record of each run on its issue. It is published at session end (`run-record.sh session-end`) only in a session launched by `identity/claude-agent.sh`, which raises Claude Code's 1.5-second SessionEnd budget to the hook's `timeout`: a plugin hook's `timeout` does not raise it ([SessionEnd](https://code.claude.com/docs/en/hooks-reference#sessionend)). In any other session, it is published at the next session start in the workspace (`run-record.sh session-start`). |
@@ -94,18 +94,30 @@ change.
 /agent-delivery:design-bp <issue number>
 ```
 
-Only a person starts it. The issue holds a feature in a few sentences; the result is one pull request with
-`process.md` and `acceptance.md`, which the maintainer merges. A business rule comes from an active
+Only a person starts it. The issue holds a feature in a few sentences; the result is one pull request for each
+Business Process, with `process.md` and `acceptance.md`, which the maintainer merges. A business rule comes from an active
 source or from one of the maintainer's answers, never from a model. Start the same command again after each
 answer: a script reads GitHub and `main`, and prints the mode.
 
 | Mode | When | What the run does |
 | --- | --- | --- |
-| `explore` | No decision file is posted | Triage; two independent explorations, Claude's and Codex's; one decision file on the issue, with at most eight questions |
+| `explore` | No decision file is posted | Triage; the split (below); two independent explorations, Claude's and Codex's; one decision file on the issue, with at most eight questions |
 | `waiting` | A question has no answer, or the pull request waits to be read | Names it, and ends |
 | `write` | Every question of the series is answered, no pull request is open | Ends at once if a question left is still unanswered (below). Otherwise the documents and their trace, a check without a model, at most two review cycles, one pull request |
 | `revise` | The maintainer asked for a change on the pull request | Those changes, one review cycle, one commit |
 | `done` | Both documents are validated on `main` | Names the next step |
+
+Whether a feature is one process or several is never asked. Claude and Codex each propose a split without knowing of the
+other. When both see one process, that is the split. Otherwise Claude writes a common version and Codex gives one verdict on it; a defect,
+which must have a source, is corrected or answered once, then judged once more. What still stands is checked at its source by the
+session, and a script gives the result: at most three calls to each model, plus one repeat of a refused output for each call. A call
+that fails does not stop the split. Several processes are recorded in one comment, `BP split: <n> processes`, which asks nothing. The issue
+keeps the process of its own goal, the run opens an issue for each other one after the product's issues convention, and goes on
+with the first that depends on no other. To have it split again, the maintainer comments on that issue, before its decision file, with
+`Split:` and their own words. The issues opened for a process that is dropped stay open, named for them.
+
+The decision file also holds small choices, P1, P2 ..., proposed instead of asked: nothing that touches a right, security,
+money, personal data or a legal duty. `P2: <their own words>` changes one; what is left stands, and the merge validates it.
 
 The maintainer answers in a comment on the issue, for example `Q1 a, Q2 b, Q3: only the owner`, with `Paths: yes` on
 a line of its own to approve the protected paths that the file names. Only the login `logins.maintainer`
@@ -116,7 +128,8 @@ There are at most two series of questions. When a business question is still ope
 the issue and ends. One comment of the maintainer there, in their own words, settles it or cuts the scope; until
 then a new run names the question and ends before any review.
 
-A rule's source is an active document, an answer, or the maintainer's exact words: in the issue's body when that login wrote it, or in
+A rule's source is an active document, an answer, or the maintainer's exact words: in the issue's body when that login wrote it, in the body of
+the issue whose recorded split opened this one, on the same condition, or in
 a comment on the issue after the first decision file, quoted lines excluded. The agent's own words are never a source.
 
 It needs one key in the product's profile, optional for everything else. Without it, `design-bp` stops
@@ -227,6 +240,7 @@ fixes the repository.
 | The profile's `decisions_index` and `issues.convention` files | 1.3.0 |
 | The headings `## Verification`, `## Review` and `## Closing` in the pull request template | 1.5.0 |
 | For `design-bp` only: the profile's key `business_process`. `profile.sh files` does not ask for it | 1.6.0 |
+| For `design-bp` only: an agent's token that may open issues, and set their labels, type, parent and dependencies; `issues.labels` that allows the labels which the issues convention gives to a Business Process. What is refused is named, and does not stop a run | 1.7.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`

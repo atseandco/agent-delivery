@@ -1,6 +1,7 @@
 # What an issue's comments say of a Business Process's design (issue #12), without inference.
 # Input: the comments, as GitHub gives them, in order. Arguments: $agent, $maintainer.
-# Output: {split, series, questions, situations, bp, answers, said, words, opens, open, approval, trace}.
+# Output: {split, former, contests, contested, series, questions, situations, proposed, bp, answers, said,
+# words, opens, open, approval, trace}.
 #
 # An answer is read from the maintainer's comments that follow the question, the last one counts:
 #   "Q1 a"           an option, whatever its case; "Q1: a", "**Q1** a" and "Q1 option a" too
@@ -10,6 +11,13 @@
 # word, words without the colon, a question back. So does a range, "Q1-Q4 a": it answers none of the
 # questions it names, and each is to be answered one by one. "Paths: yes", and nothing more, approves
 # the paths.
+#
+# "P2: words" changes the second proposed choice (issue #21); what is not changed stands. "P2" without
+# its colon changes nothing, and is given with its reason.
+#
+# "split" is the last record of a split, with its data; "former" the URL of one of the first form, which
+# asked Q0 and is not read any more. "contests" are the maintainer's comments that begin with "Split:",
+# before the first decision file; "contested" says that one came after the split.
 #
 # "words" are what the maintainer wrote on the issue after the first decision file, one entry for each
 # comment, a quoted line replaced by U+0001 so that nothing reads across it: a source, word for word.
@@ -40,18 +48,20 @@ def ranges:
 def cut:
   "\u0001" as $c
   | "\u0002[^\u0003]*\u0003Q?[0-9]+" as $to
-  | ("(?<a>\u0001Q[0-9]+(?:" + $to + ")?[[:space:]]*[=:.)-]?[[:space:]]*(?:option[[:space:]]+)?[A-Za-z])[[:space:]]+(?:(?:and|et|&)[[:space:]]+)?\u0001?(?<q>Q[0-9]+(?![0-9\\p{L}])|paths[[:space:]]*[=:]|paths?[[:space:]]*[=:]?[[:space:]]*(?:yes|ok|no)(?!\\p{L}))") as $spaced
+  | ("(?<a>\u0001Q[0-9]+(?:" + $to + ")?[[:space:]]*[=:.)-]?[[:space:]]*(?:option[[:space:]]+)?[A-Za-z])[[:space:]]+(?:(?:and|et|&)[[:space:]]+)?\u0001?(?<q>Q[0-9]+(?![0-9\\p{L}])|P[0-9]+[[:space:]]*:|paths[[:space:]]*[=:]|paths?[[:space:]]*[=:]?[[:space:]]*(?:yes|ok|no)(?!\\p{L}))") as $spaced
   | lines | map(select(test("^[[:space:]]*>") | not) | gsub("[*`\u0001-\u0003]"; "") | ranges
       | sub("^(?<p>[[:space:]]*(?:[-+•][[:space:]]+|[0-9]+[.)][[:space:]]+)?)(?<q>[Qq][0-9]+)(?![0-9\\p{L}])"; .p + $c + .q)
       | sub("^(?<p>[[:space:]]*(?:[-+•][[:space:]]+)?)(?<q>[Pp]aths?[[:space:]]*[:=]|[Pp]aths?[[:space:]]+(?:yes|ok|no)(?!\\p{L}))"; .p + $c + .q)
+      | sub("^(?<p>[[:space:]]*(?:[-+•][[:space:]]+)?)(?<q>[Pp][0-9]+)(?![0-9\\p{L}])"; .p + $c + .q)
       | gsub("(?<s>[,;.?!][[:space:]]*)(?<q>Q[0-9]+\u0002)"; .s + $c + .q; "i")
       | gsub("(?<!\u0001)\\b(?<q>Q[0-9]+" + $to + ")(?=[[:space:]]*[=:]|" + letter + ")"; $c + .q; "i"))
   | join("\n")
   | gsub("(?<s>[,;.?!][[:space:]]*)(?<q>[Qq][0-9]+)(?=[[:space:]]*[:=.)–—-]|[[:space:]]+(?:option[[:space:]]+)?[A-Za-z](?!\\p{L}))"; .s + $c + .q)
+  | gsub("(?<s>[,;.?!][[:space:]]*)(?<q>[Pp][0-9]+)(?=[[:space:]]*:)"; .s + $c + .q)
   | gsub("(?<s>[,;.][[:space:]]*)(?<q>[Pp]aths?[[:space:]]*[:=])"; .s + $c + .q)
   | until(test($spaced; "i") | not; sub($spaced; .a + ", " + $c + .q; "i"))
   | split($c)[1:]
-  | map(capture("^(?<key>[Qq][0-9]+|[Pp]aths?)(?<rest>[\\s\\S]*)$") | .key |= (ascii_upcase | if startswith("PATH") then "Paths" else . end)
+  | map(capture("^(?<key>[QqPp][0-9]+|[Pp]aths?)(?<rest>[\\s\\S]*)$") | .key |= (ascii_upcase | if startswith("PATH") then "Paths" else . end)
       | if .rest | startswith("\u0002") then
           .key as $a | (.rest | capture("^\u0002[^\u0003]*\u0003[Qq]?(?<b>[0-9]+)").b) as $b
           | ([($a[1:] | tonumber), ($b | tonumber)] | map([., 99] | min) | sort) as $ends   # no file holds 99 questions
@@ -76,24 +86,40 @@ def interpret($letters):
         else {option: null, text: $text} end
     else {reason: "it is neither an option nor \"Qn: your own words\""} end;
 
+# What the maintainer writes in place of a proposed choice
+def own: . as $rest
+  | if test("^[[:space:]]*:") | not then {reason: "it is not \"Pn: your own words\""}
+    else (sub("^[[:space:]]*:"; "") | trim) as $text
+      | if $text | test("[\\p{L}\\p{N}]") | not then {reason: "it holds no word"}
+        elif $text | endswith("?") then {reason: "it asks a question back"}
+        else {text: $text} end end;
+
 [to_entries[] | {i: .key, id: .value.id, url: .value.html_url, login: (.value.user.login // ""), body: (.value.body // "")}
   | .ours = (.body | lines[0] | test("^BP (decisions|split|open|trace|revision): "))] as $c
 | [$c[] | select(.ours and (.login == $agent or .login == $maintainer))] as $posts
 | [$c[] | select(.login == $maintainer and (.ours | not))] as $said
 | def posted($kind): [$posts[] | select(.body | startswith("BP \($kind): ")) | . + {data: (.body | data)}];
-  posted("split") as $splits | posted("decisions") as $series | posted("trace") as $traces | posted("open") as $opens
+  posted("split") as $allsplits | [$allsplits[] | select(.data.processes)] as $splits | posted("decisions") as $series | posted("trace") as $traces | posted("open") as $opens
 | ($said | map(.i as $i | .url as $u | .body | cut[] | . + {i: $i, url: $u})) as $spoken
 | ($said | map(select(.i > ($series[0].i // infinite)) | {i, url, text: (.body | words)})) as $words
+| [$said[] | select(.i < ($series[0].i // infinite))
+   | (.body | capture("^[[:space:]*_]*split[*_]*[[:space:]]*:[*_]*(?<w>[\\s\\S]*)$"; "i") | .w | words | gsub("\u0001"; "") | gsub("[[:space:]]+"; " ") | trim) as $w
+   | select($w | test("[\\p{L}\\p{N}]")) | {i, url, text: $w}] as $contests
 | def answer($id; $letters; $after): ([$spoken[] | select(.key == $id and .i > $after)] | last) as $a
     | if $a == null then null elif $a.range then {reason: "\($a.range) is a range, which answers nothing: answer one by one", url: $a.url} else ($a.rest | interpret($letters)) + {url: $a.url} end;
   {
-    split: (if ($splits | length) == 0 then null else $splits[-1] | {url, body, title: "the split", answer: answer("Q0"; ["a", "b"]; .i)} end),
+    split: ($splits[-1] // null | if . then {id, url, body, data} else . end),
+    former: ([$allsplits[] | select(.data.processes | not)] | last // null | if . then .url else . end),
+    contests: $contests,
+    contested: (($contests | length) > 0 and $contests[-1].i > ($splits[-1].i // -1)),
     series: [$series[] | {url, body}],
     questions: [$series[] | .url as $u | .i as $i | .data.questions[] | . + {url: $u, i: $i}],
     situations: [$series[].data.situations[]],
+    proposed: [$series[] | .url as $u | .i as $i | .data.proposed // [] | .[] | . + {url: $u} | .id as $id
+      | .change = ([$spoken[] | select(.key == $id and .i > $i)] | last | if . == null then null else . as $s | ($s.rest | own) + {url: $s.url} end)],
     bp: (if ($series | length) == 0 then null else $series[-1].data | {id: .bp, kind, branch, paths} end),
     answers: ([$series[] | .i as $i | .data.questions[] | {key: .id, value: answer(.id; .options; $i)} | select(.value != null)] | from_entries),
-    said: [$said[] | select(.i > ($series[0].i // $splits[0].i // -1)) | {url, body}],
+    said: [$said[] | select(.i > ($series[0].i // $allsplits[0].i // -1)) | {url, body}],
     words: $words,
     opens: [$opens[] | {url, body}],
     open: (if ($opens | length) == 0 then null else $opens[-1] as $o

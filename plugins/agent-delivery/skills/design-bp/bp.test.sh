@@ -38,7 +38,7 @@ decisions 1 > "$W/dec.json"; B decisions 7 "$D" "$W/dec.json"; expect "no decisi
 exploration 'del(.examined[] | select(.situation == "a repeated action"))' > "$W/codex.json"; B codex "$D"; expect "Codex: misuse is examined too" 5 $?
 exploration '.questions[0].options |= .[:1]' > "$W/codex.json"; B codex "$D"; expect "Codex: a question with one option, refused twice" 5 $?
 B codex "$D"; expect "Codex: at most one repeat" 12 $?
-ok "two Codex calls, no more" '[ "$(calls)" = 2 ]'
+ok "two Codex calls after the split's one, no more" '[ "$(calls)" = 3 ]'
 # a second run, both accepted at once
 D="$W/d2"; one_process "$D"; B brief 7 "$D" "$W/brief.md"; exploration | claude "$D"; exploration > "$W/codex.json"; B codex "$D"; expect "Codex's exploration" 0 $?
 part() { sed -n '/^===== FEATURE/,/^===== END OF SITUATIONS/p' "$1" | grep -vE '^read-marker-'; }

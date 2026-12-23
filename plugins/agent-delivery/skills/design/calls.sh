@@ -7,21 +7,28 @@
 # REPO, EFFORT, D (its directory, which holds state.json and guard.start), and defines die and
 # keep <name> <output> (0 kept in $D/$FILE, 5 refused).
 #
+# Optional: STATE, the name of the state's file, state.json by default, for a caller that keeps two
+# series of calls in one directory; CALLS_MUST_END=1, for a caller whose series always reaches an end: a
+# call that could not be sent is then a failed one, instead of one that was never made (issue #21).
+#
 # <D>/state.json holds .calls, one entry per call: {n, name, by, attempt, status: started | accepted |
 # refused | failed, file, sha256, model, effort, tokens, seconds, exit}.
+
+STATE="${STATE:-state.json}"; CALLS_MUST_END="${CALLS_MUST_END:-}"
 
 sha() { sha256sum -- "$1" | cut -d' ' -f1; }
 part() { printf '\n===== %s =====\n' "$1"; cat -- "$2"; printf '\n===== END OF %s =====\n' "$1"; }
 
 update() { # jq arguments: rewrites the state, one writer at a time
-  ( flock 9; jq "$@" "$D/state.json" > "$D/state.json.tmp" && mv "$D/state.json.tmp" "$D/state.json" ) 9> "$D/state.lock"
+  ( flock 9; jq "$@" "$D/$STATE" > "$D/$STATE.tmp" && mv "$D/$STATE.tmp" "$D/$STATE" ) 9> "$D/state.lock"
 }
-count() { jq '[.calls[] | select(.status != "refused")] | length' "$D/state.json"; } # what the limit counts
+count() { jq '[.calls[] | select(.status != "refused")] | length' "$D/$STATE"; } # what the limit counts
+made() { jq --arg by "$1" '[.calls[] | select(.by == $by and .status != "refused")] | length' "$D/$STATE"; } # <claude|codex>
 last() { # <name> <field>: of the last call of that name, empty when none
-  jq -r --arg n "$1" --arg f "$2" '[.calls[] | select(.name == $n)] | last // {} | .[$f] // empty' "$D/state.json"
+  jq -r --arg n "$1" --arg f "$2" '[.calls[] | select(.name == $n)] | last // {} | .[$f] // empty' "$D/$STATE"
 }
 accepted() { [ "$(last "$1" status)" = accepted ]; }
-refusals() { jq --arg n "$1" '[.calls[] | select(.name == $n and .status == "refused")] | length' "$D/state.json"; }
+refusals() { jq --arg n "$1" '[.calls[] | select(.name == $n and .status == "refused")] | length' "$D/$STATE"; }
 ended() { [ "$(last "$1" status)" = failed ] || [ "$(refusals "$1")" -ge 2 ]; } # never to be accepted
 
 # The skill changes nothing in the repository meanwhile, and both designers read one state of it.
@@ -35,7 +42,7 @@ unchanged() {
 
 begin() { # <name> <claude|codex> -> CALL, its file prefix
   local attempt step
-  attempt=$(( $(jq --arg n "$1" '[.calls[] | select(.name == $n)] | length' "$D/state.json") + 1 ))
+  attempt=$(( $(jq --arg n "$1" '[.calls[] | select(.name == $n)] | length' "$D/$STATE") + 1 ))
   step="${1%-claude}"; step="${step%-codex}"
   CALL="$CALL_PREFIX-$step-c$attempt-$2"
   update --arg n "$1" --arg by "$2" --argjson a "$attempt" --argjson at "$(date +%s)" \
@@ -128,7 +135,8 @@ ask_codex() { # <name> <schema>: sends <D>/<CALL>.in through review.sh ask, then
   [ ! -f "$D/$CALL.call.json" ] || more="$(jq '{model, effort, tokens, seconds, exit}' "$D/$CALL.call.json")"
   case "$rc" in
     0) ;;
-    2|3|9) unsent "$name"; exit "$rc" ;;   # nothing reached Codex: not a call
+    2|3|9) # nothing reached Codex: not a call
+      if [ -n "$CALLS_MUST_END" ]; then end "$name" failed "$more"; else unsent "$name"; fi; exit "$rc" ;;
     *) end "$name" failed "$more"; exit "$rc" ;;
   esac
   settle "$name" "$D/$CALL.json" "$more" failed
