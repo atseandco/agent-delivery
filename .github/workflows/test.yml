@@ -84,6 +84,12 @@ jobs:
       - name: Earlier P1 left open at the plan review
         run: bash plugins/agent-delivery/skills/fix-issue/settle.test.sh
 
+      - name: Security pass
+        run: bash plugins/agent-delivery/skills/fix-issue/security-pass.test.sh
+
+      - name: Withheld points
+        run: bash plugins/agent-delivery/skills/fix-issue/withheld.test.sh
+
       - name: Verified diff
         run: bash plugins/agent-delivery/skills/fix-issue/verified-diff.test.sh
 

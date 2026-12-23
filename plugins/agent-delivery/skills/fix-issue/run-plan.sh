@@ -18,7 +18,8 @@
 #       blank line, then the file, which holds the sections "## Plan", "## Obligations"
 #       and "## Ledger". The file goes through `review.sh scan` first; nothing is posted
 #       unless it is clean. 0 posted, 2 usage, a missing section or a failed post,
-#       3 a secret-shaped value, 9 a path of the repository (review.sh scan).
+#       3 a secret-shaped value, 9 a path of the repository (review.sh scan), 15 a point that
+#       is withheld (withheld.sh check).
 #   run-plan.sh post --to <body-file> <issue> <continue|stop> <file>
 #       writes the body to <body-file> in place of posting it (tests).
 
@@ -96,6 +97,9 @@ cmd_post() {
   local rc=0
   bash "$HERE/review.sh" scan "$file" || rc=$?
   [ "$rc" -eq 0 ] || { echo "run-plan: not posted (review.sh scan exit $rc)" >&2; exit "$rc"; }
+
+  # In public, a withheld point is in no section, "## Question" included (issue #13)
+  bash "$HERE/withheld.sh" check "$file" || { rc=$?; echo "run-plan: not posted (withheld.sh check exit $rc)" >&2; exit "$rc"; }
 
   BODY="$(mktemp)"; trap 'rm -f "$BODY"' EXIT
   local body="$BODY"

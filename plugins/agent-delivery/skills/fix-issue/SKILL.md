@@ -144,8 +144,11 @@ Then:
 ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/run-plan.sh post $ARGUMENTS <continue|stop> <file>
 ```
 
+Before you write it, classify what the reviewers found (What is never published, below): the comment is public.
+
 Exit `3` or `9` (`review.sh scan` refused the file): rebuild it without the value, or with
-the repository root replaced by `.`, and post once more. Refused again, or exit `2`: say
+the repository root replaced by `.`, and post once more. Exit `15`: it holds a withheld point; take it out, and post
+once more. Refused again, or exit `2`: say
 so in the conversation and in the declared stop if there is one; that alone does not stop
 the run. `run-plan.test.sh` tests the script.
 
@@ -199,8 +202,8 @@ non-ignored file intent-to-add, as step 7 does).
 
 ## 7. Review the diff, for correctness and against the issue
 
-Two reviews, in this order. Neither replaces the other: the first looks for bugs in the
-diff, the second checks it against the issue.
+Two reviews, in this order, with a security pass between them when the diff touches a sensitive area. None
+replaces another: the first looks for bugs in the diff, the last checks it against the issue.
 
 For correctness: run the built-in `/code-review` with no target, so that it covers the
 uncommitted changes, new files included. It runs in the background by default, so its
@@ -208,6 +211,33 @@ findings arrive later: wait for its findings before going further, and never com
 before they are in. Fix those that affect correctness; report the others without
 fixing them. `/code-review` is not part of the agreement rule. If it led to a change,
 run step 6 again.
+
+For security, then, so that what it changes is reviewed: a script says whether the diff touches an area that the
+profile calls sensitive (`sensitive_areas`).
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/security-pass.sh prepare <dir>
+```
+
+- Exit `1`: it touches none, or the profile names none. Start no subagent, and go on.
+- Exit `0`: start a new `agent-delivery:security` subagent with this prompt and nothing else: "Your input is the file `<input>`.
+  Read all of it, in order, with as many Read calls as it takes, before you answer." Write its final message, verbatim, to
+  `<output>`; both paths are printed. Then, with the values Claude Code reports for the subagent, leaving out one that it does not report:
+
+  ```bash
+  ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/security-pass.sh accept <dir> [--model <id>] [--tokens <n>] [--seconds <n>]
+  ```
+
+  Exit `5`: the answer is refused; run `prepare` again and make the same call once more. Refused twice, or no answer: the pass
+  did not come back; stop and say so.
+- Follow the `next:` line. A weakness that the change introduces is fixed in this run, with a test, then step 6 runs again, and
+  `prepare` gives the one pass that follows a fix. There is no third, whatever the second finds: fix it and run step 6 again; the
+  agreement review reads that fix. When you judge a finding wrong, or cannot fix it here, withhold it and tell the maintainer why. One that
+  you judge right and cannot fix stops the run, with reason `review`.
+- A weakness that `main` holds already is not fixed here. The script has withheld it (What is never published, below).
+
+`3` (a secret-shaped value in the diff), `7` or `9` is read as in One cycle, item 4; any other exit code: stop for the maintainer.
+`security-pass.test.sh` tests the script.
 
 Against the issue: mark every new file with `git add -N <file>`, so that `git diff main`
 contains it. Then run the agreement review (below) on `git diff main` with the latest
@@ -257,6 +287,9 @@ every printed path in backticks, separated by commas, and `<how>` either "create
 maintainer" or "approved in the maintainer's comment <URL>". When it prints nothing, the
 body has no such line. Exit `2`: the list could not be made; declare the stop with reason
 `failure` and stop for the maintainer.
+
+Every title and body below is public: write them after What is never published, below, which replaces with one sentence each
+line that these rules ask for on a withheld point, a draft's findings and a disagreement included.
 
 Then open the pull request into `main`; when the decision of step 7 was `draft`, open it
 as a draft (`gh pr create --draft`), and put, right after the protected-paths line if there
@@ -318,7 +351,8 @@ Once the pull request is open, the run has delivered. Declare no stop, whatever 
 check, a check still running, a failure of the script, or a refusal with "Run bound reached: duration". Say what
 is known, and end.
 
-Report, in the pull request body and in the conversation:
+Report, in the pull request body and in the conversation, where the withheld points are said in the conversation alone (What is
+never published, below):
 
 - the files changed, and why;
 - the tests added, and what each one would have caught;
@@ -328,6 +362,8 @@ Report, in the pull request body and in the conversation:
 - when step 2 settled a point: each targeted check and its answer, and what `review.sh settle` printed;
 - the verification obligations of step 2, and the evidence step 7 found for each;
 - the `Run plan:` comment step 2 started from, if any, and the one it posted;
+- whether the security pass ran, how many times, with its model, tokens and seconds, and each weakness that the change
+  introduced and that the run fixed;
 - every finding of the three reviews (the `reviewer` subagent, `/code-review`, the
   second reviewer) and what was done with each; for each blocking finding, its
   identifier, its origin, its priority, its basis, the author's change and its resolution
@@ -343,6 +379,47 @@ Report, in the pull request body and in the conversation:
 - anything found and deliberately not fixed;
 - the pull request URL (conversation only);
 - what the issue's Proof asks for that only the maintainer can observe.
+
+## What is never published
+
+A weakness that `main` holds already, or that the change leaves open, appears in no issue, pull request, commit, branch name, `Run
+plan:` comment, declared stop, or test output that the CI prints. This holds for every finding of steps 2 and 7, whoever made it:
+the `reviewer` subagent, Codex, `/code-review`, the security pass, or you. One that the change introduced and that you fixed before
+any push may be named. You classify each finding; in doubt, withhold it.
+
+1. Withhold it as soon as the output that holds it is taken in, before anything else is posted. `<list>` is the list of the output (`blocking_findings`,
+   `verification_obligations`, `non_blocking_findings`, `findings`), `<n>` the finding's place in it, from 1. The security pass's own script
+   does this for what `main` holds already. When two reviewers found the same point, withhold both findings, since their words differ.
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/withheld.sh add <output.json> <list> <n>
+   ```
+
+   A finding that is in no such output, or that has neither place nor quote there, is first written to a file of the scratch directory,
+   as `{"titles": ["..."], "places": ["<path>:<line>"], "quotes": ["..."], "detail": "...", "from": "..."}`, and the same command takes that
+   file alone, without `<list>` nor `<n>`. The points are kept outside git, for the later runs too. Never change or delete one: that is the maintainer's.
+2. Before the run ends, however it ends, give the maintainer each point whole in the conversation, with the way to report it that the product's
+   `SECURITY.md` gives. This prints both:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/withheld.sh list
+   ```
+
+3. In public, in place of every line about a withheld point (finding, obligation, ledger entry, draft finding, disagreement, held
+   question), write this sentence once, whatever their number: "A point of this run waits for the maintainer." Say
+   neither its area nor its nature, nor which review found it, nor its priority. The next attempt does not find it in the
+   `Run plan:` comment: say so in the conversation.
+4. The plugin's scripts check each text that they post, and the run guards check `git commit`, `git push` and each `gh` command that
+   writes. They look for the titles, the quotes, the sentences and the places. Exit `15`, or a refusal that begins "Run guard: withheld": take the
+   point out, and never reword it to get past the check, which does not recognise other words for the same thing. Read each text again yourself for that reason.
+5. All of this protects a public repository. GitHub says which one is, and a visibility that cannot be read means public. When this prints
+   `private`, the public texts name every finding as the steps say:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/withheld.sh visibility
+   ```
+
+`withheld.test.sh` tests the script and the guard.
 
 ## Bounds of a run
 
@@ -383,7 +460,8 @@ reviewer that did not come back; `decision` for an open decision or a question o
 maintainer or the client can answer; `failure` for anything else. `<value>` and `<limit>`
 are the bound's, or `-` when no bound is involved. `<what was done>` names the branch, the
 commits, the pull request if any, the last step reached, and the `Run plan:` comment step 2
-posted, if any. The format of the comment is
+posted, if any, and no withheld point (What is never published): exit `15` posts nothing, and the same stop is declared again without
+it. The format of the comment is
 fixed in `declare-stop.sh`.
 `${CLAUDE_PLUGIN_ROOT}/hooks/run-bounds.test.sh` tests the hook, the count and the stop's arguments.
 
@@ -392,13 +470,15 @@ fixed in `declare-stop.sh`.
 The plugin's hooks (`${CLAUDE_PLUGIN_ROOT}/hooks/run-guards.sh`) refuse, with a reason that
 begins "Run guard:", what a run must not do:
 
-- an edit of a file in the work tree while a reviewer runs (the `reviewer` subagent or
-  `review.sh codex`), and, meanwhile, any Bash command but the declared stop, `review.sh` and a
+- an edit of a file in the work tree while a reviewer runs (the `reviewer` subagent, the security pass or
+  `review.sh codex`), and, meanwhile, any Bash command but the declared stop, `review.sh`, `withheld.sh` and a
   few read-only commands. Wait for the review to end: the refusal ends with it;
 - a push of a commit that does not contain `origin/main`, which the guard fetches itself just
   before; rebase as step 9 says;
 - a bypass of Git hooks: `--no-verify`, `git commit -n`, a `core.hooksPath` override, a
-  `GIT_CONFIG_*` variable, a change under `.git/`. Fix what a hook reports instead.
+  `GIT_CONFIG_*` variable, a change under `.git/`. Fix what a hook reports instead;
+- once a point is withheld, a commit message, a push or a `gh` command that writes, when it holds the point or when its text cannot be read:
+  give the text in a file, and run the command alone (What is never published).
 
 What a guard cannot read with certainty, it refuses: run the command alone, plainly, with no
 alias, wrapper, substitution or shell given a string. A message (`git commit -m`, `gh pr create

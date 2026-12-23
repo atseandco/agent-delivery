@@ -20,7 +20,7 @@
 #   profile.sh regex <glob>     prints the anchored ERE of a glob, as the other commands match it
 #
 # The profile is AGENT_PROFILE, or else .claude/agent-profile.json at the root of the git work
-# tree. Its format is "agent-profile/1"; every key but business_process is required, no other is
+# tree. Its format is "agent-profile/1"; every key but business_process and sensitive_areas is required, no other is
 # accepted, and "$comment" is allowed at its top level and in each table entry:
 #   repository          "<owner>/<name>"
 #   logins              { agent, maintainer }: the GitHub logins whose comments the tooling trusts
@@ -35,6 +35,8 @@
 #                         Business Processes, domain: path of the domain files, situations: [each
 #                         one always examined], forbidden_terms: [each term the business documents
 #                         may not contain, whatever its case] }, at least one situation
+#   sensitive_areas     optional, read by security-pass.sh (issue #13): [ { paths: [glob], stake: what is at
+#                         stake there, in a few words } ], at least one. Without it there is no security pass
 # Paths are relative to the work tree's root, never absolute and never through "..". In a glob,
 # "**" alone is any path, "**/" any number of directories, a trailing "/**" anything below the
 # directory, "*" anything within one path segment.
@@ -64,7 +66,7 @@ problems() {
     def need($k; $at): ($k - keys)[] | "\($at)\(.): missing";
     if type != "object" then "(root): not an object" else
     ["schema","repository","logins","decisions_index","issues","protected_paths","verification","run_bounds"] as $top
-    | only($top + ["business_process"]; ""), need($top; ""),
+    | only($top + ["business_process", "sensitive_areas"]; ""), need($top; ""),
       (if has("schema") and .schema != "agent-profile/1" then "schema: \(.schema | tojson), expected \"agent-profile/1\"" else empty end),
       (if has("repository") and (.repository | type == "string" and test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$") | not) then "repository: not \"<owner>/<name>\"" else empty end),
       (.logins // null | if . == null then empty elif type != "object" then "logins: not an object" else
@@ -109,6 +111,14 @@ problems() {
            (("directory","domain") as $k | select(has($k) and (.[$k] | rel | not)) | "business_process.\($k): not a relative path inside the work tree"),
            (if has("situations") and (.situations | strs and length > 0 | not) then "business_process.situations: not a non-empty list of situations" else empty end),
            (if has("forbidden_terms") and (.forbidden_terms | strs | not) then "business_process.forbidden_terms: not a list of terms" else empty end)
+         end end),
+      (if has("sensitive_areas") | not then empty else .sensitive_areas | if type != "array" or length == 0 then "sensitive_areas: not a non-empty list" else
+         (to_entries[] | .key as $i | .value | "sensitive_areas[\($i)]" as $at
+          | if type != "object" then "\($at): not an object" else
+              only(["paths","stake"]; "\($at)."), need(["paths","stake"]; "\($at)."),
+              (if has("paths") and (.paths | strs and length > 0 | not) then "\($at).paths: not a non-empty list of globs" else empty end),
+              (if has("stake") and (.stake | type == "string" and test("[^[:space:]]") | not) then "\($at).stake: does not say what is at stake" else empty end)
+            end)
          end end)
     end' "$1"
 }

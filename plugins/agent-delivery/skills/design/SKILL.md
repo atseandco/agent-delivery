@@ -170,6 +170,9 @@ or an output, or ask a designer once more to obtain a signature.
   and give the path of `record.md`. Never shorten it yourself.
 - `14`: the record is posted, its details are not. Look at the issue; if they are not there, run `post`
   once more: it posts them alone.
+- `15`, from `post`: the record holds a weakness that is withheld, and nothing was posted. The section "What is never published" of
+  `${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/SKILL.md` applies to every text of this skill. Never edit the record: give it to the maintainer
+  in the conversation.
 - `4` (the work tree changed), `6` (Codex unavailable), `7` (the validator could not run), `8` (the call
   exceeded its minutes), `11` (the brief, the facts or an accepted output changed: the signature is void), `2`: stop and say so.
   After `6` or `8` on the last verdict, `record` still works, on the first version. Never retry with

@@ -36,7 +36,8 @@
 # Its first line alone identifies it; every stop except "attempts",
 # "reviewer-unavailable" and "setup" counts as an attempt, and "main-moved" only beyond
 # main_moved_free_stops_per_issue (attempts.sh).
-# Exit 0 posted, 2 usage error or the post failed.
+# Exit 0 posted, 2 usage error or the post failed, 15 the text holds a point that is withheld
+# (withheld.sh, issue #13): the same stop, declared again without it, is posted.
 
 set -euo pipefail
 
@@ -66,6 +67,8 @@ if [ "$reason" = reviewer-unavailable ]; then
   LINE="- To go on: ${go}" awk '/^- Stopped at: / { print ENVIRON["LINE"] } { print }' "$body" > "$body.new" && mv "$body.new" "$body"
 fi
 
+rc=0; bash "$(dirname "$(realpath "$0")")/withheld.sh" check "$body" || rc=$?
+[ "$rc" -eq 0 ] || { echo "declare-stop: not posted (withheld.sh check exit $rc). Declare it again without the point" >&2; exit "$rc"; }
 url="$(gh api "repos/{owner}/{repo}/issues/$issue/comments" -F "body=@$body" --jq '.html_url')" \
   || die "could not post the stop on issue #$issue"
 echo "declared: $url"

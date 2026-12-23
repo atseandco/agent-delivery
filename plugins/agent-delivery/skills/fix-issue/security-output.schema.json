@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "security-output.schema.json",
+  "title": "Security pass output",
+  "description": "The answer of the security pass on a diff (issue #13). No finding is a normal answer: findings is then [].",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "findings",
+    "read_markers"
+  ],
+  "properties": {
+    "findings": {
+      "description": "Each weakness that an attacker can use, and nothing else.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "read_markers": {
+      "description": "Every read marker of the input, in the order the input gives them, and nothing else: a line of its own of the form read-marker-<ten digits>.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "entry",
+        "path_to_harm",
+        "location",
+        "quote",
+        "origin",
+        "fix"
+      ],
+      "properties": {
+        "title": {
+          "description": "The weakness, in one sentence.",
+          "type": "string"
+        },
+        "entry": {
+          "description": "What the attacker controls, and who that attacker is: a parameter, a header, a file, a message, a repeated call.",
+          "type": "string"
+        },
+        "path_to_harm": {
+          "description": "Each step from that entry to the harm, with the file and line of each, and the harm itself.",
+          "type": "string"
+        },
+        "location": {
+          "description": "The line where the defence is missing or wrong: <path>:<line> or <path>:<line>-<line>, the path from the root, the line as the file is now.",
+          "type": "string",
+          "pattern": "^.+:[1-9][0-9]*(-[1-9][0-9]*)?$"
+        },
+        "quote": {
+          "description": "The words of that line, copied exactly. Never a credential.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "introduced: the change creates it or opens a way to it. existing: it would be there without the change.",
+          "type": "string",
+          "enum": [
+            "introduced",
+            "existing"
+          ]
+        },
+        "fix": {
+          "description": "The smallest change that closes it.",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -248,6 +248,9 @@ Then Codex's, in the background if it can outlast your Bash limit:
 ${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh codex <dir>
 ```
 
+A way in which today's product can be misused already is not a situation to design: withhold it, as the section "What is never published" of
+`${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/SKILL.md` says, which applies to every text of this skill. Exit `15` of a script: a text holds a withheld point.
+
 Exit `5`, for either: the output is refused, for the reason printed. Ask once more, from its first command. Refused twice,
 or any other exit code: say what was printed, and end. Never edit an output, and never replace an explorer.
 
@@ -347,7 +350,8 @@ or change the files that the decision file names, and no other:
 - No technology name, no mechanism, no implementation plan.
 - A rule may rest on a proposed choice, `P<n>`, in the maintainer's words when they changed it.
 - Every scenario has a Given, a When and a Then that somebody can observe. Refusals and misuse have their own
-  scenarios, which say what must not happen and how one sees that it did not.
+  scenarios: the Then of a misuse says what is refused, and what stays unchanged. A misuse that brings no behaviour which another
+  scenario does not already show is out, in the trace, with that scenario as its reason.
 - A rule without a source, an answer, a proposed choice or the maintainer's own words is not written: it is a question.
 
 Write the trace, `trace.json`, with the documents and not after them: each rule with its source, each answer with what carries
