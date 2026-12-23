@@ -12,7 +12,11 @@
 #       <ids>: the identifiers the input asked this reviewer to resolve, one per line
 #       (identifier, then optionally a tab and a title); without it, none.
 #       --markers: the markers file `mark` wrote for the input; the output's read_markers
-#       must be every one of them, in order, and nothing else (ADR-ORG-013).
+#       must be every one of them, in order, and nothing else (ADR-ORG-013). It then says, on
+#       "evidence:" lines, whether the words that each blocking finding quotes are where the finding
+#       says, in <input> or in a file of the work tree, white space apart (issue #10). That changes
+#       neither the exit code nor a decision. Without --markers, an output that a version before 1.10.0
+#       saved is accepted in its own form, without exact locations nor quotes.
 #   review.sh repeat  <dir>/<step>-c<n>-<claude|codex>
 #       asks once more for an output that check refused (ADR-ORG-017 section 5, issue #23), under the
 #       names every review gives a call's files: <call>.in, .in.markers, .ids, .json ... It checks the
@@ -70,7 +74,8 @@
 #       finding stops the plan and the diff at either cycle (ADR-ORG-012).
 #   review.sh codex   <input> <output.json> <prefix> [<ids>]
 #       scan, review lock, copy of the working tree, auth record, guard, codex exec on the copy
-#       under a permission profile that denies the repository, guard, lock released, check (with <ids>, and
+#       under a permission profile that denies the repository and at the reasoning effort
+#       REVIEW_EFFORT, guard, lock released, check (with <ids>, and
 #       with --markers <input>.markers when `mark` marked the input).
 #       0 approve or block (read the verdict), 2 refused (a .codex/ entry, an unusable
 #       path, unreadable run bounds), 3 secret, 4 write, 5 invalid, 6 second reviewer
@@ -231,6 +236,12 @@ check_schema() {
   return "$rc"
 }
 
+# The form of a blocking finding before 1.10.0: no quote, and a place that could be missing or vague
+# (issue #10). Prints the schema with that form, for an output that no call of this version gave.
+earlier_schema() {
+  jq '."$defs".blocking_finding |= (.required -= ["evidence"] | del(.properties.evidence) | .properties.location = {"$ref": "#/$defs/location"})' "$SCHEMA"
+}
+
 check_markers() {
   local out="$1" markers="$2" nwant ngot
   nwant="$(grep -c . "$markers" || true)"; ngot="$(jq '.read_markers | length' "$out")"
@@ -257,10 +268,12 @@ cmd_validate() {
 # resolutions, a P0 is never an obligation, and the resolutions answer exactly the
 # identifiers the input listed.
 # After a refusal of a call's output, the last line says what comes next: a repeat, or `invalid`.
+CALL_INPUT=""   # the input of the call that cmd_codex just made
 CALL_NAME='^.+-c[0-9]+-(claude|codex)$'
 cmd_check() {
-  local rc=0 call="${1%.json}"
+  local rc=0 call="${1%.json}" input="${3:-}"
   check_output "$@" || rc=$?
+  if [ "$rc" -eq 0 ]; then report_evidence "$1" "${CALL_INPUT:-${input%.markers}}" || echo "evidence: could not be checked"; fi
   if [ "$rc" -eq 5 ] && [[ "$(basename "$call")" =~ $CALL_NAME ]]; then
     if [ -e "$call.refused.json" ]; then echo "check: refused twice, this output is invalid: it counts as one blocking finding"
     else echo "check: refused, asked for once more through: review.sh repeat $call"; fi
@@ -272,7 +285,15 @@ check_output() {
   outside_repo "$out"
   if [ -n "$ids" ]; then [ -f "$ids" ] || die 2 "no such identifiers file: $ids"; fi
   if [ -n "$markers" ]; then [ -f "$markers" ] || die 2 "no such markers file: $markers"; fi
-  check_schema "$out" "$SCHEMA" || return $?
+  if [ -z "$markers$CALL_INPUT" ] && jq -e '.blocking_findings | length > 0 and all(.[]; type == "object" and (has("evidence") | not))' "$out" > /dev/null 2>&1; then
+    local earlier rc=0
+    earlier="$(mktemp --suffix=.json)"; earlier_schema > "$earlier"
+    check_schema "$out" "$earlier" || rc=$?
+    rm -f -- "$earlier"; [ "$rc" -eq 0 ] || return "$rc"
+    echo "check: a saved output, in the form of a version before 1.10.0: no exact location, no quote"
+  else
+    check_schema "$out" "$SCHEMA" || return $?
+  fi
   if ! jq -e '(.verdict == "block") == ((.blocking_findings | length) > 0 or any(.resolutions[]; .status == "unresolved"))' "$out" > /dev/null; then
     echo "check: INCONSISTENT, verdict $(jq -r .verdict "$out") with $(jq '.blocking_findings | length' "$out") blocking finding(s) and $(jq '[.resolutions[] | select(.status == "unresolved")] | length' "$out") unresolved"
     return 5
@@ -292,6 +313,80 @@ check_output() {
     return 5
   fi
   echo "check: verdict $(jq -r .verdict "$out"), blocking $(jq '.blocking_findings | length' "$out"), obligations $(jq '.verification_obligations | length' "$out"), resolved $(jq '[.resolutions[] | select(.status == "resolved")] | length' "$out") of $(jq '.resolutions | length' "$out"), non-blocking $(jq '.non_blocking_findings | length' "$out")"
+}
+
+# The words a blocking finding quotes, looked for where it says they are (issue #10). A quote under
+# QUOTE_MIN characters, or with fewer than QUOTE_SIGNS letters or digits, is in most inputs by chance; one over
+# QUOTE_MAX points at nothing, since a copy of the input would pass. The schema tells the reviewers
+# the same bounds. The report changes no exit code and no decision: a finding blocks all the same.
+QUOTE_MIN=15; QUOTE_SIGNS=10; QUOTE_MAX=600
+
+shape_of() { # <text>: the name of the first secret shape in it, or nothing
+  local entry
+  for entry in "${SECRET_PATTERNS[@]}"; do
+    if grep -qE -e "${entry#*|}" <<< "$1"; then echo "${entry%%|*}"; return 0; fi
+  done
+}
+shown() { # <text>: on one line, or its shape in place of a secret-shaped value
+  local shape; shape="$(shape_of "$1")"
+  if [ -n "$shape" ]; then echo "(not printed: $shape shape)"; else printf '"%s"' "$(squeeze <<< "$1")"; fi
+}
+squeeze() { LC_ALL=C tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'; }
+
+# The file a source names: a file that git does not ignore, as in the copy that Codex reads, and no
+# link, so that the search reaches nothing else. A reviewer may add ./, a line, or the root it read from.
+source_file() { # <source> -> its path from the root, or 1
+  local f="$1" copy
+  copy="$(realpath -m -- "${TMPDIR:-/tmp}")/fix-issue-review."
+  case "$f" in "$REPO"/*) f="${f#"$REPO"/}" ;; "$copy"????????/*) f="${f#"$copy"????????/}" ;; esac
+  f="${f#./}"
+  [ -f "$REPO/$f" ] || { [[ "$f" =~ ^(.+):[0-9]+(-[0-9]+)?$ ]] && f="${BASH_REMATCH[1]}"; }
+  [ -n "$f" ] && [ -f "$REPO/$f" ] && [ ! -L "$REPO/$f" ] || return 1
+  git -C "$REPO" --literal-pathspecs ls-files --cached --others --exclude-standard -- "$f" 2>/dev/null | grep -qxF -e "$f" || return 1
+  printf '%s\n' "$f"
+}
+
+# The line of a file where a quote starts, or 1: a literal search in the file's words on one line, its
+# read markers left out. A reviewer that reads its input on stdin cannot always count its lines.
+quote_line() { # <quote, squeezed> <file>
+  { grep -avnxE -e "$MARKER_RE" -- "$2" || true; } | LC_ALL=C Q="$1" awk '
+    { n = $0; sub(/:.*/, "", n); l = substr($0, length(n) + 2)
+      gsub(/[[:space:]]+/, " ", l); sub(/^ /, "", l); sub(/ $/, "", l)
+      if (l == "") next
+      at[++k] = length(all) + (k > 1 ? 2 : 1); no[k] = n; all = all (k > 1 ? " " : "") l }
+    END { p = index(all, ENVIRON["Q"]); if (!p) exit 1
+      while (at[k] > p) k--
+      print no[k] }'
+}
+
+report_evidence() { # <output.json> <input, or empty>
+  local out="$1" input="$2" n=0 total bad=0 row title quote src where text file said head at
+  total="$(jq '[.blocking_findings[] | select(has("evidence"))] | length' "$out")"
+  [ "$total" -gt 0 ] || return 0
+  while IFS= read -r row; do
+    n=$((n + 1))
+    title="$(jq -r .title <<< "$row")"; src="$(jq -r .evidence.source <<< "$row")"
+    quote="$(jq -r .evidence.quote <<< "$row" | squeeze)"
+    head="evidence: finding $n ($(jq -r .priority <<< "$row"), $(shown "$(jq -r .location <<< "$row")")) $(shown "$title"):"
+    said=""; text=""; where=""
+    if [ -z "$quote" ]; then said="its quote proves nothing: it is empty"
+    elif [ "$(jq -Rs 'rtrimstr("\n") | length' <<< "$quote")" -lt "$QUOTE_MIN" ]; then said="its quote proves nothing: under $QUOTE_MIN characters"
+    elif [ "$(jq -Rs '[match("[\\p{L}\\p{N}]"; "g")] | length' <<< "$quote")" -lt "$QUOTE_SIGNS" ]; then said="its quote proves nothing: under $QUOTE_SIGNS letters or digits"
+    elif [ "$(jq -Rs 'rtrimstr("\n") | length' <<< "$quote")" -gt "$QUOTE_MAX" ]; then said="its quote proves nothing: over $QUOTE_MAX characters"
+    elif [[ "$src" =~ ^input(:[0-9]+(-[0-9]+)?)?$ ]] || { [ -n "$input" ] && [ "$src" = "$input" ]; }; then
+      where="the input"; [ -z "$input" ] || text="$input"
+      [ -n "$text" ] || said="its quote was not looked for: no input was given"
+    elif file="$(source_file "$src")"; then where="$file"; text="$REPO/$file"
+    else said="its quote was not looked for: $(shown "$src") is no such file of the work tree"
+    fi
+    if [ -n "$text" ]; then
+      if at="$(quote_line "$quote" "$text")"; then said="quote found in $where, line $at"
+      else said="quote NOT FOUND in $where: $(shown "$quote")"; fi
+    fi
+    case "$said" in "quote found"*) ;; *) bad=$((bad + 1)) ;; esac
+    echo "$head $said"
+  done < <(jq -c '.blocking_findings[] | select(has("evidence"))' "$out")
+  echo "evidence: $total blocking finding(s), $bad without a quote that was found"
 }
 
 # The repeat of a refused output (ADR-ORG-017 section 5). The reason is the check's own, without the
@@ -766,6 +861,7 @@ run_codex() { # input out prefix schema [codex argument...]
   echo "codex: $(grep -m1 -E '^workdir:' "$prefix.stderr" || echo 'workdir: not printed')"
   echo "codex: $(grep -m1 -E '^(sandbox|permissions):' "$prefix.stderr" || echo 'sandbox: not printed')"
   echo "codex: model $(grep -m1 -E '^model:' "$prefix.stderr" | sed 's/^model:[[:space:]]*//' || true)"
+  echo "codex: reasoning effort $(grep -m1 -E '^reasoning effort:' "$prefix.stderr" | sed 's/^reasoning effort:[[:space:]]*//' || true)"
   echo "codex: tokens used $(grep -A1 -m1 -E '^tokens used' "$prefix.stderr" | tail -1 | tr -d '[:space:]' || true)"
   log_call "$prefix" "$rc" "$seconds"
 
@@ -783,11 +879,18 @@ run_codex() { # input out prefix schema [codex argument...]
   fi
 }
 
+# The reasoning effort of every review by Codex, never left to a default (issue #10). The levels depend on
+# the model: "low, medium, high, xhigh, max, or ultra" (Codex configuration reference, model_reasoning_effort,
+# https://learn.chatgpt.com/docs/config-file/config-reference). "high" was chosen by one trial, on the plan that
+# michaelatsey/saas-btp#276 stopped on (comment 7708051065): it found one accepted P1 more than "medium", in 176 s against
+# 80. One case shows a direction, it proves nothing: the run records now give what each level costs.
+REVIEW_EFFORT="high"
 cmd_codex() {
   local input="$1" out="$2" prefix="$3" ids="${4:-}"
   # one call, then at most one repeat: an output that is there is never asked for again by hand
   [ ! -s "$out" ] || die 12 "this call was made: $out is there. A refused output is asked for once more through: review.sh repeat <dir>/<step>-c<n>-codex, and only once"
-  run_codex "$input" "$out" "$prefix" "$SCHEMA"   # on its own, so that set -e stays on inside it
+  CALL_INPUT="$input"
+  run_codex "$input" "$out" "$prefix" "$SCHEMA" -c "model_reasoning_effort=\"$REVIEW_EFFORT\""   # on its own, so that set -e stays on inside it
   if [ -f "$input.markers" ]; then
     cmd_check "$out" "$ids" "$input.markers" || return $?
   else

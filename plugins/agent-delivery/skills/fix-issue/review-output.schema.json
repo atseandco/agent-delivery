@@ -68,10 +68,31 @@
       "description": "Where the defect is: 'path:line', 'path section', or a plan step. Null when the finding concerns the whole artifact.",
       "type": ["string", "null"]
     },
+    "blocking_location": {
+      "description": "The exact place of the defect: '<path>:<line>' for a file of the repository, its path from the root, or 'input:<line>' for the input; '<line>-<line>' for several lines. For a defect that is an absence, the line of the requirement that is not met.",
+      "type": "string",
+      "pattern": "^.+:[1-9][0-9]*(-[1-9][0-9]*)?$"
+    },
+    "evidence": {
+      "description": "The words the finding rests on, and where they are. A script looks for them there.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "quote"],
+      "properties": {
+        "source": {
+          "description": "Where the quoted words are: 'input' for the input, or a file of the repository by its path from the root, with nothing else.",
+          "type": "string"
+        },
+        "quote": {
+          "description": "The words, copied exactly as they are there, in one unbroken passage: no ellipsis, no correction; white space alone may differ. In a diff, keep the sign at the start of each line. 15 to 600 characters, of which at least 10 letters or digits: less could be there by chance, more points at nothing. For a defect that is an absence, the requirement that is not met. Never a credential, a key or a connection string.",
+          "type": "string"
+        }
+      }
+    },
     "blocking_finding": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["title", "detail", "location", "basis", "priority", "trigger", "consequence", "regression", "recommendation", "escalation"],
+      "required": ["title", "detail", "location", "evidence", "basis", "priority", "trigger", "consequence", "regression", "recommendation", "escalation"],
       "properties": {
         "title": {
           "description": "One-line statement of the defect.",
@@ -81,7 +102,8 @@
           "description": "What is wrong and why, with the evidence the reviewer read.",
           "type": "string"
         },
-        "location": { "$ref": "#/$defs/location" },
+        "location": { "$ref": "#/$defs/blocking_location" },
+        "evidence": { "$ref": "#/$defs/evidence" },
         "basis": { "$ref": "#/$defs/blocking_basis" },
         "priority": { "$ref": "#/$defs/priority" },
         "trigger": {

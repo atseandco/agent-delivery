@@ -259,8 +259,9 @@ body has no such line. Exit `2`: the list could not be made; declare the stop wi
 Then open the pull request into `main`; when the decision of step 7 was `draft`, open it
 as a draft (`gh pr create --draft`), and put, right after the protected-paths line if there
 is one, the line `Draft for the maintainer's arbitration (ADR-ORG-010 §5): open P1 findings
-below.` followed by one line per open finding: its identifier, title, evidence and the
-criterion that resolves it. Never mark it ready for review: that is the maintainer's.
+below.` followed by one line per open finding: its identifier, title, evidence, the
+criterion that resolves it and, when its quote was not found, what its `evidence:` line says. Never mark
+it ready for review: that is the maintainer's.
 Its title is the commit subject. Its body follows `.github/pull_request_template.md`;
 "Verification" states only what was run or observed in this session, and carries the
 report of step 10, so that the maintainer reviews without re-running anything; "To weigh before
@@ -324,10 +325,10 @@ Report, in the pull request body and in the conversation:
 - every finding of the three reviews (the `reviewer` subagent, `/code-review`, the
   second reviewer) and what was done with each; for each blocking finding, its
   identifier, its origin, its priority, its basis, the author's change and its resolution
-  per cycle;
+  per cycle, and, when its quote was not found or proves nothing, what its `evidence:` line says;
 - each output that was refused and asked for once more: the reviewer, the cycle, the check's error, and
   what the repeat gave;
-- for each second-reviewer run, a repeat included, the Codex version, the model, the `tokens used` and the
+- for each second-reviewer run, a repeat included, the Codex version, the model, the reasoning effort, the `tokens used` and the
   authentication it used, the copy (`copy:` lines), the permission profile and the
   denied paths (`permissions:` line), and the `workdir:` and `sandbox:` lines Codex
   printed, as `review.sh codex` printed them;
@@ -501,8 +502,31 @@ A cycle is one evaluation by each reviewer. A step has at most two cycles.
    reviewer's `read_markers` to be every one of them, in order. An input is marked once
    (`2` otherwise): an input to change, as after the scan's exit `9`, is rebuilt from the
    start, its markers file removed, and marked again.
-2. The `reviewer` subagent:
-   - record the work tree:
+2. Both reviewers, at the same time. First, both inputs are built, marked and scanned; an exit `3` or `9`
+   here is read in item 4, and neither reviewer has started:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh scan <dir>/<step>-c<n>-claude.in
+   ```
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh scan <dir>/<step>-c<n>-codex.in
+   ```
+
+   Then the subagent (below) and `review.sh codex` (item 3) start together, in one message, neither
+   waiting for the other: `review.sh codex` in the background, since it can outlast your Bash limit. The
+   cycle waits for both: decide, revise and declare nothing before the last one has ended, except the
+   stop that "Run bound reached: duration" asks for. Take in each output as soon as its own reviewer ends,
+   whichever is first. A refused output is asked for once more at once: its repeat does not wait for the
+   other reviewer, and stays in this cycle.
+
+   A failure of one does not lose the other. When a call fails, let the other reviewer end, and take in its
+   output, its check and its repeat included, before you stop: that output is kept under its usual
+   name. When the same session goes on (item 4), only the call that failed is made again; the reviewer whose
+   output is there is not asked again.
+
+   The `reviewer` subagent:
+   - record the work tree, before either reviewer starts:
 
      ```bash
      ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh guard <dir>/<step>-c<n>-claude.before
@@ -527,7 +551,7 @@ A cycle is one evaluation by each reviewer. A step has at most two cycles.
      ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh check <dir>/<step>-c<n>-claude.json <dir>/<step>-c<n>-claude.ids --markers <dir>/<step>-c<n>-claude.in.markers
      ```
 
-3. The second reviewer:
+3. The second reviewer, started with the subagent:
 
    ```bash
    ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh codex <dir>/<step>-c<n>-codex.in <dir>/<step>-c<n>-codex.json <dir>/<step>-c<n>-codex <dir>/<step>-c<n>-codex.ids
@@ -539,6 +563,7 @@ A cycle is one evaluation by each reviewer. A step has at most two cycles.
    repository and the scratch directory, and refuses (`2`) when that copy would hold a
    `.codex/` entry; records the authentication; guards the working tree around the run;
    runs `codex exec --ephemeral --ignore-user-config --skip-git-repo-check -C <copy>`
+   at the reasoning effort the script sets, never a default,
    with a permission profile passed through `-c` (extends `:read-only`, denies every
    path that reaches the repository root, every other worktree of the repository and
    the common git directory, found from `/proc/self/mountinfo`, selected with
@@ -558,10 +583,11 @@ A cycle is one evaluation by each reviewer. A step has at most two cycles.
      which is not counted as an attempt (issue #445), and a stop on `8` with reason
      `codex-review`. Never retry with another tool or model, never pass `-m`, and never
      edit the input to get past the secret scan.
-     On `6` or `7`, `<what was done>` also says what the maintainer has to repair, as the output names it, with
+     On `6`, `7` or `8`, `<what was done>` also says what the maintainer has to repair, as the output names it, with
      a folder of the work tree by its relative path. Leave the change uncommitted in the work tree. When the
-     maintainer says in this same session that it is repaired, go on from the refused call, in the same
-     cycle: after `6`, the same command with the same files; after `7`, the `check` of the output that is there.
+     maintainer says in this same session that it is repaired, or to make the call again, go on from the refused
+     call, in the same cycle, and make no other: after `6` or `8`, the same command with the same files; after
+     `7`, the `check` of the output that is there.
    - `9` (the input holds a path of the repository, at the lines `review.sh` names; it
      was not sent): not a stop. Rebuild that input with the repository root replaced by
      `.` (item 1), then run the call again; the cycle is the same cycle. A rebuilt input
@@ -585,7 +611,13 @@ A cycle is one evaluation by each reviewer. A step has at most two cycles.
      list. No other exit code leads to a repeat.
    - Any other exit code, `2` included (a path inside the repository, a usage error, a
      failing command): the review did not run; stop for the maintainer.
-   - The subagent returns nothing: the review did not come back; stop and say so.
+   - The subagent returns nothing: the review did not come back; stop and say so, once Codex has ended and its
+     output is taken in.
+
+   When an output passes, `check`, alone or inside `review.sh codex`, says on its `evidence:` lines whether the words
+   that each blocking finding quotes are where the finding says, in the input or in a file of the work tree.
+   A quote that is not found, or that proves nothing, changes no exit code and no decision: the finding still
+   blocks. Say so beside the finding wherever you report it, and never correct a quote.
 
 ### The ledger
 
@@ -595,7 +627,8 @@ Keep a ledger in the scratch directory, per step. Each blocking finding has the 
 revised once, and goes back to each reviewer under its own. For each record its origin,
 priority, basis, the author's change and its resolution per cycle. Record the obligations
 of step 2 under their identifiers (`<dir>/obligations.json`), every non-blocking finding and what
-was done with it, each refused output with the check's error, and each cycle's `decide` output.
+was done with it, each refused output with the check's error, the `evidence:` line of each blocking
+finding, and each cycle's `decide` output.
 
 ### Deciding
 

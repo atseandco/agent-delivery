@@ -9,17 +9,23 @@
 #   run-record.sh session-end     SessionEnd: closes the session's open run, publishes
 #   run-record.sh session-start   SessionStart: closes runs left open by a session that ended
 #                                 without SessionEnd, publishes every unpublished record
+#   run-record.sh subagent-start  SubagentStart, SubagentStop and PreToolUse (Read) of the reviewer
+#   run-record.sh subagent-stop   subagent: when each of its reviews starts and ends, and the input it
+#   run-record.sh subagent-read   reads, whose name gives the step and the cycle (issue #10)
 #   run-record.sh publish         publishes every closed, unpublished record of the workspace
 #
 # A workspace, a Claude Code session, a run (one /fix-issue invocation, its run_id) and an
 # attempt (#370) are distinct. State lives in .claude/logs/runs/ (ignored by git;
 # RUN_LOG_DIR overrides it, for tests): <session>.cost.json, run-<run_id>.json,
-# codex-calls.jsonl (written by review.sh), docker-lock.jsonl (written by
-# scripts/ci/docker-lock.sh, #494), and errors.log, where the standard error of gh
+# codex-calls.jsonl (written by review.sh), claude-reviews.jsonl (the subagent-* modes),
+# docker-lock.jsonl (written by scripts/ci/docker-lock.sh, #494), and errors.log, where the standard error of gh
 # and attempts.sh is kept, since a hook's own output is not shown. A record is published
 # once, as a comment on
 # the run's issue: first line "Run record: <outcome> on #<N>, ...", then a JSON block in the
-# format "run-record/1" (issues-convention.md). Publication is idempotent on run_id; a
+# format "run-record/1" (issues-convention.md). A version only adds keys to it: one that a record
+# lacks is one that its version did not measure. codex.calls holds {step, cycle, exit, tokens, model,
+# effort, seconds} and claude_reviews {step, cycle, seconds}, one entry per call, a repeat included;
+# what could not be read is null. Publication is idempotent on run_id; a
 # record that could not be published stays pending and is retried at the next session start.
 #
 # The estimated cost is the run's share of the session's cumulative cost the status line
@@ -30,6 +36,7 @@ set -uo pipefail
 
 ROOT="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 STATE="${RUN_LOG_DIR:-$ROOT/.claude/logs/runs}"
+REVIEWER="agent-delivery:reviewer"
 BOUNDS="${AGENT_PROFILE:-$ROOT/.claude/agent-profile.json}"
 ATTEMPTS="$(dirname "$(realpath "$0")")/../skills/fix-issue/attempts.sh"
 
@@ -60,6 +67,19 @@ close_run() { # file end_epoch end_source
   if [ -s "$STATE/codex-calls.jsonl" ]; then
     calls="$(jq -s --argjson s "$start" --argjson e "$end" '[ .[] | select(.at_epoch >= $s and .at_epoch <= $e) ]' "$STATE/codex-calls.jsonl")"
   fi
+  # The subagent's reviews of this session that started in the run's window. A review is what goes from a
+  # start to the last stop before the next start of the same agent; a log missing or unreadable is null.
+  local reviews="null" r
+  if [ -s "$STATE/claude-reviews.jsonl" ]; then
+    r="$(jq -s -c --arg sess "$sess" --argjson s "$start" --argjson e "$end" '
+      [ reduce (.[] | select(.session == $sess)) as $v ({};
+          if $v.event == "start" then .[$v.agent] += [{at: $v.at_epoch, step: null, cycle: null, seconds: null}]
+          elif (.[$v.agent] // []) == [] then .
+          elif $v.event == "read" then .[$v.agent][-1] |= (if .step == null then . + {step: $v.step, cycle: $v.cycle} else . end)
+          else .[$v.agent][-1] |= (.seconds = $v.at_epoch - .at) end) | .[][] ]
+      | map(select(.at >= $s and .at <= $e)) | sort_by(.at) | map({step, cycle, seconds})' \
+      "$STATE/claude-reviews.jsonl" 2>>"$LOG")" && reviews="$r" || log "unreadable claude-reviews.jsonl"
+  fi
   # Docker workloads in the run's window, from scripts/ci/docker-lock.sh (#494); a log that is
   # missing or unreadable is recorded as not read, never as zero.
   local docker='{"status":"not-read","workloads":null,"waited_seconds":null,"held_seconds":null}' d
@@ -72,13 +92,14 @@ close_run() { # file end_epoch end_source
   fi
   local tmp; tmp="$(mktemp)"
   jq --argjson end "$end" --arg endiso "$(iso "$end")" --arg src "$src" --argjson share "$share" \
-     --arg status "$status" --argjson calls "$calls" --argjson docker "$docker" '
+     --arg status "$status" --argjson calls "$calls" --argjson docker "$docker" --argjson reviews "$reviews" '
     .status = "closed" | .ended_epoch = $end | .ended_at = $endiso | .end_source = $src
     | .duration_seconds = ($end - .started_epoch)
-    | .codex = { calls: [ $calls[] | {step, cycle, exit, tokens} ],
+    | .codex = { calls: [ $calls[] | {step, cycle, exit, tokens, model, effort, seconds} ],
                  total_tokens: ([ $calls[] | .tokens // 0 ] | add // 0) }
     | .review_cycles = ([ $calls[] | select(.step != null) ] | group_by(.step)
                         | map({ key: .[0].step, value: (map(.cycle) | max) }) | from_entries)
+    | .claude_reviews = $reviews
     | .docker = $docker
     | .claude_cost = { estimated_usd: $share, status: $status, baseline: .cost_baseline,
                        note: "client-side estimate at list price from the status line; not a billed amount" }' \
@@ -136,7 +157,7 @@ publish() {
     jq --argjson o "$outcome" --arg repo "$repo" '. + $o + {repository: $repo}
       | {schema, run_id, repository, issue, workspace, session_id, started_at, ended_at, end_source,
          duration_seconds, outcome, pull_request, stop_reason, attempts_before, attempt_limit,
-         review_cycles, codex, docker, claude_cost}' "$f" > "$tmp.json"
+         review_cycles, codex, claude_reviews, docker, claude_cost}' "$f" > "$tmp.json"
     if [ "$existing" -eq 0 ]; then
       body="$(jq -r '"Run record: \(.outcome)\(if .pull_request then " #\(.pull_request)" elif .stop_reason then " (\(.stop_reason))" else "" end) on #\(.issue), \(.duration_seconds / 60 | floor) min, run \(.run_id)"' "$tmp.json")"
       { printf '%s\n\n```json\n' "$body"; jq . "$tmp.json"; printf '```\n'; } > "$tmp"
@@ -197,6 +218,21 @@ case "$MODE" in
        cost_start_usd: $cstart, cost_baseline: $base}' > "$STATE/run-$id.json"
     exit 0
     ;;
+  subagent-start|subagent-stop|subagent-read)
+    read_input
+    agent="$(jq -r --arg r "$REVIEWER" 'select(.agent_type == $r) | .agent_id // empty' <<<"$input" 2>/dev/null)"
+    { [ -n "$session" ] && [ -n "$agent" ]; } || exit 0
+    step=""; cycle="null"
+    if [ "$MODE" = subagent-read ]; then
+      read_path="$(jq -r '.tool_input.file_path // empty' <<<"$input")"
+      [[ "${read_path##*/}" =~ ^(.+)-c([0-9]+)-claude\.in$ ]] || exit 0
+      step="${BASH_REMATCH[1]}"; cycle="$((10#${BASH_REMATCH[2]}))"
+    fi
+    jq -cn --argjson at "$(now)" --arg e "${MODE#subagent-}" --arg s "$session" --arg a "$agent" --arg step "$step" --argjson c "$cycle" \
+      '{at_epoch: $at, event: $e, session: $s, agent: $a} + (if $step == "" then {} else {step: $step, cycle: $c} end)' \
+      >> "$STATE/claude-reviews.jsonl" 2>>"$LOG" || log "a review of the subagent was not logged"
+    exit 0
+    ;;
   session-end)
     read_input
     t="$(now)"
@@ -224,5 +260,5 @@ case "$MODE" in
     exit 0
     ;;
   publish) publish; exit $? ;;
-  *) echo "usage: run-record.sh statusline|expansion|session-end|session-start|publish" >&2; exit 2 ;;
+  *) echo "usage: run-record.sh statusline|expansion|subagent-start|subagent-stop|subagent-read|session-end|session-start|publish" >&2; exit 2 ;;
 esac

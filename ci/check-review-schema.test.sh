@@ -54,6 +54,10 @@ expect "two arguments" 2 "$(run "$SCHEMA" "$SCHEMA")"
 ok "read_markers declared, required, a list of strings" \
   'jq -e ".required | index(\"read_markers\")" "$SCHEMA" > /dev/null && jq -e ".properties.read_markers.type == \"array\" and .properties.read_markers.items.type == \"string\"" "$SCHEMA" > /dev/null'
 
+# 13. issue #10: a blocking finding gives an exact location, never null, and a quote with its source
+ok "blocking finding: location and evidence required, location never null" \
+  'jq -e ".\"\$defs\" | (.blocking_finding.required | index(\"location\") != null and index(\"evidence\") != null) and .blocking_location.type == \"string\" and (.evidence.required | sort) == [\"quote\", \"source\"]" "$SCHEMA" > /dev/null'
+
 # 12. issue #11: without an argument, every output schema of the plugin is checked, the design's too
 expect "every schema of the plugin" 0 "$(run)"
 for f in fix-issue/review-output design/answer design/proposal design/verdict; do

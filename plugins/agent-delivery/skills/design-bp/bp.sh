@@ -38,8 +38,9 @@
 #   bp.sh post      <issue> <dir> <split|decisions|open|trace>   scans and posts what was rendered
 #   bp.sh review    <issue> <dir> 1            writes both reviewers' inputs for a cycle
 #   bp.sh review    <issue> <dir> 2 <claude.json|invalid> <codex.json|invalid> <changes.md>
-#   bp.sh ran       <dir> <cycle> [--model <id>] [--tokens <n>] [--seconds <n>]   the reviewer
-#                                              subagent's cost, as Claude Code reported it, before a repeat of its call
+#   bp.sh ran       <dir> <cycle> [--refused] [--model <id>] [--tokens <n>] [--seconds <n>]   the reviewer
+#                                              subagent's cost, as Claude Code reported it, once both reviewers have ended;
+#                                              --refused: of the call whose output was refused
 #   bp.sh push      <issue> <dir> [--unfinished]   pushes the branch, and prints the first line of
 #                                              the pull request's body
 #   bp.sh revised   <issue> <dir> <reply.md>   answers on the pull request, and marks as taken the
@@ -706,7 +707,10 @@ TXT
 }
 cmd_ran() { # <dir> <cycle> [options]
   outside "$1"; [ -e "$D/documents-c$2-claude.in" ] || die 12 "no review cycle $2 in $D"
-  local f="$D/documents-c$2-claude.call.json"; shift 2; reported "$@"
+  local call="$D/documents-c$2-claude" f; shift 2; f="$call.call.json"
+  # The run guards refuse this script while Codex still reviews, so a refused call may be recorded after its repeat (issue #10).
+  if [ "${1:-}" = --refused ]; then shift; [ -e "$call.refused.json" ] || die 12 "no refused output of the subagent in this cycle"; f="$call.refused.call.json"; fi
+  reported "$@"
   jq -n --arg m "$MODEL" --argjson t "$TOKENS" --argjson s "${SECS:-null}" '{model: (if $m == "" then null else $m end), effort: null, tokens: $t, seconds: $s}' > "$f"
 }
 
@@ -768,12 +772,12 @@ cmd_push() { # <issue> <dir> [--unfinished]
   v 'if (.proposed | length) == 0 then empty else "bp: for the short view, each proposed choice:", (.proposed[] | "- \(.id), \(.title): \(if .change.text? then "\(.change.text | gsub("[[:space:]]+"; " ")) (changed by the maintainer)" else .choice end)") end'
 }
 
-usage="usage: bp.sh mode <issue> <dir> | numbers | split <issue> <dir> <brief.md> | prepare <dir> [proposal|common|revision] | accept <dir> [proposal|common|revision] [--model <id>] [--tokens <n>] [--seconds <n>] | codex <dir> [proposal|verdict|last-verdict] | settle <dir> <checks.json> | issues <issue> <dir> <issues.json> | next <issue> <dir> | brief <issue> <dir> <brief.md> | decisions <issue> <dir> <file.json> | open <issue> <dir> <question.md> | post <issue> <dir> <split|decisions|open|trace> | review <issue> <dir> <1|2> [<claude.json|invalid> <codex.json|invalid> <changes.md>] | ran <dir> <cycle> [options] | push <issue> <dir> [--unfinished] | revised <issue> <dir> <reply.md> | calls <dir>"
+usage="usage: bp.sh mode <issue> <dir> | numbers | split <issue> <dir> <brief.md> | prepare <dir> [proposal|common|revision] | accept <dir> [proposal|common|revision] [--model <id>] [--tokens <n>] [--seconds <n>] | codex <dir> [proposal|verdict|last-verdict] | settle <dir> <checks.json> | issues <issue> <dir> <issues.json> | next <issue> <dir> | brief <issue> <dir> <brief.md> | decisions <issue> <dir> <file.json> | open <issue> <dir> <question.md> | post <issue> <dir> <split|decisions|open|trace> | review <issue> <dir> <1|2> [<claude.json|invalid> <codex.json|invalid> <changes.md>] | ran <dir> <cycle> [--refused] [options] | push <issue> <dir> [--unfinished] | revised <issue> <dir> <reply.md> | calls <dir>"
 cmd="${1:-}"; [ $# -eq 0 ] || shift
 case "$cmd:$#" in
   mode:2|numbers:0|split:3|settle:2|issues:3|next:2|brief:3|prepare:1|codex:1|decisions:3|open:3|post:3|review:3|review:6|push:2|push:3|revised:3|calls:1) "cmd_$cmd" "$@" ;;
   prepare:2|codex:2) "split_$cmd" "$@" ;;
   accept:[1-8]) case "${2:-}" in ''|--*) cmd_accept "$@" ;; *) split_accept "$@" ;; esac ;;
-  ran:[2-8]) cmd_ran "$@" ;;
+  ran:[2-9]) cmd_ran "$@" ;;
   *) die 2 "$usage" ;;
 esac

@@ -16,19 +16,27 @@
           { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-bounds.sh\" pre-tool-use" },
           { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-guards.sh\" pre-tool-use", "timeout": 120, "onFailure": "block" }
         ]
+      },
+      {
+        "matcher": "Read",
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-record.sh\" subagent-read" }
+        ]
       }
     ],
     "SubagentStart": [
       {
         "hooks": [
-          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-guards.sh\" subagent-start" }
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-guards.sh\" subagent-start" },
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-record.sh\" subagent-start" }
         ]
       }
     ],
     "SubagentStop": [
       {
         "hooks": [
-          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-guards.sh\" subagent-stop" }
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-guards.sh\" subagent-stop" },
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-record.sh\" subagent-stop" }
         ]
       }
     ],

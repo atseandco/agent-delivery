@@ -56,12 +56,32 @@ each one is named `agent-delivery-*`. The `gh` of `identity/bin/` is not one of 
 on `PATH` by `identity/claude-agent.sh` when the session is launched. claude.ai and Cowork do not install a plugin that has a
 top-level `bin/`.
 
-## A refused output, and what follows the pull request
+## A refused output
 
 When a reviewer's output fails its checks, `review.sh repeat` asks for it once more, in the same cycle: the same input, the
 check's error, new read markers. The refused output stays beside the accepted one, as `<call>.refused.json`. Refused twice, it
 is one blocking finding, as before
 ([ADR-ORG-017](https://github.com/michaelatsey/saas-btp/tree/main/.claude-context/context/decisions), section 5).
+
+## How long a review takes, what it costs, what it rests on
+
+Both reviewers of a cycle work at the same time, and the cycle waits for the last one. When one fails, the output of the
+other is kept, and only the call that failed is made again.
+
+The run record gives, for each call to Codex, its step, cycle, exit code, tokens, model, reasoning effort and seconds
+(`codex.calls`), and for each review of the subagent its step, cycle and seconds (`claude_reviews`), a repeat being an entry
+of its own. What could not be read is `null`. The format stays `run-record/1`: a version only adds keys, so
+that a reader of the earlier records reads these too, and the reverse.
+
+`review.sh codex` sets the reasoning effort itself, at one level written in the script (`REVIEW_EFFORT`).
+
+A blocking finding gives an exact place, `<path>:<line>` or `input:<line>`, and quotes the words it rests on. `review.sh check`
+looks for them where the finding says, white space apart, and prints `evidence:` lines. A quote that is not found, or that proves
+nothing (under 15 characters, under 10 letters or digits, over 600 characters), is named in the ledger and in the pull
+request. It changes no decision: the finding blocks all the same. An output that an earlier version saved is still read,
+and `check` accepts it when it is given no read markers; one that a call gives must have the new form.
+
+## What follows the pull request
 
 Once its pull request is open, a `fix-issue` run waits for the checks in the background, at most 30 minutes, and reports each
 failed one with its annotations in the conversation. It corrects nothing, and declares no stop any more. The App has
@@ -264,6 +284,7 @@ fixes the repository.
 | For `design-bp` only: an agent's token that may open issues, and set their labels, type, parent and dependencies; `issues.labels` that allows the labels which the issues convention gives to a Business Process. What is refused is named, and does not stop a run | 1.7.0 |
 | Nothing new. The App's permissions stay as they are: where they do not let the run read a pull request's checks, it says so and goes on. A skill of the product that applies the "Agreement review" section gets the repeat with it, and finds files named `<call>.refused.*` beside the usual ones | 1.8.0 |
 | Nothing new. For `design-bp`, the agent's token also comments on an issue that existed before the split, with the permission it already uses to comment | 1.9.0 |
+| Nothing new, and `AGENTS.md` does not change: the reviewers learn the place and the quote of a blocking finding from the schema and from the plugin. A skill of the product that applies the "Agreement review" section starts both reviewers together with it | 1.10.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`
