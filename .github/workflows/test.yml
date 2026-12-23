@@ -57,6 +57,9 @@ jobs:
       - name: Design of a Business Process
         run: bash plugins/agent-delivery/skills/design-bp/bp.test.sh
 
+      - name: Split of a feature into Business Processes
+        run: bash plugins/agent-delivery/skills/design-bp/split.test.sh
+
       - name: Documents of a Business Process
         run: bash plugins/agent-delivery/skills/design-bp/check.test.sh
 

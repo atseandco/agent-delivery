@@ -23,12 +23,15 @@
 # <trace.json>:
 #   { "rules": [ {id, sources: [...], scenarios: [id], not_covered: reason | null} ],
 #     "answers": [ {id, rules: [id], scenarios: [id], why_none: reason | null} ],
-#     "situations": [ {id, scenarios: [id], out: reason | null} ] }
+#     "situations": [ {id, scenarios: [id], out: reason | null} ],
+#     "scenarios": [ {id, adds: <the behaviour or the risk that no other one covers>} ] }
 #   every rule of process.md, and every invariant the change adds or changes, with its sources and
 #   its scenarios or why it has none; every answered question with what carries it; every situation
-#   with its scenarios or why it is out. A source is "Q<n>", answered; "<path>#<heading or
+#   with its scenarios or why it is out; every scenario with what it adds; a proposed choice that the
+#   maintainer changed is traced like an answer. A source is "Q<n>", answered; "P<n>", a proposed choice; "<path>#<heading or
 #   identifier>", active on origin/main; "issue: \"<words>\"", words of the issue's body when the
-#   maintainer wrote it; or "comment: \"<words>\"", words of one comment of the maintainer on the
+#   maintainer wrote it, or of the issue that the split of a feature opened it from (issue #21), when he wrote
+#   that one; or "comment: \"<words>\"", words of one comment of the maintainer on the
 #   issue, after the first decision file, quoted lines excluded. A rule may be its own source only when its text has not changed.
 #
 # Prints "check: FAIL <path>:<line>: <reason>" per defect. When there is none, writes <dir>/trace.md,
@@ -43,7 +46,7 @@ die() { echo "check: $2" >&2; exit "$1"; }
 [ $# -eq 2 ] || die 2 "usage: check.sh <dir> <trace.json>"
 D="$(realpath -m -- "$1")"; T="$(realpath -m -- "$2")"; V="$D/view.json"
 [ -f "$V" ] || die 2 "no view.json in $D: run bp.sh mode first"
-jq -e 'type == "object" and all(.rules, .answers, .situations; type == "array")' "$T" > /dev/null 2>&1 || die 2 "$T is not a trace: rules, answers and situations are lists"
+jq -e 'type == "object" and all(.rules, .answers, .situations, .scenarios // []; type == "array")' "$T" > /dev/null 2>&1 || die 2 "$T is not a trace: rules, answers and situations are lists"
 jq -e '.bp.id' "$V" > /dev/null || die 2 "no decision file is posted: there is nothing to check the documents against"
 REPO="$(git rev-parse --show-toplevel 2> /dev/null)" || die 2 "not inside a git work tree"
 cd "$REPO"
@@ -221,11 +224,12 @@ source_ok() { # <file> <line> <identifier> <source>
   local f="$1" n="$2" id="$3" s="$4" path sec words status base r
   case "$s" in
     Q[0-9]*) answered "$s" || fail "$f" "$n" "$id: its source $s is not an answered question" ;;
+    P[0-9]*) jq -e --arg p "$s" 'any(.proposed // [] | .[]; .id == $p and (.change.reason? | not))' "$V" > /dev/null || fail "$f" "$n" "$id: its source $s is not a proposed choice, or waits for the maintainer's answer" ;;
     issue:*)
       words="${s#issue:}"; words="$(sed -E 's/^[ "]+//; s/[ "]+$//' <<< "$words")"
-      if ! jq -e '.issue.trusted' "$V" > /dev/null; then fail "$f" "$n" "$id: the maintainer did not write the issue, so its words are not a source"
-      elif [ -z "$words" ] || ! W_="$words" jq -e 'def one: gsub("[[:space:]]+"; " "); .issue.body | one | contains(env.W_ | one)' "$V" > /dev/null; then
-        fail "$f" "$n" "$id: the issue does not hold these words: $words"; fi ;;
+      if ! jq -e '.issue.trusted or .parent.trusted?' "$V" > /dev/null; then fail "$f" "$n" "$id: the maintainer did not write the issue, so its words are not a source"
+      elif [ -z "$words" ] || ! W_="$words" jq -e 'def one: gsub("[[:space:]]+"; " "); any((.issue, (.parent // {})) | select(.trusted) | .body; one | contains(env.W_ | one))' "$V" > /dev/null; then
+        fail "$f" "$n" "$id: the maintainer's issue does not hold these words: $words"; fi ;;
     comment:*)
       words="${s#comment:}"; words="$(sed -E 's/^[ "]+//; s/[ "]+$//' <<< "$words")"
       if [ -z "$words" ] || ! W_="$words" jq -e 'def one: gsub("[[:space:]]+"; " "); any(.words // [] | .[]; .text | one | contains(env.W_ | one))' "$V" > /dev/null; then
@@ -244,7 +248,7 @@ source_ok() { # <file> <line> <identifier> <source>
       if [ -n "$r" ]; then status="$(index_status "$r")"; active "$status" || fail "$f" "$n" "$id: its source $r is not active: $status"; fi
       if [ "$path" = "$f" ] && [ "$sec" = "$id" ] && [ "$(text_of "$id" < "$f")" != "$(text_of "$id" < "$TMP/source")" ]; then
         fail "$f" "$n" "$id changed: its former text is not the source of the new one"; fi ;;
-    *) fail "$f" "$n" "$id: \"$s\" is not a source: Q<n>, <path>#<section>, issue: \"<words>\" or comment: \"<words>\"" ;;
+    *) fail "$f" "$n" "$id: \"$s\" is not a source: Q<n>, P<n>, <path>#<section>, issue: \"<words>\" or comment: \"<words>\"" ;;
   esac
 }
 scenarios_ok() { # <where> <line> <identifier> <jq list of scenarios>
@@ -267,14 +271,14 @@ all_rules="$( { cut -f2 "$TMP/rules"; cut -f3 "$TMP/invariants"; } | sort -u)"
 while IFS= read -r id; do [ -z "$id" ] || grep -qxF -- "$id" <<< "$all_rules" || fail trace 1 "$id is traced, and the documents do not define it, or did not change it"; done < <(t '.rules[].id')
 
 while IFS= read -r q; do
-  answered "$q" || continue
+  [[ "$q" == P* ]] || answered "$q" || continue
   e="$(t -c --arg id "$q" '[.answers[] | select(.id == $id)] | if length == 1 then .[0] else empty end')"
   if [ -z "$e" ]; then fail trace 1 "$q was answered, and is not in the trace, once"; continue; fi
   jq -e '((.rules // []) + (.scenarios // []) | length) > 0 or (.why_none // "" | test("[^[:space:]]"))' <<< "$e" > /dev/null \
     || fail trace 1 "$q: no rule nor scenario carries the answer, and the trace does not say why"
   while IFS= read -r id; do [ -z "$id" ] || grep -qxF -- "$id" <<< "$all_rules" || fail trace 1 "$q: no rule $id"; done < <(jq -r '.rules // [] | .[]' <<< "$e")
   scenarios_ok trace 1 "$q" "$(jq -r '.scenarios // [] | .[]' <<< "$e")"
-done < <(jq -r '.questions[].id' "$V")
+done < <(jq -r '.questions[].id, (.proposed // [] | .[] | select(.change.text?) | .id)' "$V")
 
 while IFS=$'\t' read -r id title; do
   e="$(t -c --arg id "$id" '[.situations[] | select(.id == $id)] | if length == 1 then .[0] else empty end')"
@@ -283,6 +287,14 @@ while IFS=$'\t' read -r id title; do
     || fail trace 1 "$id ($title) has no scenario, and the trace does not say why it is out"
   scenarios_ok trace 1 "$id" "$(jq -r '.scenarios // [] | .[]' <<< "$e")"
 done < <(jq -r '.situations[] | "\(.id)\t\(.title)"' "$V")
+
+# What each scenario adds
+while IFS=$'\t' read -r n id; do
+  t -e --arg id "$id" '[.scenarios // [] | .[] | select(.id == $id)] | length == 1 and (.[0].adds // "" | test("[^[:space:]]"))' > /dev/null \
+    || fail "$ACC" "$n" "$id does not say, once, in the trace's scenarios, what it adds that no other one covers"
+done < "$TMP/scenarios"
+scenarios_ok trace 1 scenarios "$(t '.scenarios // [] | .[].id')"
+while IFS= read -r id; do [ -z "$id" ] || fail trace 1 "$id add the same thing: they are one scenario with its cases"; done < <(t '[.scenarios // [] | .[] | {id, a: (.adds // "" | ascii_downcase | gsub("[^\\p{L}\\p{N}]+"; " ") | sub("^ "; "") | sub(" $"; ""))} | select(.a != "")] | group_by(.a)[] | select(length > 1) | map(.id) | join(" and ")')
 
 if [ -s "$LOG" ]; then
   cat "$LOG"; echo "check: $(grep -c . "$LOG") defect(s)"; exit 8
@@ -299,9 +311,12 @@ jq -r --slurpfile v "$V" --slurpfile c "$D/checked.json" '
   (.rules[] | "| \(.id) | \([.sources[] | one] | list) | \(if (.scenarios | length) > 0 then .scenarios | list else "Not covered: \(.not_covered | one)" end) |"),
   "", "## Answers", "", "| Question | Answer | Rules | Scenarios |", "| --- | --- | --- | --- |",
   (.answers[] | .id as $q | $v.answers[$q] as $a
-   | "| \($q)\((first($v.questions[] | select(.id == $q)) | .title // "") | if . == "" then "" else ". \(one)" end) | \([$a.option, $a.text] | map(select(. != null) | one) | join(": ")) | \(.rules | list) | \(if ((.rules + .scenarios) | length) > 0 then .scenarios | list else "None: \(.why_none | one)" end) |"),
+   | ([$v.proposed // [] | .[] | select(.id == $q)][0]) as $p
+   | (if $p then {option: null, text: ($p.change.text? // "as proposed: \($p.choice)")} else $a end) as $a
+   | "| \($q)\((([$v.questions[] | select(.id == $q)][0].title // $p.title) // "") | if . == "" then "" else ". \(one)" end) | \([$a.option, $a.text] | map(select(. != null) | one) | join(": ")) | \(.rules | list) | \(if ((.rules + .scenarios) | length) > 0 then .scenarios | list else "None: \(.why_none | one)" end) |"),
   "", "## Situations", "", "| Situation | Scenarios |", "| --- | --- |",
   (.situations[] | .id as $s | "| \($s). \(first($v.situations[] | select(.id == $s)) | .title | one) | \(if (.scenarios | length) > 0 then .scenarios | list else "Out: \(.out | one)" end) |"),
+  "", "## What each scenario adds", "", "| Scenario | Adds |", "| --- | --- |", (.scenarios[] | "| \(.id) | \(.adds | one) |"),
   "", "## Documents", "", ($c[0].files | to_entries[] | "- `\(.key)`: sha256 `\(.value)`"),
   "", "<!-- design-bp: \($c[0] | tojson | gsub(">"; "\\u003e")) -->"' "$T" > "$D/trace.md"
 { echo "check: clean, ${#PATHS[@]} document(s), $(grep -c . "$TMP/rules") rule(s), $(grep -c . "$TMP/scenarios") scenario(s), $(jq '.situations | length' "$V") situation(s)"

@@ -167,7 +167,8 @@ jq -n '{rules: [
     {id: "BP003-R2", sources: ["issue: \"invites someone\""], scenarios: [], not_covered: "seen only on the server"},
     {id: "BP003-D1", sources: ["Q2"], scenarios: ["BP003-AC-02"], not_covered: null}],
   answers: [{id: "Q1", rules: ["BP003-R1"], scenarios: [], why_none: null}, {id: "Q2", rules: ["BP003-D1"], scenarios: ["BP003-AC-02"], why_none: null}],
-  situations: [{id: "S1", scenarios: ["BP003-AC-01"], out: null}, {id: "S2", scenarios: [], out: "no network: BP-009"}]}' > "$W/trace.json"
+  situations: [{id: "S1", scenarios: ["BP003-AC-01"], out: null}, {id: "S2", scenarios: [], out: "no network: BP-009"}],
+  scenarios: [{id: "BP003-AC-01", adds: "the ordinary case"}, {id: "BP003-AC-02", adds: "the delay"}, {id: "BP003-AC-03", adds: "the refusal"}]}' > "$W/trace.json"
 view() { jq -n --arg k "$1" --arg b "$2" --argjson p "$3" '{mode: "write", issue: {number: 7, body: "An owner invites someone.", trusted: true}, pull: null,
   bp: {id: $b, kind: $k, paths: $p, branch: "b"}, situations: [{id: "S1", title: "sent"}, {id: "S2", title: "offline"}],
   questions: [{id: "Q1"}, {id: "Q2"}], answers: {Q1: {option: "a", text: null, url: "u1"}, Q2: {option: "b", text: null, url: "u2"}}}' > "$W/d/view.json"; }
@@ -239,7 +240,26 @@ untraced "an answer absent from the trace" 'del(.answers[1])' "Q2"
 untraced "an answer that nothing carries" '.answers[1] |= (.rules = [] | .scenarios = [])' "Q2"
 untraced "a situation without a scenario nor a reason" '.situations[1].out = null' "S2" "offline"
 untraced "a situation absent from the trace" 'del(.situations[0])' "S1"
-fresh; jq '.issue.trusted = false' "$W/d/view.json" > "$W/v"; cp "$W/v" "$W/d/view.json"; C; expect "words of an issue that no trusted login wrote" 8 $?
+untraced "a scenario that does not say what it adds" '.scenarios[1].adds = " "' "BP003-AC-02"
+untraced "a scenario absent from the trace" 'del(.scenarios[2])' "BP003-AC-03"
+untraced "two scenarios that add the same thing" '.scenarios[2].adds = "The delay."' "BP003-AC-02" "BP003-AC-03"
+untraced "a traced scenario that does not exist" '.scenarios += [{id: "BP003-AC-09", adds: "x"}]' "BP003-AC-09"
+untraced "a proposed choice that does not exist, as a source" '.rules[1].sources = ["P9"]' "P9"
+proposed() { fresh; jq --argjson c "$1" '.proposed = [{id: "P1", title: "left out", choice: "no list", change: $c}]' "$W/d/view.json" > "$W/v"; cp "$W/v" "$W/d/view.json"; jq '.rules[1].sources = ["P1"]' "$W/trace.json" | jq "${2:-.}" > "$W/t.json"; C; }
+proposed null; expect "a proposed choice, as a source" 0 $?
+proposed '{"reason": "it refuses the choice"}'; expect "one that waits for the maintainer is no source" 8 $?
+proposed '{"text": "a list"}'; expect "one that the maintainer changed, carried nowhere" 8 $?
+ok "named" 'grep -F "check: FAIL" "$W/log" | grep -qF "P1"'
+proposed '{"text": "a list"}' '.answers += [{id: "P1", rules: ["BP003-R2"], scenarios: [], why_none: null}]'; expect "carried by its rule" 0 $?
+ok "the trace shows his words" 'grep -qE "P1.*a list" "$W/d/trace.md"'
+ok "and what each scenario adds" 'grep -qF "| BP003-AC-02 | the delay |" "$W/d/trace.md"'
+fresh; jq '.issue.trusted = false'  "$W/d/view.json" > "$W/v"; cp "$W/v" "$W/d/view.json"; C; expect "words of an issue that no trusted login wrote" 8 $?
+from_parent() { # <parent trusted> <words>: the issue is the agent's, opened from another one
+  fresh; jq --argjson t "$1" '.issue.trusted = false | .parent = {number: 5, body: "Someone leaves\nthe company.", trusted: $t}' "$W/d/view.json" > "$W/v"; cp "$W/v" "$W/d/view.json"
+  jq --arg s "issue: \"$2\"" '.rules[1].sources = [$s]' "$W/trace.json" > "$W/t.json"; C; }
+from_parent true "Someone leaves the company."; expect "the maintainer's words in the issue the split came from" 0 $?
+from_parent true "invites someone"; expect "not those of the issue the agent opened" 8 $?
+from_parent false "Someone leaves the company."; expect "nor when the agent wrote that issue too" 8 $?
 worded() { # <words>: the trace names them as the source of BP003-R2; two comments of the maintainer
   fresh; jq '.words = [{url: "u3", text: "An ended access\n  never comes back."}, {url: "u4", text: "Leave out\n\u0001\nthe owners."}]' "$W/d/view.json" > "$W/v"; cp "$W/v" "$W/d/view.json"
   jq --arg s "comment: \"$1\"" '.rules[1].sources = [$s]' "$W/trace.json" > "$W/t.json"; C; }
@@ -262,7 +282,8 @@ change() { # the change on the documents of BP-001, as sed expressions on proces
   jq -n '{rules: [{id: "BP001-R1", sources: ["'"$F"'/process.md#BP001-R1"], scenarios: ["BP001-AC-01"], not_covered: null},
       {id: "BP001-R2", sources: ["Q1", "Q2"], scenarios: ["BP001-AC-02"], not_covered: null}],
     answers: [{id: "Q1", rules: ["BP001-R2"], scenarios: [], why_none: null}, {id: "Q2", rules: [], scenarios: [], why_none: "it confirms what holds"}],
-    situations: [{id: "S1", scenarios: ["BP001-AC-01"], out: null}, {id: "S2", scenarios: [], out: "elsewhere"}]}' > "$W/t.json"; }
+    situations: [{id: "S1", scenarios: ["BP001-AC-01"], out: null}, {id: "S2", scenarios: [], out: "elsewhere"}],
+    scenarios: [{id: "BP001-AC-01", adds: "founding"}, {id: "BP001-AC-02", adds: "waiting"}]}' > "$W/t.json"; }
 change 's/One at a time/Two at a time/'; C; expect "a change: an unchanged rule is its own source" 0 $?
 change 's/Anyone may found/Nobody may found/'; C; expect "a changed rule is not its own source" 8 $?
 ok "named" 'grep -F "check: FAIL" "$W/log" | grep -qF "BP001-R1"'

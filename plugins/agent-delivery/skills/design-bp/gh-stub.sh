@@ -7,7 +7,10 @@
 #     "comments": { "<n>": [ {id, html_url, user: {login}, body} ] },          issues and pull requests
 #     "pulls": [ {number, html_url, state, merged_at, title, body, draft, user, head: {ref, repo: {full_name}}} ],
 #     "reviews": { "<n>": [ {id, html_url, user, state, body} ] },
-#     "lines": { "<n>": [ {id, html_url, user, path, line, body} ] } }
+#     "lines": { "<n>": [ {id, html_url, user, path, line, body} ] },
+#     "labels": [ "<name>" ], "refuse": [ "<METHOD path>", as this file spells it: each one fails ] }
+#
+# An issue that it opens has "id", which is not its number, and keeps labels, type, parent and blocked_by.
 #
 # GH_STUB_FAIL=1 makes every write fail. A command it does not know exits 1 and says so.
 set -euo pipefail
@@ -18,14 +21,15 @@ next='([.comments[]?[]?.id, .pulls[]?.number, (.issues | keys[] | tonumber)] | m
 
 [ $# -ge 1 ] || die "no command"
 all="$*"; group="$1"; shift
-path=""; filter=""; method=GET; body=""; title=""; head=""; draft=false; number=""; json=""
+labels='[]'; id=""; type=""; path=""; filter=""; method=GET; body=""; title=""; head=""; draft=false; number=""; json=""
 [ "$group" = api ] || { sub="${1:-}"; shift || true; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --jq|-q) filter="$2"; shift 2 ;;
     -X|--method) method="$2"; shift 2 ;;
     -F|-f|--field|--raw-field)
-      case "$2" in body=@*) body="$(cat -- "${2#body=@}")" ;; body=*) body="${2#body=}" ;; title=*) title="${2#title=}" ;; *) die "field $2" ;; esac
+      case "$2" in body=@*) body="$(cat -- "${2#body=@}")" ;; body=*) body="${2#body=}" ;; title=*) title="${2#title=}" ;;
+        'labels[]='*) labels="$(jq -c --arg l "${2#*=}" '. + [$l]' <<< "$labels")" ;; sub_issue_id=*|issue_id=*) id="${2#*=}" ;; type=*) type="${2#type=}" ;; *) die "field $2" ;; esac
       [ "$method" != GET ] || method=POST; shift 2 ;;
     --body-file) body="$(cat -- "$2")"; shift 2 ;;
     --body|-b) body="$2"; shift 2 ;;
@@ -43,7 +47,21 @@ show() { if [ -n "$filter" ]; then jq -r "$filter"; else cat; fi; }
 
 if [ "$group" = api ]; then
   p="${path#/}"; p="${p%%\?*}"; p="$(sed -E 's#^repos/([^/]+|\{owner\})/([^/]+|\{repo\})/##' <<< "$p")"
+  if jq -e --arg c "$method $p" '.refuse // [] | index($c) != null' "$db" > /dev/null; then echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi
+  n="${p#issues/}"; n="${n%%/*}"
   case "$method $p" in
+    "GET issues") c="$(sed -nE 's/.*[?&]creator=([^&]*).*/\1/p' <<< "$path")"
+      jq --arg c "$c" '[.issues[] | select($c == "" or (.user.login | @uri) == $c)]' "$db" | show ;;
+    "POST issues") write --arg b "$body" --arg t "$title" "$next"' as $n | .me as $me | .issues["\($n)"] = {id: ($n * 1000), number: $n, title: $t, body: $b, state: "open", html_url: "https://github.invalid/issues/\($n)", user: {login: $me}, labels: [], blocked_by: []} | .comments["\($n)"] = []'
+      jq '[.issues[]] | max_by(.number)' "$db" | show ;;
+    "GET labels") jq '[.labels // [] | .[] | {name: .}]' "$db" | show ;;
+    "PATCH issues/comments/"*) write --argjson i "${p##*/}" --arg b "$body" '.comments |= map_values(map(if .id == $i then .body = $b else . end))' ;;
+    "POST issues/"*"/labels") write --arg n "$n" --argjson l "$labels" '.issues[$n].labels = ((.issues[$n].labels // []) + $l | unique)' ;;
+    "GET issues/"*"/parent") jq -e --arg n "$n" '.issues[$n].parent // empty | {number: .}' "$db" | show || die "HTTP 404" ;;
+    "POST issues/"*"/sub_issues") write --argjson n "$n" --argjson i "$id" '.issues |= map_values(if .id == $i then .parent = $n else . end)' ;;
+    "GET issues/"*"/dependencies/blocked_by") jq --arg n "$n" '. as $d | [.issues[$n].blocked_by // [] | .[] as $i | $d.issues[] | select(.id == $i)]' "$db" | show ;;
+    "POST issues/"*"/dependencies/blocked_by") write --arg n "$n" --argjson i "$id" '.issues[$n].blocked_by = ((.issues[$n].blocked_by // []) + [$i])' ;;
+    "PATCH issues/"*) write --arg n "$n" --arg t "$type" '.issues[$n].type = $t' ;;
     "GET issues/comments/"*) jq --argjson i "${p##*/}" '[.comments[][] | select(.id == $i)][0] // error("no comment")' "$db" | show ;;
     "GET issues/"*"/comments") n="${p#issues/}"; jq --arg n "${n%%/*}" '.comments[$n] // []' "$db" | show ;;
     "GET issues/"*) jq -e --arg n "${p#issues/}" '.issues[$n]' "$db" | show ;;

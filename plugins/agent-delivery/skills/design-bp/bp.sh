@@ -2,20 +2,36 @@
 # The mechanical part of the design-bp skill (issue #12): where a Business Process's design stands,
 # what the two explorers are given and may answer, the questions and their answers, what is posted,
 # what the reviewers are given and what may be pushed. SKILL.md says when each command runs. No
-# model takes part in any of it. check.sh checks the documents.
+# model takes part in any of it. split.sh holds the split of a feature (issue #21), check.sh checks the
+# documents.
 #
 #   bp.sh mode      <issue> <dir>              prints the mode, first line "mode: <mode>", then what
 #                                              it rests on, read from GitHub and origin/main; writes
 #                                              <dir>/view.json, and <dir>/decisions.md, what was
 #                                              posted and answered
 #   bp.sh numbers                              the BP numbers held, held once, cited, and the next free
-#   bp.sh brief     <issue> <dir> <brief.md>   starts the explorations; the brief holds exactly the
+#   bp.sh split     <issue> <dir> <brief.md>   starts a split; the brief holds exactly the sections
+#                                              "## Needs" (a line per need, - N1: "<exact words of the
+#                                              issue>"), "## Touched", "## Drafts and superseded" and
+#                                              "## Commit"; the words of his that contest a split are
+#                                              added to the needs
+#   bp.sh prepare   <dir> <proposal|common|revision>           Claude's calls of a split
+#   bp.sh accept    <dir> <proposal|common|revision> [--model <id>] [--tokens <n>] [--seconds <n>]
+#   bp.sh codex     <dir> <proposal|verdict|last-verdict>      Codex's
+#   bp.sh settle    <dir> <checks.json>        what the session found at the source of each defect still
+#                                              standing: [{defect: "X1", finding: "confirmed" |
+#                                              "not_confirmed" | "not_established", read}]
+#                                              Whatever its exit code, each of these commands ends with a
+#                                              line "split: ...": what comes next, or the result
+#   bp.sh issues    <issue> <dir> <issues.json>   opens the issue of each other process of the recorded
+#                                              split, once, and names it in the record
+#   bp.sh next      <issue> <dir>              the process of the recorded split to go on with
+#   bp.sh brief     <issue> <dir> <brief.md>   starts the explorations, after the split; the brief holds exactly the
 #                                              sections "## Triage", "## Touched", "## Drafts and
 #                                              superseded" and "## Commit" (the full SHA of HEAD)
 #   bp.sh prepare   <dir>                      the Claude explorer's input: "input:" and "output:"
 #   bp.sh accept    <dir> [--model <id>] [--tokens <n>] [--seconds <n>]   checks its output, keeps it
 #   bp.sh codex     <dir>                      the Codex explorer, through fix-issue's review.sh ask
-#   bp.sh split     <issue> <dir> <split.json> renders the question of a split, Q0
 #   bp.sh decisions <issue> <dir> <file.json>  checks and renders a decision file
 #   bp.sh open      <issue> <dir> <question.md>   once both series are used: renders the question that
 #                                              is still open, for the maintainer's own words
@@ -30,26 +46,32 @@
 #                                              requests that `mode` last listed in <dir>
 #   bp.sh calls     <dir>                      every call with its model, effort, tokens, seconds
 #
-# The modes: explore, no decision file is posted, or a split was just answered; waiting, a question
+# The modes: explore, no decision file is posted (the lines "split:" then say whether the feature is split,
+# and whether the maintainer contests it); waiting, a question
 # has no answer, or the pull request is open and nothing was asked; write, every question is
 # answered and no pull request is open (a line "open:" then names a question left once both series
 # were used, which no comment settles yet: nothing is reviewed before one does); revise, the maintainer asked for something on the pull
 # request that no "BP revision" comment took; done, both documents are validated on origin/main.
 #
-# Bounds: explore, two calls, plus one repeat of a refused output for each; write, two review cycles;
+# Bounds: a split, three calls to each model, plus one repeat of a refused output for each call; explore, two calls, plus one repeat of a refused output for each; write, two review cycles;
 # revise, one. Two series of at most eight questions each.
 #
 # <dir> is outside the repository and belongs to one run: nothing in it is a state that the next run
-# needs. split.json: {processes: [{title, actor, trigger, outcome}], first: <n>, reason}. A decision
-# file, first series:
+# needs. issues.json: {issues: [{process: <n>, title, body, labels: [...], type: null|text, parent:
+# <issue>|null}]}, one for each process but the one that this issue keeps, after the product's convention;
+# the body quotes the needs of the process and names this issue. A decision file, first series:
 #   { kind: "new"|"change", bp: "BP-nnn", branch, summary, paths: [...],
+#     applied_together: {situations: [1, 2 ...], corrected: [text]}, every situation of the file, to which
+#                       all the recommended options and the proposed choices were applied together;
+#     deduced: [{rule, from: "Q<n>"|"P<n>"|"<source>"}],
+#     proposed: [{title, choice, reason, otherwise, harmless, from: [id]}],
 #     impact: [{path, what}], drafts: [{path, what}],
 #     situations: [{title, must: [], must_never: [], from: [id]}], rules: [{rule, source}],
-#     questions: [{title, situation, question, options: [{option, consequence}], recommended: "a",
+#     questions: [{subject, title, situation, question, options: [{option, consequence}], recommended: "a",
 #                  reason, no_source, difference, choice: "business"|"product", cost: null|text, from: [id]}],
 #     technical: [text], set_aside: [{id, why}] }
-# where an id is one that the kept explorations carry (A-S1, B-Q2). A second series holds questions,
-# each with opened_by ("Q<n>", or "review"), and, if any, situations, paths and technical to add.
+# where an id is one that the kept explorations or the split carry (A-S1, B-Q2, C-Q1). A second series holds questions,
+# each with opened_by ("Q<n>", or "review"), and, if any, situations, paths, technical, deduced and proposed to add.
 #
 # Exit: 0 done; 2 usage, or GitHub or git failed; 3 the profile lacks something, or a secret-shaped
 # value; 4 the work tree changed; 5 refused, with the reason; 6 Codex unavailable; 7 the validator
@@ -74,6 +96,7 @@ REPO="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2> /dev/null || true
 REPO="$(realpath "$REPO")"; cd "$REPO"
 CALL_PREFIX=bp
 . "$HERE/../design/calls.sh"
+. "$HERE/split.sh"
 
 get() { "$FIX/profile.sh" get "$1"; }
 setup() { # the profile's values
@@ -100,12 +123,23 @@ status_at_base() { git show "$BASE:$1" 2> /dev/null | awk 'NR == 1 && $0 != "---
 
 # view <issue>: reads GitHub and origin/main, and prints the view as JSON
 view() {
-  local n="$1" issue comments v branch="" f prot pull=null requests='[]' kept k on_origin=false valid=true held trace=null
+  local n="$1" issue comments v branch="" f prot pull=null requests='[]' kept k on_origin=false valid=true held trace=null from parent=null
   fetch
   issue="$(gh api "repos/$REPOSITORY/issues/$n")" || die 2 "cannot read issue #$n"
   comments="$(list "repos/$REPOSITORY/issues/$n/comments?per_page=100")" || exit $?
   v="$(jq --arg agent "$AGENT" --arg maintainer "$MAINT" -f "$HERE/view.jq" <<< "$comments")" \
     || die 2 "the comments of #$n cannot be read: a decision file, a split or a trace was edited"
+  # The issue that this one was opened from, by the split of a feature: only when the record of that
+  # split, which a trusted login posted there, names this one.
+  from="$(jq -r '.body // "" | gsub("\r"; "") | [scan("(?m)^<!-- design-bp: (.*) -->$")[0]] | last // "null" | (fromjson? // null) | .split_from? // empty | tostring | select(test("^[0-9]+$"))' <<< "$issue")"
+  if [ -n "$from" ] && [ "$from" != "$n" ]; then
+    held="$(list "repos/$REPOSITORY/issues/$from/comments?per_page=100" | jq --arg agent "$AGENT" --arg maintainer "$MAINT" -f "$HERE/view.jq")" || die 2 "cannot read the split of #$from, which #$n comes from"
+    if jq -e --argjson n "$n" '.split != null and any(.split.data.processes[]; .issue == $n)' <<< "$held" > /dev/null; then
+      parent="$(gh api "repos/$REPOSITORY/issues/$from")" || die 2 "cannot read issue #$from"
+      parent="$(jq --argjson s "$(jq .split <<< "$held")" --argjson c "$(jq 'if .contested then .contests[-1] | {url, text} else null end' <<< "$held")" --arg m "$MAINT" '{number, title, body: ((.body // "") | gsub("\r"; "")), trusted: (.user.login == $m), url: $s.url, data: $s.data,
+        contested: $c}' <<< "$parent")"
+    fi
+  fi
   if jq -e '.bp' <<< "$v" > /dev/null; then
     branch="$(jq -r .bp.branch <<< "$v")"
     while IFS= read -r f; do case "$f" in */process.md|*/acceptance.md) [ "$(status_at_base "$f")" = validated ] || valid=false ;; esac; done < <(jq -r '.bp.paths[]' <<< "$v")
@@ -139,16 +173,21 @@ view() {
     fi
   fi
   jq --argjson issue "$issue" --arg m "$MAINT" --argjson pull "$pull" --argjson requests "$requests" \
-     --argjson prot "${prot:-[]}" --argjson on "$on_origin" --argjson valid "$valid" --argjson current "$trace" '
+     --argjson prot "${prot:-[]}" --argjson on "$on_origin" --argjson valid "$valid" --argjson current "$trace" --argjson parent "$parent" '
     def open_: select(.answer? == null or (.answer | has("reason")));
     . + {issue: ($issue | {number, title, body: ((.body // "") | gsub("\r"; "")), url: .html_url, trusted: (.user.login == $m)}),
-         pull: $pull, requests: $requests, protected: $prot, on_origin: $on, trace_current: $current}
+         parent: $parent, pull: $pull, requests: $requests, protected: $prot, on_origin: $on, trace_current: $current}
+    # The process of a recorded split that this issue is: its own split, else that of the issue it comes from.
+    # None while the maintainer contests that split; an issue whose decision file is posted keeps its own.
+    | .place = (if .contested or ($parent.contested? != null and .bp == null) then null
+        elif .split then .split as $s | {from: $issue.number, url: $s.url, here: $s.data.goal, data: $s.data}
+        elif $parent then {from: $parent.number, url: $parent.url, here: ([$parent.data.processes | to_entries[] | select(.value.issue == $issue.number) | .key + 1][0]), data: $parent.data}
+        else null end)
     | .answers as $a
-    | .unanswered = (if .bp then [.questions[] | {id, title, url, answer: $a[.id]} | open_]
-                     elif .split then [.split | {id: "Q0", title, url, answer} | open_] else [] end
-                     | map({id, title, url, why: (.answer.reason // null)}))
+    | .unanswered = (([.questions[] | {id, title, url, answer: $a[.id]} | open_] | map({id, title, url, why: (.answer.reason // null)}))
+        + [.proposed[] | select(.change.reason?) | {id, title, url: .change.url, why: .change.reason}])
     | .approved = (.approval as $ap | (.protected | length) == 0 or ($ap != null and $ap.yes and ((.protected - $ap.paths) | length) == 0))
-    | .mode = (if .bp == null then (if (.unanswered | length) > 0 then "waiting" else "explore" end)
+    | .mode = (if .bp == null then "explore"
         elif $valid and (.bp.kind == "new" or (.pull.merged? // false)) then "done"
         elif (.unanswered | length) > 0 then "waiting"
         elif .pull.state? == "open" then (if (.requests | length) > 0 then "revise" else "waiting" end)
@@ -163,15 +202,25 @@ cmd_mode() { # <issue> <dir>
     "# What was posted on #\(.issue.number), and what the maintainer answered", "",
     (if .bp then empty else (.split // empty | .body) end), (.series[], .opens[] | .body, ""),
     "## Answers read by the script", "",
-    (if .split.answer? then "- Q0: \([.split.answer.option, .split.answer.text] | map(select(. != null)) | join(": "))" else empty end),
     (.answers | to_entries[] | select(.value | has("reason") | not) | "- \(.key): \([.value.option, .value.text] | map(select(. != null) | one) | join(": ")) (\(.value.url))"),
+    (.proposed[] | "- \(.id), \(if .change.text? then "changed: \(.change.text | one) (\(.change.url))" elif .change then "waits for an answer, \(.change.reason) (\(.change.url))" else "as proposed: \(.choice | one)" end)"),
     "", "## The maintainer'"'"'s comments, as written", "", (.said[] | "\(.url)", "", .body, "")' "$D/view.json" \
     | grep -vE '^<!-- design-bp: ' > "$D/decisions.md"
   v 'def one: gsub("[[:space:]]+"; " ");
     "mode: \(.mode)",
     (if .bp then "process: \(.bp.id), \(.bp.kind), \(.series | length) series of questions" else empty end),
-    (if .split and (.split.answer | . != null and (has("reason") | not)) then "split: \([.split.answer.option, .split.answer.text] | map(select(. != null)) | join(": "))" else empty end),
+    (if .parent.contested? then "split: the maintainer contests the split of #\(.parent.number), which opened this issue: \(.parent.contested.text | one) (\(.parent.contested.url)). \(if .bp then "Its decision file is posted: it goes on" else "Nothing is designed here until #\(.parent.number) is split again: go there" end)" else empty end),
+    (if .mode == "explore" then
+       (if .former then "former split: \(.former): it asked Q0, which is no longer read" else empty end),
+       (if .place then .issue.number as $n | .place as $p | $p.data.processes[$p.here - 1] as $me
+          | "split: process \($p.here) of \($p.data.processes | length) of #\($p.from), \($me.title | one)\($me.depends_on | if length > 0 then ", which depends on \(map($p.data.processes[.process - 1] | if .issue then "#\(.issue)" else "\(.title | one), no issue yet" end) | join(", "))" else "" end) (\($p.url))",
+            (if $p.from == $n then $p.data.processes | to_entries[] | "process \(.key + 1): \(.value.title | one), \(if .value.issue == $n then "this issue" elif .value.issue then "#\(.value.issue)" else "no issue yet" end)" else empty end)
+        elif .contested then "split: to make, the maintainer contests it or asks for one: \(.contests[-1].text) (\(.contests[-1].url))"
+        elif .parent.contested? then empty
+        else "split: none yet" end)
+     else empty end),
     (.unanswered[] | "unanswered: \(.id), \(.title | one)\(if .why then ": \(.why)" else "" end) (\(.url))"),
+    (if .mode != "done" then .proposed[] | select(.change.reason? | not) | "proposed: \(.id), \(.title | one): \(if .change.text? then "changed: \(.change.text | one)" else "as proposed" end)" else empty end),
     (if .open and .mode != "done" then
        (if .open.settled then "settled: \(.open.question | one): \(.open.settled)"
         else "open: \(.open.question | one) (\(.open.url)): no comment of the maintainer settles it, and nothing is reviewed before one does" end) else empty end),
@@ -214,27 +263,47 @@ open_state() { outside "$1"; [ -f "$D/state.json" ] || die 12 "no brief is accep
 section() { awk -v h="## $2" '$0 == h { on = 1; next } /^## / { on = 0 } on' "$1"; }
 examined() { jq -r '.situations[]' <<< "$CONF"; printf '%s\n' "${MISUSE[@]}"; }
 
-cmd_brief() { # <issue> <dir> <brief.md>
-  local brief="$3" s text missing="" extra head
-  number "$1"; setup; outside "$2"; mkdir -p "$D"; look "$1"; in_mode explore
+check_brief() { # <brief> <section that cannot be none> <other section>...: exactly these sections, the commit HEAD
+  local brief="$1" first="$2" s text missing="" extra head; shift
   [ -f "$brief" ] || die 2 "no such brief: $brief"
-  [ ! -e "$D/state.json" ] || die 2 "$D already holds explorations: use another directory"
-  for s in Triage Touched "Drafts and superseded" Commit; do
+  for s in "$@"; do
     text="$(section "$brief" "$s" | tr -s '[:space:]' ' ' | sed 's/^[ *-]*//; s/[ .]*$//')"
-    if [ -z "$text" ] || grep -qixE '\?+|tbd|todo|unknown|n/a|\.+' <<< "$text" || { [ "$s" = Triage ] && grep -qixE 'none( found)?' <<< "$text"; }; then
+    if [ -z "$text" ] || grep -qixE '\?+|tbd|todo|unknown|n/a|\.+' <<< "$text" || { [ "$s" = "$first" ] && grep -qixE 'none( found)?' <<< "$text"; }; then
       missing="$missing${missing:+, }\"## $s\""
     fi
   done
   [ -z "$missing" ] || die 10 "the brief does not give $missing"
-  extra="$(grep -E '^## ' "$brief" | grep -vxE '## (Triage|Touched|Drafts and superseded|Commit)' | paste -sd, - || true)"
+  extra="$(grep -E '^## ' "$brief" | grep -vxE "## ($(IFS='|'; echo "$*"))" | paste -sd, - || true)"
   [ -z "$extra" ] || die 10 "the brief holds other sections: $extra"
   head="$(git rev-parse HEAD)"
   section "$brief" Commit | grep -qwF -- "$head" || die 10 "\"## Commit\" does not give the full SHA of HEAD, $head"
-  bash "$REVIEW" scan "$brief" || exit $?
+}
+
+# The process that this issue designs: of a recorded split, or the only one that this directory's split found
+uncontested() { # an issue opened by a split that the maintainer contests is not designed: the split is made again first
+  v '.parent.contested? // empty' | grep -q . || return 0
+  die 12 "the maintainer contests the split of #$(v .parent.number), which opened this issue: $(v .parent.contested.url). It is made again there first: run on #$(v .parent.number)"
+}
+placed() { # -> <dir>/place.json: {from, url: null when nothing is posted, here, data}
+  uncontested
+  if [ "$(v .place)" != null ]; then v .place > "$D/place.json"; return; fi
+  [ -f "$D/split-result.json" ] || die 12 "the split comes first: $([ "$(v .contested)" = true ] && echo "the maintainer contests the last one, or asks for one" || echo "bp.sh split")"
+  [ "$(jq -r .contest "$D/split-state.json")" = "$(last_contest)" ] || die 12 "the maintainer contests the split since: make it again, in a new directory"
+  [ "$(jq '.processes | length' "$D/split-result.json")" -eq 1 ] || die 12 "the split has several processes, and is not posted: bp.sh post comes first"
+  jq '{from: .issue, url: null, here: 1, data: .}' "$D/split-result.json" > "$D/place.json"
+}
+
+cmd_brief() { # <issue> <dir> <brief.md>
+  number "$1"; setup; outside "$2"; mkdir -p "$D"; look "$1"; in_mode explore
+  placed
+  [ ! -e "$D/state.json" ] || die 2 "$D already holds explorations: use another directory"
+  check_brief "$3" Triage Touched "Drafts and superseded" Commit
+  bash "$REVIEW" scan "$3" || exit $?
   bash "$REVIEW" guard "$D/guard.start" || exit $?
-  cp -- "$brief" "$D/brief.md"
-  jq -n --arg c "$head" --argjson n "$1" '{issue: $n, commit: $c, calls: []}' > "$D/state.json"
+  cp -- "$3" "$D/brief.md"
+  jq -n --arg c "$(git rev-parse HEAD)" --argjson n "$1" '{issue: $n, commit: $c, calls: []}' > "$D/state.json"
   echo "bp: brief accepted, in $D"
+  jq -r '.here as $h | .data.questions[] | select(.process == $h) | "bp: \(.id), a question that the split met, for the decision file: \(.question)"' "$D/place.json"
 }
 
 exploration_input() { # <name> <claude|codex>
@@ -271,7 +340,15 @@ Never guess a rule: what no source gives is a question.
 TXT
   cat "$HERE/derivation-rules.md"
   { v '.issue | "\(.title)", "", .body'
-    v 'if .split.answer? then "", "The maintainer split it. The proposed split, then the answer:", "", (.split.body | split("\n") | map(select(startswith("<!-- ") | not)) | join("\n")), "", "Answer: \([.split.answer.option, .split.answer.text] | map(select(. != null)) | join(": "))" else empty end'
+    # One process of several: which one, and the maintainer's own words when this issue was opened from theirs
+    jq -r 'def one: gsub("[[:space:]]+"; " "); if (.data.processes | length) < 2 then (.data.needs | map(select(.maintainer)) | if length > 0 then "", "The maintainer adds:", "", (.[] | "- \"\(.words | one)\"") else empty end) else .here as $h | .data as $d | $d.processes[$h - 1] as $p
+      | "", "This feature holds several Business Processes. You explore this one alone:", "",
+        "- \($p.title | one)\(if $p.changes then ", a change to \($p.changes)" else "" end). Actor: \($p.actor | one). Trigger: \($p.trigger | one). Outcome: \($p.outcome | one).",
+        ($p.needs[] as $id | $d.needs[] | select(.id == $id) | "- It carries: \"\(.words | one)\""),
+        ($p.depends_on[] | "- It relies on \($d.processes[.process - 1].title | one): \(.why | one)"),
+        "", "The others, which are designed on their own and not here:", "",
+        ($d.processes | to_entries[] | select(.key + 1 != $h) | "- \(.value.title | one): \(.value.outcome | one)") end' "$D/place.json"
+    v 'if .parent then "", "It comes from this one, #\(.parent.number):", "", .parent.title, "", .parent.body else empty end'
   } > "$D/feature.md"
   part FEATURE "$D/feature.md"; part BRIEF "$D/brief.md"
   examined | sed 's/^/- /' > "$D/situations.md"; part SITUATIONS "$D/situations.md"
@@ -279,7 +356,8 @@ TXT
   refusal "$1"
 }
 
-keep() { # <name> <output>; 0 kept, 5 refused
+keep() { case "$1" in split-*) keep_split "$@" ;; *) keep_exploration "$@" ;; esac; }
+keep_exploration() { # <name> <output>; 0 kept, 5 refused
   local name="$1" out="$2" problems letter
   validated "$name" "$out" "$HERE/exploration.schema.json" || return $?
   out="$D/$CALL.kept.json"
@@ -332,7 +410,7 @@ cmd_codex() { # <dir>
   ask_codex explore-codex "$HERE/exploration.schema.json"
 }
 
-# ---- the split and the decision file -----------------------------------------------------------------
+# ---- the decision file -------------------------------------------------------------------------------
 refuse() { # <problems>
   [ -z "$1" ] || { printf '%s\n' "$1" | sed 's/^/bp: refused, /' >&2; exit 5; }
 }
@@ -340,47 +418,27 @@ rendered() { sha "$1" > "$1.sha256"; echo "bp: $2, in $1, $(jq -Rs length "$1") 
 ONE='def one: tostring | gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; ""); def blank: (. // "" | tostring | test("[^[:space:]]")) | not;
   def hidden: "<!-- design-bp: \(tojson | gsub(">"; "\\u003e") | gsub("<"; "\\u003c")) -->";'
 
-cmd_split() { # <issue> <dir> <split.json>
-  number "$1"; setup; outside "$2"; mkdir -p "$D"; look "$1"; in_mode explore
-  [ "$(v .split)" = null ] || die 12 "a split is already posted and answered: $(v .split.url)"
-  jq -e . "$3" > /dev/null 2>&1 || die 2 "not a JSON document: $3"
-  refuse "$(jq -r "$ONE"'(if (.processes | type) != "array" or (.processes | length) < 2 then "a split has two processes or more"
-      else (.processes | to_entries[] | select(any(.value | .title, .actor, .trigger, .outcome; blank)) | "process \(.key + 1): its title, actor, trigger and outcome are all needed") end),
-    (if (.first | type) != "number" or .first < 1 or .first > (.processes // [] | length) then "first is the number of a process of the list" else empty end),
-    (if .reason | blank then "no reason for the one to do first" else empty end)' "$3")"
-  jq -r "$ONE"'"BP split: \(.processes | length) processes", "",
-    "This feature holds several Business Processes. Nothing else is explored before you answer.", "",
-    "| | Process | Actor | Trigger | Outcome |", "| --- | --- | --- | --- | --- |",
-    (.processes | to_entries[] | "| \(.key + 1) | \(.value.title | one) | \(.value.actor | one) | \(.value.trigger | one) | \(.value.outcome | one) |"),
-    "", "**Q0** Do we split it this way, and begin with \(.first), \(.processes[.first - 1].title | one)?", "",
-    "- a. Yes: this issue goes on with \(.processes[.first - 1].title | one) alone, and each other process gets an issue of its own.",
-    "- b. No: one process for the whole feature. Its documents are longer, and it is validated in one piece.",
-    "", "Recommended: a. \(.reason | one)", "",
-    "Answer in a comment: `Q0 a`, or `Q0: ` and your own words, for example to begin with another one.", "",
-    ({first} | hidden)' "$3" > "$D/split.md"
-  rendered "$D/split.md" "the split"
-}
-
 cmd_decisions() { # <issue> <dir> <file.json>
-  local n offset sit kind bp problems exist folder f extra prot
+  local n offset poffset sit kind bp problems exist folder f extra prot
   number "$1"; setup; outside "$2"; mkdir -p "$D"; look "$1"
-  n="$(v '.series | length')"; offset="$(v '.questions | length')"; sit="$(v '.situations | length')"
+  n="$(v '.series | length')"; offset="$(v '.questions | length')"; sit="$(v '.situations | length')"; poffset="$(v '.proposed | length')"
   jq -e 'type == "object"' "$3" > /dev/null 2>&1 || die 2 "not a JSON object: $3"
   if [ "$n" -ge "$SERIES_MAX" ]; then die 12 "$SERIES_MAX series of questions are posted, and there is no third: leave the question still open with bp.sh open, for the maintainer to settle or to cut the scope"
   elif [ "$n" -eq 0 ]; then
-    in_mode explore
+    in_mode explore; placed
     [ -f "$D/state.json" ] && accepted explore-claude && accepted explore-codex || die 12 "the decision file comes after both explorations"
   else
-    [ "$(v '.unanswered | length')" -eq 0 ] || die 12 "the first series waits for its answers: $(v '[.unanswered[].id] | join(", ")')"
+    [ "$(v '.unanswered | length')" -eq 0 ] || die 12 "what was posted waits for its answers: $(v '[.unanswered[].id] | join(", ")')"
     in_mode write revise waiting
   fi
 
-  problems="$(jq -r --argjson max "$QUESTIONS_MAX" --argjson offset "$offset" --argjson n "$n" --slurpfile w "$D/view.json" "$ONE"'
+  problems="$(jq -r --argjson max "$QUESTIONS_MAX" --argjson offset "$offset" --argjson poffset "$poffset" --argjson n "$n" --slurpfile w "$D/view.json" "$ONE"'
     def texts: type == "array" and length > 0 and all(.[]; blank | not);
     (if (.questions | type) != "array" then "questions is not a list"
      elif (.questions | length) > $max then "\(.questions | length) questions: a series holds at most \($max). Keep those that change most what people live, or propose a smaller scope"
      else .questions | to_entries[] | "Q\($offset + .key + 1)" as $q | .value
-       | (if any(.title, .situation, .question; blank) then "\($q): its title, its situation and the question are all needed" else empty end),
+       | (if .subject | blank then "\($q): no subject, under which the questions on one matter follow each other" else empty end),
+         (if any(.title, .situation, .question; blank) then "\($q): its title, its situation and the question are all needed" else empty end),
          (if (.options | type) != "array" or (.options | length) < 2 or (.options | length) > 4 then "\($q): \(.options // [] | length) option(s), two to four are needed"
           else (if any(.options[]; .option | blank) then "\($q): an empty option" else empty end),
                (if any(.options[]; .consequence | blank) then "\($q): an option without its consequence" else empty end),
@@ -391,6 +449,20 @@ cmd_decisions() { # <issue> <dir> <file.json>
          (if .difference | blank then "\($q): it does not say what a person would notice: if nothing, it is not asked" else empty end),
          (if .choice | IN("business", "product") | not then "\($q): not a business or a product choice: a technical question goes to technical, for the contract" else empty end),
          (if $n > 0 and ((.opened_by // "") as $o | $o != "review" and ($w[0].answers | has($o) | not)) then "\($q): a second series holds only what an answer or a review opened: opened_by is Q<n> or \"review\"" else empty end) end),
+    ([.questions // [] | to_entries[] | {n: (.key + 1), s: (.value.subject | one | ascii_downcase)}]
+      | . as $l | .[] | . as $x | select($x.n > 1 and $l[$x.n - 2].s != $x.s and ($x.s | IN($l[:$x.n - 1][].s))) | "Q\($offset + $x.n): its subject was left and is taken up again: the questions on one subject follow each other"),
+    (.proposed // [] | to_entries[] | "P\($poffset + .key + 1)" as $p | .value
+      | (if any(.title, .choice; blank) then "\($p): its title and its choice are both needed" else empty end),
+        (if .reason | blank then "\($p): a proposed choice without its reason" else empty end),
+        (if .otherwise | blank then "\($p): it does not say what would change with another choice" else empty end),
+        (if .harmless | blank then "\($p): it does not say why no right, security, money, personal data nor legal duty is touched, and nobody is harmed or loses anything when it changes: in doubt, it is a question" else empty end)),
+    (([range($offset + (.questions // [] | length)) | "Q\(. + 1)"] + [range($poffset + (.proposed // [] | length)) | "P\(. + 1)"]) as $known
+      | .deduced // [] | to_entries[] | "deduced \(.key + 1)" as $at | .value
+      | if (.rule | blank) or (.from | blank) then "\($at): the rule and what it follows from are both needed"
+        elif (.from | one | test("^[QP][0-9]+$")) and (.from | one | IN($known[]) | not) then "\($at): there is no \(.from | one)" else empty end),
+    (if $n == 0 and ((.questions // [] | length) + (.proposed // [] | length)) > 0 then
+       (if (.applied_together | type) != "object" then "applied_together: the file does not say that all its recommended options were applied together to its situations"
+        else .applied_together as $t | range(.situations // [] | length) | . + 1 | select(IN($t.situations // [] | .[]) | not) | "applied_together: the recommended options were not applied together to situation \(.)" end) else empty end),
     (if $n > 0 then (if (.questions | length) == 0 then "a second series without a question" else empty end) else
       (if .kind | IN("new", "change") | not then "kind is \"new\" or \"change\"" else empty end),
       (if .bp // "" | test("^BP-[0-9]{3}$") | not then "bp is not BP-nnn: \(.bp)" else empty end),
@@ -401,11 +473,12 @@ cmd_decisions() { # <issue> <dir> <file.json>
 
   if [ "$n" -eq 0 ]; then
     # Every situation and question of either exploration is in the file, or set aside with why.
-    refuse "$(jq -r --slurpfile a "$D/explore-claude.json" --slurpfile b "$D/explore-codex.json" "$ONE"'
-      ([$a[0], $b[0]] | map(.situations[].id, .questions[].id)) as $all
-      | ([.situations[].from // [], (.questions[].from // []), [.set_aside // [] | .[].id]] | add) as $used
-      | (($all - $used)[] as $id | "\($id) (\([$a[0], $b[0]] | map(.situations[], .questions[]) | map(select(.id == $id))[0] | .title // .question | one)) appears nowhere: put it in a from, or in set_aside with why"),
-        (($used - $all) | unique[] | "\(.): no exploration holds it"),
+    refuse "$(jq -r --slurpfile a "$D/explore-claude.json" --slurpfile b "$D/explore-codex.json" --slurpfile s "$D/place.json" "$ONE"'
+      ($s[0] | .here as $h | {situations: [], questions: [.data.questions[] | select(.process == $h)]}) as $c
+      | ([$a[0], $b[0], $c] | map(.situations[].id, .questions[].id)) as $all
+      | ([.situations[].from // [], (.questions[].from // []), (.proposed // [] | .[].from // []), [.set_aside // [] | .[].id]] | add) as $used
+      | (($all - $used)[] as $id | "\($id) (\([$a[0], $b[0], $c] | map(.situations[], .questions[]) | map(select(.id == $id))[0] | .title // .question | one)) appears nowhere: put it in a from, or in set_aside with why"),
+        (($used - $all) | unique[] | "\(.): neither an exploration nor the split holds it"),
         (.set_aside // [] | .[] | select(.why | blank) | "\(.id): set aside without why")' "$3")"
     kind="$(jq -r .kind "$3")"; bp="$(jq -r .bp "$3")"; numbers
     exist="$(git ls-tree --name-only "$BASE" -- "$DIR/" | grep -E "/$bp-[^/]*$" || true)"
@@ -433,37 +506,52 @@ cmd_decisions() { # <issue> <dir> <file.json>
   fi
   prot="$(jq -r '.paths[]' "$D/about.json" | protected | jq -Rn '[inputs]')" || die 2 "cannot tell the protected paths"
   f="$D/decisions-$((n + 1)).md"
-  jq -r --slurpfile about "$D/about.json" --argjson prot "$prot" --argjson offset "$offset" --argjson sit "$sit" --argjson n "$n" \
+  [ "$n" -gt 0 ] || cp -- "$D/place.json" "$D/head.json"; [ "$n" -eq 0 ] || echo null > "$D/head.json"
+  jq -r --slurpfile place "$D/head.json" --argjson poffset "$poffset" --slurpfile about "$D/about.json" --argjson prot "$prot" --argjson offset "$offset" --argjson sit "$sit" --argjson n "$n" \
      --argjson cited "$(grep -qxF -- "$(jq -r .bp "$D/about.json")" <<< "$CITED" && echo true || echo false)" "$ONE"'
     def items(f): if length == 0 then "None." else .[] | f end;
     def letter: [97 + .] | implode;
     $about[0] as $a
     | (.situations // [] | to_entries | map(.value + {id: "S\($sit + .key + 1)"})) as $s
     | (.questions | to_entries | map(.value + {id: "Q\($offset + .key + 1)"})) as $q
-    | "BP decisions: \($q | length) questions", "",
+    | (.proposed // [] | to_entries | map(.value + {id: "P\($poffset + .key + 1)"})) as $p
+    | $place[0] as $l
+    | def count($n; $one; $many): "\($n) \(if $n == 1 then $one else $many end)";
+      def together: map(.id) | join(", ");
+      "BP decisions: \(count($q | length; "question"; "questions")) asked, \(count($p | length; "choice"; "choices")) proposed, \(.deduced // [] | length) deduced, \(count(.rules // [] | length; "rule"; "rules")) already given by a source", "",
+      (if $l == null then empty
+       elif ($l.data.processes | length) == 1 then "The feature is one Business Process. \($l.data.how | one)", ""
+       else "The feature of #\($l.from) was split into \($l.data.processes | length) Business Processes, \($l.data.processes | map(.title | one) | join("; ")), and this file designs number \($l.here), \($l.data.processes[$l.here - 1].title | one). \($l.data.how | one | sub("[.]?$"; "")) (record: \($l.url)).", "" end),
       (if $n == 0 then "\(.summary | one) \(if $a.kind == "new" then "A new process, \($a.bp)\(if $cited then ", the number that the documents already give it" else "" end)" else "A change to \($a.bp)" end)."
        else "Second and last series for \($a.bp): what your answers, or the review of the documents, opened." end), "",
       "## How to answer", "",
-      "In one comment: `\([$q[] | .id][0:2] | map("\(.) a") | if length == 0 then "Paths: yes" else join(", ") end)`, or `\($q[-1].id // "Q1"): ` and your own words. \(if ($prot | length) > 0 then "To approve the paths below, add a line `Paths: yes`. " else "" end)What you leave out stays open: nothing is assumed.", "",
+      "In one comment: `\([$q[] | .id][0:2] | map("\(.) a") | if length == 0 then "Paths: yes" else join(", ") end)`, or `\($q[-1].id // "Q1"): ` and your own words. \(if ($prot | length) > 0 then "To approve the paths below, add a line `Paths: yes`. " else "" end)A question that you leave out stays open: nothing is assumed\(if ($p | length) > 0 then ", with one exception, the proposed choices (\($p | together)): what you leave of them stands, and your merge validates it. To keep one, say nothing or `\($p[0].id) ok`. To change one: `\($p[0].id): ` and your own words. Anything else that you say of one, a refusal without words or a question, waits for your answer, and nothing is written before it" else "" end).", "",
       "## Questions", "",
       (if ($q | length) == 0 then "None: the sources answer everything.", "" else empty end),
-      ($q[] | "**\(.id)** \(.title | one)", "", "\(.situation | one) \(.question | one)", "",
+      ($q | to_entries[] | .key as $i | .value | (if $i == 0 or ($q[$i - 1].subject | one | ascii_downcase) != (.subject | one | ascii_downcase) then "### \(.subject | one)", "" else empty end),
+        "**\(.id)** \(.title | one)", "", "\(.situation | one) \(.question | one)", "",
         (.options | to_entries[] | "- \(.key | letter). \(.value.option | one): \(.value.consequence | one)"), "",
         "Recommended: \(.recommended). \(.reason | one)",
         (if .cost | blank then empty else "", "Cost: \(.cost | one)" end),
         "", "What you would notice: \(.difference | one) Looked for in: \(.no_source | one)\(if .opened_by then " Opened by: \(.opened_by)." else "" end)\(if (.from // [] | length) > 0 then " (\(.from | join(", ")))" else "" end)", ""),
+      (if ($p | length) > 0 then "## Proposed", "", "Small choices, written as if you had made them. None touches a right, security, money, personal data or a legal duty.", "",
+        ($p[] | "- **\(.id)** \(.title | one): \(.choice | one)\(if (.from // [] | length) > 0 then " (\(.from | join(", ")))" else "" end)", "  - Why: \(.reason | one)", "  - With another choice: \(.otherwise | one)", "  - Why it is not a question: \(.harmless | one)"), "" else empty end),
+      (if (.deduced // [] | length) > 0 then "## Deduced, not asked", "", (.deduced[] | "- \(.rule | one) (from \(.from | one))"), "" else empty end),
       "## Protected paths to approve", "",
       (if ($prot | length) == 0 then "None of the paths below is protected." else ($prot[] | "- `\(.)`") end),
       (($a.paths - $prot) | if length > 0 then "", "Written too, not protected: \(map("`\(.)`") | join(", "))." else empty end),
       "", "Branch: `\($a.branch)`. Nothing is pushed without your approval, and only you merge.", "",
-      (if ($s | length) > 0 then "## Situations", "", ($s[] | "- **\(.id)** \(.title | one)\(if (.from // [] | length) > 0 then " (\(.from | join(", ")))" else "" end)", "  - Must happen: \(.must | map(one) | join("; "))", "  - Must never happen: \(.must_never | map(one) | join("; "))"), "" else empty end),
+      (if ($s | length) > 0 then "## Situations", "",
+        (if .applied_together then "The recommended options\(if ($q | length) > 0 then " of \($q | together)" else "" end)\(if ($p | length) > 0 then " and the proposed choices \($p | together)" else "" end) were applied together to \($s | together): none contradicts a situation below.", (.applied_together.corrected // [] | .[] | "- Corrected on the way: \(one)"), "" else empty end), ($s[] | "- **\(.id)** \(.title | one)\(if (.from // [] | length) > 0 then " (\(.from | join(", ")))" else "" end)", "  - Must happen: \(.must | map(one) | join("; "))", "  - Must never happen: \(.must_never | map(one) | join("; "))"), "" else empty end),
+      ($l | select(. != null) | .here as $h | [.data.unestablished[] | select(.processes | index($h))] | select(length > 0)
+        | "## Defects of the split, not established", "", "Raised against the split, and neither confirmed nor refuted at the source. For the reviewers of the documents.", "", (.[] | "- \(.id) (\(.source | one)): \(.what | one) Read: \(.read | one)"), ""),
       (if $n == 0 then
         "## Rules that a source already gives", "", (.rules // [] | items("- \(.rule | one) (\(.source | one))")), "",
         "## What it touches", "", (.impact // [] | items("- `\(.path | one)`: \(.what | one)")), "",
         "## Drafts and superseded documents, not followed", "", (.drafts // [] | items("- `\(.path | one)`: \(.what | one)")), "",
-        "## Merged or set aside", "", "A and B are the two explorations. What is merged bears its origins above.", "", (.set_aside // [] | items("- \(.id): \(.why | one)")), "" else empty end),
+        "## Merged or set aside", "", "A and B are the two explorations, C the split. What is merged bears its origins above.", "", (.set_aside // [] | items("- \(.id): \(.why | one)")), "" else empty end),
       (if $n == 0 or (.technical // [] | length) > 0 then "## Left to the contract", "", (.technical // [] | items("- \(one)")), "" else empty end),
-      ($a + {series: ($n + 1), questions: [$q[] | {id, title: (.title | one), options: [range(.options | length) | letter]}], situations: [$s[] | {id, title: (.title | one)}]} | hidden)' "$3" > "$f"
+      ($a + {series: ($n + 1), questions: [$q[] | {id, title: (.title | one), options: [range(.options | length) | letter]}], proposed: [$p[] | {id, title: (.title | one), choice: (.choice | one)}], situations: [$s[] | {id, title: (.title | one)}]} | hidden)' "$3" > "$f"
   rendered "$f" "the decision file, $(jq '.questions | length' "$3") question(s)"
 }
 
@@ -496,8 +584,12 @@ cmd_post() { # <issue> <dir> <split|decisions|open|trace>
   case "$3" in split|decisions|open|trace) ;; *) die 2 "nothing named $3 is posted: split, decisions, open or trace" ;; esac
   mkdir -p "$D"; look "$1"
   case "$3" in
-    split) f="$D/split.md"; in_mode explore; [ "$(v .split)" = null ] || die 12 "the split is already posted: $(v .split.url)" ;;
-    decisions) f="$D/decisions-$(($(v '.series | length') + 1)).md"
+    split) f="$D/split.md"; in_mode explore
+      [ "$(v .place)" = null ] || die 12 "a split is already posted: $(v .place.url)"
+      [ -f "$D/split-result.json" ] || die 12 "no split has ended in $D"
+      [ -f "$f" ] || die 12 "one process: nothing is posted, the decision file says it"
+      [ "$(jq -r .contest "$D/split-state.json")" = "$(last_contest)" ] || die 12 "the maintainer contests the split since: make it again, in a new directory" ;;
+    decisions) [ "$(v .bp)" != null ] || placed; f="$D/decisions-$(($(v '.series | length') + 1)).md"
       [ -f "$f" ] || die 12 "no decision file waits to be posted: bp.sh decisions writes it" ;;
     open) f="$D/open.md"; in_mode write; ! still_open || die 12 "a question is open already: $(v .open.url)" ;;
     trace) f="$D/trace.md"; [ -f "$f" ] && [ -f "$D/checked.json" ] || die 12 "no trace: check.sh writes it once the documents are clean"
@@ -550,6 +642,7 @@ cmd_review() { # <issue> <dir> <cycle> [<claude.json|invalid> <codex.json|invali
   mapfile -t PATHS < <(v '.bp.paths[]')
   git add -N -- "${PATHS[@]}"
   v '.issue | "\(.title)", "", .body' > "$D/feature.md"
+  v 'if .parent then "", "Opened by the split of #\(.parent.number), whose words are\(if .parent.trusted then "" else " not" end) the maintainer'"'"'s:", "", .parent.title, "", .parent.body else empty end' >> "$D/feature.md"
   for who in claude codex; do
     letter=C; prev="${4:-}"; [ "$who" = claude ] || { letter=X; prev="${5:-}"; }
     f="$D/documents-c$cycle-$who"
@@ -559,12 +652,18 @@ Review the documents of $(v .bp.id) below against the maintainer's answers, the 
 They are the business documents of a Business Process: process.md says what happens and under which
 rules, acceptance.md how one sees it. No code exists for it yet, and none is expected here. Look for:
 - a rule that neither its source in the trace nor an answer gives, or that says more than they do;
+- a rule whose source is an answer (Q<n>) and that does not follow from it, or whose source is a proposed
+  choice (P<n>) that touches a right, security, money, personal data or a legal duty, or that people who rely
+  on it would lose when it changes: that one is a question;
 - an answer, a situation or a refusal that the documents do not carry, or carry otherwise;
 - a scenario whose outcome nobody could observe, or that does not say what must not happen;
 - a contradiction inside the documents, or with an active decision, a domain file or another process;
 - a technology, a mechanism or a plan; and any breach of the rules of derivation below.
 A point that only the maintainer can settle carries its escalation, product_choice or
 requirement_meaning: neither you nor the author chooses for them. Write no verification obligation.
+Name in non_blocking_findings each redundant scenario: the same outcome as another with other inputs, what
+another process already guarantees, a detail of implementation, or what is out of the scope. A missing
+scenario is a finding as before: refusals, misuse and security keep theirs.
 
 TXT
       cat "$HERE/derivation-rules.md"
@@ -602,7 +701,8 @@ cmd_ran() { # <dir> <cycle> [options]
 cmd_calls() { # <dir>
   local c who f n=0 max=2
   outside "$1"
-  echo "| Call | Model | Effort | Tokens | Seconds | Status |"; echo "| --- | --- | --- | --- | --- | --- |"
+  echo "$CALLS_HEAD"
+  [ ! -f "$D/split-state.json" ] || jq -r "$CALLS_TABLE split_calls" "$D/split-state.json"
   if [ -f "$D/state.json" ]; then
     jq -r 'def n: if . == null then "not read" else tostring end; .calls[]
       | "| explore, \(if .by == "codex" then "Codex" else "Claude" end) | \(.model | n) | \(.effort | n) | \(.tokens | n) | \(.seconds | n) | \(.status) |"' "$D/state.json"
@@ -617,6 +717,7 @@ cmd_calls() { # <dir>
   done
   [ ! -f "$D/view.json" ] || [ "$(v .mode)" != revise ] || max=1
   echo
+  [ ! -f "$D/split-state.json" ] || (STATE=split-state.json; echo "Split: $(made claude) call(s) to Claude and $(made codex) to Codex, of at most $SPLIT_MAX each, plus one repeat of a refused output each.")
   echo "Explorations: $([ -f "$D/state.json" ] && count || echo 0) of at most 2, plus one repeat of a refused output each. Review cycles: $n of at most $max."
 }
 
@@ -626,6 +727,8 @@ cmd_push() { # <issue> <dir> [--unfinished]
   number "$1"; setup; outside "$2"; [ $# -eq 2 ] || [ "$3" = --unfinished ] || die 2 "unknown option: $3"
   mkdir -p "$D"; look "$1"; in_mode write revise waiting
   [ "$(v .bp)" != null ] || die 12 "no decision file is posted"
+  bad="$(v '[.proposed[] | select(.change.reason?) | .id] | join(", ")')"
+  [ -z "$bad" ] || [ "${3:-}" = --unfinished ] || die 12 "not pushed: $bad waits for the maintainer's answer, and the documents hold the choice as proposed"
   branch="$(v .bp.branch)"
   [ "$(git symbolic-ref -q --short HEAD)" = "$branch" ] || die 12 "the documents are pushed from their branch, $branch"
   changed="$(git diff --name-only --no-renames "$BASE...HEAD")"
@@ -649,13 +752,15 @@ cmd_push() { # <issue> <dir> [--unfinished]
   git push -u origin "$branch" || die 2 "the push failed"
   echo "bp: pushed $branch at $(git rev-parse HEAD)"
   [ -z "$changed" ] || echo "Changes protected paths (ADR-ORG-009 §4): $(sed 's/.*/`&`/' <<< "$changed" | paste -sd, - | sed 's/,/, /g'). Opened by #$1, approved in the maintainer's comment $(v .approval.url)."
+  v 'if (.proposed | length) == 0 then empty else "bp: for the short view, each proposed choice:", (.proposed[] | "- \(.id), \(.title): \(if .change.text? then "\(.change.text | gsub("[[:space:]]+"; " ")) (changed by the maintainer)" else .choice end)") end'
 }
 
-usage="usage: bp.sh mode <issue> <dir> | numbers | brief <issue> <dir> <brief.md> | prepare <dir> | accept <dir> [--model <id>] [--tokens <n>] [--seconds <n>] | codex <dir> | split <issue> <dir> <split.json> | decisions <issue> <dir> <file.json> | open <issue> <dir> <question.md> | post <issue> <dir> <split|decisions|open|trace> | review <issue> <dir> <1|2> [<claude.json|invalid> <codex.json|invalid> <changes.md>] | ran <dir> <cycle> [options] | push <issue> <dir> [--unfinished] | revised <issue> <dir> <reply.md> | calls <dir>"
+usage="usage: bp.sh mode <issue> <dir> | numbers | split <issue> <dir> <brief.md> | prepare <dir> [proposal|common|revision] | accept <dir> [proposal|common|revision] [--model <id>] [--tokens <n>] [--seconds <n>] | codex <dir> [proposal|verdict|last-verdict] | settle <dir> <checks.json> | issues <issue> <dir> <issues.json> | next <issue> <dir> | brief <issue> <dir> <brief.md> | decisions <issue> <dir> <file.json> | open <issue> <dir> <question.md> | post <issue> <dir> <split|decisions|open|trace> | review <issue> <dir> <1|2> [<claude.json|invalid> <codex.json|invalid> <changes.md>] | ran <dir> <cycle> [options] | push <issue> <dir> [--unfinished] | revised <issue> <dir> <reply.md> | calls <dir>"
 cmd="${1:-}"; [ $# -eq 0 ] || shift
 case "$cmd:$#" in
-  mode:2|numbers:0|brief:3|prepare:1|codex:1|split:3|decisions:3|open:3|post:3|review:3|review:6|push:2|push:3|revised:3|calls:1) "cmd_$cmd" "$@" ;;
-  accept:[1-7]) cmd_accept "$@" ;;
+  mode:2|numbers:0|split:3|settle:2|issues:3|next:2|brief:3|prepare:1|codex:1|decisions:3|open:3|post:3|review:3|review:6|push:2|push:3|revised:3|calls:1) "cmd_$cmd" "$@" ;;
+  prepare:2|codex:2) "split_$cmd" "$@" ;;
+  accept:[1-8]) case "${2:-}" in ''|--*) cmd_accept "$@" ;; *) split_accept "$@" ;; esac ;;
   ran:[2-8]) cmd_ran "$@" ;;
   *) die 2 "$usage" ;;
 esac
