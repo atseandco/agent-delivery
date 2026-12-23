@@ -93,6 +93,10 @@ case_; echo "gh: API rate limit exceeded (HTTP 403)" > "$W/gh/runs.1.err"; echo 
 P 50; expect "a read that fails, then works" 0 $?; ok "reported" 'grep -qF "1 passed, 0 failed" "$W/log"'
 case_; echo "error connecting to api.github.com" > "$W/gh/runs.1.err"; P 50; expect "no read works before the bound" 0 $?
 ok "one line" '[ "$(wc -l < "$W/log")" = 1 ] && grep -qF "not read" "$W/log" && grep -qF "error connecting" "$W/log"'
+# a failure that lasts, as a gh that has no token here, does not hold the run until the bound
+case_; echo "no token in this directory" > "$W/gh/pull.err"; t0=$(date +%s)
+P PR_CHECKS_WAIT=20 50; expect "every read fails" 0 $?
+ok "it gives up after ten in a row, well before the bound" '[ $(( $(date +%s) - t0 )) -le 10 ] && [ "$(wc -l < "$W/calls")" = 10 ] && [ "$(wc -l < "$W/log")" = 1 ] && grep -qF "no token in this directory" "$W/log"'
 # 6. no check at all
 case_; runs 1 < /dev/null; echo '{"check_suites": []}' > "$W/gh/suites.1"; P PR_CHECKS_NONE=0 50; expect "a repository without checks" 0 $?
 ok "said" 'grep -qF "no check run" "$W/log"'

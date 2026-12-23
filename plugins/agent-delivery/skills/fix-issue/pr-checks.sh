@@ -8,7 +8,7 @@
 # <page>" with, under each, its annotations, "  <file>:<line> <title>" (the first line of the message
 # when it has no title); then "still running: <check>, <status>" for each one that had not finished at the
 # bound. A conclusion other than success, neutral and skipped is a failure. When GitHub refuses the read, as
-# to a token without the permission, or no read worked before the bound: one line that says so.
+# to a token without the permission, or ten reads failed in a row, or none worked before the bound: one line that says so.
 #
 # Exit 0 whatever the checks are, unreadable included, since nothing stops on them; 2 on usage.
 #
@@ -30,6 +30,7 @@ set -euo pipefail
 WAIT="${PR_CHECKS_WAIT:-1800}"   # 30 minutes
 POLL="${PR_CHECKS_POLL:-30}"
 NONE="${PR_CHECKS_NONE:-180}"    # how long a commit without any check may be about to get one
+FAILS=10                         # reads that fail in a row before it gives up: about five minutes
 MARGIN=300                       # kept before the run's duration bound
 
 die() { echo "pr-checks: $1" >&2; exit 2; }
@@ -61,11 +62,12 @@ read_() {
 unread() { echo "checks: ${url:-pull request #$pr}: not read, $(why). Look at them on the pull request; nothing stops."; exit 0; }
 over() { [ "$(date +%s)" -ge "$deadline" ]; }
 again() { # <exit of read_>: waits before another read, or gives up
-  if [ "$1" -eq 3 ] || over; then unread; fi
+  failed=$((failed + 1))
+  if [ "$1" -eq 3 ] || [ "$failed" -ge "$FAILS" ] || over; then unread; fi
   sleep "$POLL"
 }
 
-url=""
+url=""; failed=0
 while :; do
   rc=0; read_ "$T/pull" "repos/{owner}/{repo}/pulls/$pr" || rc=$?
   [ "$rc" -ne 0 ] || break
@@ -79,6 +81,7 @@ while :; do
   read_ "$T/runs" "repos/{owner}/{repo}/commits/$sha/check-runs?per_page=100" \
     && read_ "$T/suites" "repos/{owner}/{repo}/commits/$sha/check-suites?per_page=100" || rc=$?
   if [ "$rc" -ne 0 ]; then again "$rc"; ended=0; continue; fi
+  failed=0
   jq '[.[].check_runs[]] | unique_by(.id)' "$T/runs" > "$T/all"
   total="$(jq length "$T/all")"
   open="$(jq -n --slurpfile r "$T/all" --slurpfile s "$T/suites" '[$r[0][], ($s[0][].check_suites[] | select((.latest_check_runs_count // 0) > 0)) | select(.status != "completed")] | length')"
