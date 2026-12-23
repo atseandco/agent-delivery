@@ -23,6 +23,13 @@ the second cycle on, your own earlier blocking findings, each under its identifi
 what the author changed for it; at the diff review, the plan review's verification
 obligations, each under its identifier. Answer every identifier in `resolutions`.
 
+A blocking finding shows what it rests on, in two fields that the schema below defines:
+
+- `location`, one exact place: `<path>:<line>` in a file of the repository, or `input:<line>` in your input. For
+  a defect that is an absence, give the line of the requirement that is not met.
+- `evidence`: the words the finding rests on, copied exactly from that input or that file, and which of the two holds them.
+  A script looks for them there, and the maintainer reads whether it found them.
+
 Your final message is the review and nothing else: one JSON document that follows
 `${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review-output.schema.json`, with no code fence and no text
 before or after it. The skill validates the message exactly as you write it.

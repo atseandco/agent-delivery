@@ -377,10 +377,11 @@ to 4, The ledger, and Deciding), with these differences and no other:
   ${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh review $ARGUMENTS <dir> 1
   ```
 
-- Record what Claude Code reports for the reviewer subagent, as for an explorer, after each call and before a repeat:
+- Record what Claude Code reports for the reviewer subagent, as for an explorer, once both reviewers have ended: the
+  guards refuse this command while one runs. Run it once for each call, with `--refused` for one that was asked for once more:
 
   ```bash
-  ${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh ran <dir> <cycle> [--model <id>] [--tokens <n>] [--seconds <n>]
+  ${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh ran <dir> <cycle> [--refused] [--model <id>] [--tokens <n>] [--seconds <n>]
   ```
 
 - No stop is declared. Where that section stops for the maintainer, say where the design stands and end.
