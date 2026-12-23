@@ -332,7 +332,7 @@ done
 # call to review.sh, in either skill. design.sh is not: its section 2 waits while Codex runs.
 jq -c 'select((.section | startswith("Agreement review")) or (.cmd | test("/(review|declare-stop)\\.sh |\\$R\\b")))' "$W/7.fix" "$W/7.design" > "$W/7.review"
 ok "snippets: the review's commands are among them" \
-  '(for c in guard compare check mark idsfile noids pending decide codex obligations; do grep -qE "review.sh $c |\\\$R $c " "$W/7.review" || exit 1; done; grep -qF "declare-stop.sh" "$W/7.review")'
+  '(for c in guard compare check repeat mark idsfile noids pending decide codex obligations; do grep -qE "review.sh $c |\\\$R $c " "$W/7.review" || exit 1; done; grep -qF "declare-stop.sh" "$W/7.review")'
 hook subagent-start "$(sub SubagentStart s1 "$RV" a7)" >/dev/null
 sleep 60 & SLEEPER=$!
 for lock in subagent codex; do

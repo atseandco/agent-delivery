@@ -102,7 +102,17 @@ ok "design-bp: a refused choice waits" '! grep -qF "waits for nobody" "$BS" && p
 ok "design-bp: the short view lists every proposed choice" 'part "## 5" "## 6" | grep -qF "P1"'
 ok "design-bp: the reviewers are told of redundant scenarios" 'grep -qE "redundant" "$PLUG/skills/design-bp/bp.sh"'
 ok "agent: designer knows its call for a split" 'grep -qF "how a feature is split" "$DA"'
-ok "plugin.json: 1.7.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.7.0 ]'
+
+# 11. A refused output, the checks of the pull request, a reviewer that cannot start (issue #23)
+FS="$PLUG/skills/fix-issue/SKILL.md"; flat() { tr -s '[:space:]' ' '; }
+ok "SKILL.md: exit 5 is asked for once more, in the same cycle, by a script" 'sed -n "/^### One cycle/,/^### The ledger/p" "$FS" | flat | grep -E "review.sh repeat <dir>/<step>-c<n>-<reviewer>" | grep -qF "same cycle"'
+ok "SKILL.md: step 10 waits for the checks, and declares nothing" 'section 10 11 | sed "/^## Bounds/,\$d" | flat | grep -F "pr-checks.sh" | grep -qF "Declare no stop"'
+ok "SKILL.md: what a container of the run may mount" 'flat < "$FS" | grep -qiE "container .{0,60}mounts only a directory of (its|the) scratch directory"'
+ok "SKILL.md: going on after exit 6, in the same session" 'flat < "$FS" | grep -qE "same session"'
+ok "design-bp: the repeat is within its bounds" 'sed -n "1,/^## 1\./p" "$BS" | flat | grep -qE "two review cycles, each one call to each reviewer,? plus one repeat"'
+ok "README: 1.8.0 and what it needs of a product" 'grep -qF "| 1.8.0 |" "$ROOT/README.md" && grep -qF "pr-checks.sh" "$ROOT/README.md"'
+
+ok "plugin.json: 1.8.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.8.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

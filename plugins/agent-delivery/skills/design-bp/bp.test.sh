@@ -338,5 +338,32 @@ reset; D="$W/d3"; cp -r "$W/d2" "$D"; rm -f "$D"/decisions-*; jq 'del(.posted)' 
 jq --arg s "gh""p_$(printf 'a%.0s' $(seq 36))" '.summary = $s | .bp = "BP-009" | .paths = ["docs/bp/BP-009-x/process.md", "docs/bp/BP-009-x/acceptance.md"]' "$W/dec.json" > "$W/x.json"; B decisions 7 "$D" "$W/x.json"; B post 7 "$D" decisions; expect "a secret shape is not posted" 3 $?
 ok "nothing on the issue" '[ "$(jq ".comments[\"7\"] | length" "$GH_STUB")" = 0 ]'
 
+# ---- 10. a reviewer's refused output is asked for once more (issue #23) ---------------------------
+RV="$HERE/../fix-issue/review.sh"
+Rv() { (cd "$P" && PATH="$W/bin:$PATH" bash "$RV" "$@") > "$W/log" 2>&1; }
+approve='{verdict: "approve", blocking_findings: [], verification_obligations: [], resolutions: [], non_blocking_findings: [], read_markers: ["@MARKERS"], summary: "s"}'
+cp "$W/posted.json" "$GH_STUB"; say maint "Q1 a, Q2 b"; R="$W/r23"; B mode 7 "$R"
+G switch -qc docs/again; mkdir -p "$P/docs/bp/BP-003-invite"
+doc BP-003 validated 'New process.' > "$P/docs/bp/BP-003-invite/process.md"; doc BP-003-acceptance validated > "$P/docs/bp/BP-003-invite/acceptance.md"
+checked "$R"; B review 7 "$R" 1; expect "the documents' inputs" 0 $?
+C="$R/documents-c1-codex"; cp "$C.in.markers" "$W/first.markers"
+jq -n "$approve | .resolutions = [{finding_id: \"X1\", status: \"resolved\", evidence: \"e\"}]" > "$W/codex.json"
+Rv codex "$C.in" "$C.json" "$C" "$C.ids"; expect "documents: Codex's output refused" 5 $?
+Rv repeat "$C"; expect "documents: asked for once more" 0 $?
+ok "documents: the same input, with the error and other markers" 'grep -qF "the trace" "$C.in" && grep -qF "not asked or answered twice X1" "$C.in" && ! cmp -s "$C.in.markers" "$W/first.markers"'
+jq -n "$approve" > "$W/codex.json"; Rv codex "$C.in" "$C.json" "$C" "$C.ids"; expect "documents: the repeat, accepted" 0 $?
+C="$R/documents-c1-claude"; jq -n "$approve | .read_markers = []" > "$C.json"; B ran "$R" 1 --model m1 --tokens 500 --seconds 5
+Rv check "$C.json" "$C.ids" --markers "$C.in.markers"; expect "documents: the subagent's output refused" 5 $?
+Rv repeat "$C"; expect "documents: the subagent asked once more" 0 $?; B ran "$R" 1 --model m1 --tokens 600 --seconds 6
+B calls "$R"; expect "calls, with the repeats" 0 $?
+ok "calls: both calls of each reviewer, each with its tokens" \
+  '[ "$(grep -c "^| review 1, Codex | stub-model | high | 12345 |" "$W/log")" = 2 ] && grep -qF "| review 1, Claude | m1 | not read | 500 | 5 |" "$W/log" && grep -qF "| review 1, Claude | m1 | not read | 600 | 6 |" "$W/log"'
+ok "calls: the refused ones are named, and still one cycle" '[ "$(grep -cE "^\| review 1, .*refused" "$W/log")" = 2 ] && grep -qF "Review cycles: 1 of at most 2, plus one repeat" "$W/log"'
+jq -n "$finding | .read_markers = [\"@MARKERS\"]" | jq --argjson m "$(jq -R . "$C.in.markers" | jq -s .)" '.read_markers = $m' > "$C.json"
+printf '### C1\nAdded a refusal.\n' > "$W/changes.md"
+B review 7 "$R" 2 "$C.json" "$R/documents-c1-codex.json" "$W/changes.md"; expect "documents: the second cycle reads the accepted outputs" 0 $?
+ok "documents: the finding of the accepted output" 'grep -q "^C1" "$R/documents-c2-claude.ids"'
+G checkout -q -- .; G clean -qfd docs; G switch -q main
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
