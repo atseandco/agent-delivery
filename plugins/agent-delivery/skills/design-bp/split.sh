@@ -30,7 +30,7 @@ cmd_split() { # <issue> <dir> <brief.md>
   local brief="$3" problems
   number "$1"; setup; outside "$2"; mkdir -p "$D"; look "$1"; in_mode explore
   [ ! -e "$D/split-state.json" ] || die 2 "$D already holds a split: use another directory"
-  uncontested
+  followed
   [ "$(v .place)" = null ] || die 12 "the feature is split already, $(v .place.url): only the maintainer has it split again, with a comment that begins with \"Split:\""
   check_brief "$brief" Needs Touched "Drafts and superseded" Commit
   problems="$(section "$brief" Needs | jq -Rnr --slurpfile w "$D/view.json" 'def one: gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "");
@@ -437,63 +437,109 @@ cmd_settle() { # <dir> <checks.json>
 recorded() { # the record of this issue's split, still to be followed
   [ "$(v .split)" != null ] || die 12 "no split is recorded on this issue: bp.sh post comes first"
   [ "$(v .contested)" = false ] || die 12 "the maintainer contests the split: it is made again first"
+  followed
 }
 try() { # <what> <gh api arguments>...: what GitHub refuses is named, and does not end the run
   local what="$1" err; shift
   err="$(gh api "$@" 2>&1 > /dev/null)" || { REFUSED="$REFUSED${REFUSED:+$'\n'}refused: $what: $(tail -1 <<< "$err" | cut -c1-200)"; return 0; }
 }
 
+point() { # <the issue split> <the issue that existed> <process> <the split>: says there, once, where it comes from
+  local seen
+  seen="$(list "repos/$REPOSITORY/issues/$2/comments?per_page=100" | jq --arg agent "$AGENT" --arg maintainer "$MAINT" -f "$HERE/view.jq")" || die 2 "cannot read the comments of #$2"
+  ! jq -e --argjson n "$1" '.origins | index($n) != null' <<< "$seen" > /dev/null || return 0
+  jq -r --argjson n "$1" --argjson k "$3" --arg url "$(v .split.url)" '"BP origin: this issue carries a process of #\($n)", "",
+    "#\($n) was split into \(.processes | length) Business Processes, and this issue, which existed already, carries number \($k), \(.processes[$k - 1].title | gsub("[[:space:]]+"; " ")) (record: \($url)). Its title, body, labels and parent are left as they are.", "",
+    "<!-- design-bp: \({split_from: $n} | tojson) -->"' <<< "$4" > "$D/origin-$2.md"
+  send "$2" "$D/origin-$2.md"
+}
+
 cmd_issues() { # <issue> <dir> <issues.json>
-  local n="$1" problems mine known k p e url num id at="" title body label parent repo_labels blocked dep REFUSED="" dropped="" out
+  local n="$1" mine known k p e num id given pool had opened="" title body label parent repo_labels blocked dep said="" REFUSED="" dropped="" out
   number "$n"; setup; outside "$2"; mkdir -p "$D"; look "$n"; in_mode explore; recorded
   jq -e '.issues | type == "array"' "$3" > /dev/null 2>&1 || die 2 "not {issues: [...]}: $3"
   refuse "$(sq -r --slurpfile w "$D/view.json" 'include "split"; $w[0].split.data as $d
     | [.issues[].process] as $got
     | ([$d.processes | to_entries[] | select(.value.issue == null) | .key + 1] - $got | .[] | "process \(.): no issue is given for it"),
       ($got | group_by(.)[] | select(length > 1) | "process \(.[0]): given twice"),
-      (.issues[] | .process as $k | "process \($k)" as $at
+      (.issues[] | . as $e | .process as $k | "process \($k)" as $at
         | if $k == $d.goal then "\($at): this issue keeps it"
           elif ($k | type) != "number" or $k < 1 or $k > ($d.processes | length) then "\($at): not in the split"
-          elif .title | blank then "\($at): no title" else empty end)' "$3")"
+          elif .issue != null then
+            (if (.issue | type) != "number" or .issue < 1 or .issue != (.issue | floor) then "\($at): issue is the number of an issue"
+             elif $d.processes[$k - 1].issue | . != null and . != $e.issue then "\($at): the record names #\($d.processes[$k - 1].issue), not #\($e.issue)"
+             else $d.processes | to_entries[] | select(.key + 1 != $k and .value.issue == $e.issue and .key + 1 != $d.goal) | "#\($e.issue): the record gives it to process \(.key + 1)" end),
+            (if any(.title, .body, .type, .parent, (.labels // [] | .[]); . != null) then "\($at): an existing issue is given by its number alone, and nothing of it is changed" else empty end)
+          elif .title | blank then "\($at): no title"
+          else (if .searched | blank then "\($at): it does not say what was searched among the open issues" else empty end),
+               (if .not_carried | blank then "\($at): it does not say why no open issue carries it" else empty end) end),
+      ([.issues[] | select(.issue != null)] | group_by(.issue)[] | select(length > 1) | "#\(.[0].issue): given for processes \(map(.process) | join(" and "))")' "$3")"
   refuse "$(sq -r --slurpfile w "$D/view.json" --argjson labels "$(get issues.labels)" --argjson n "$n" 'include "split"; $w[0].split.data as $d
-    | .issues[] | .process as $k | "process \($k)" as $at | (.body // "" | gsub("(?m)^[[:space:]]*>[[:space:]]?"; "") | one) as $body
+    | .issues[] | select(.issue == null) | .process as $k | "process \($k)" as $at | (.body // "" | gsub("(?m)^[[:space:]]*>[[:space:]]?"; "") | one) as $body
     | ($d.processes[$k - 1].needs[] as $id | $d.needs[] | select(.id == $id) | select((.words | one) as $q | $body | contains($q) | not) | "\($at): its body does not quote \(.id), word for word: \(.words | one)"),
       (if $body | test("#\($n)(?![0-9])") | not then "\($at): its body does not name the issue it comes from, #\($n)" else empty end),
       (if .parent != null and (.parent | type) != "number" then "\($at): parent is the number of an issue, or null" else empty end),
       (.labels // [] | .[] | . as $l | select(any($labels[]; . == $l or (endswith("*") and (rtrimstr("*") as $x | $l | startswith($x)))) | not) | "\($at): the profile does not let the agents set the label \($l)")' "$3")"
+  # The issues that exist already: each is read before anything is written. One that the record names is not
+  # judged again: it may be closed since.
+  given="$(jq -c --slurpfile w "$D/view.json" '[.issues[] | select(.issue != null) | select($w[0].split.data.processes[.process - 1].issue == null) | {process, issue}]' "$3")"
+  while IFS= read -r num; do
+    if [ "$num" = "$n" ]; then said="$said${said:+$'\n'}#$num is the issue that was split"; continue; fi
+    if ! e="$(gh api "repos/$REPOSITORY/issues/$num" 2> "$D/given.err")"; then
+      grep -qE 'HTTP (404|410)' "$D/given.err" || die 2 "cannot read issue #$num: $(tail -1 "$D/given.err")"
+      said="$said${said:+$'\n'}#$num does not exist"; continue
+    fi
+    e="$(jq -r --argjson i "$num" 'if .number != $i then "#\($i) is now another issue, \(.html_url)" elif has("pull_request") then "#\($i) is a pull request" elif .state != "open" then "#\($i) is closed" else empty end' <<< "$e")"
+    [ -z "$e" ] || said="$said${said:+$'\n'}$e"
+  done < <(jq -r '.[].issue' <<< "$given")
+  refuse "$said"
   # Everything is scanned before anything is opened.
   while IFS= read -r k; do
     jq -r --argjson k "$k" '.issues[] | select(.process == $k) | .title, "", .body' "$3" > "$D/issue-$k.scan"
     bash "$REVIEW" scan "$D/issue-$k.scan" > /dev/null || { e=$?; echo "bp: the issue of process $k is not opened, and nothing is" >&2; exit "$e"; }
-  done < <(jq -r '.issues[].process' "$3")
+  done < <(jq -r '.issues[] | select(.issue == null) | .process' "$3")
   repo_labels="$(list "repos/$REPOSITORY/labels?per_page=100" | jq -c 'map(.name)')" || exit $?
 
   # Issues that an earlier run opened from this one: the agent's alone, by the mark of their last line
   mine="$(list "repos/$REPOSITORY/issues?state=all&creator=$(jq -rn --arg a "$AGENT" '$a | @uri')&per_page=100")" || exit $?
   mine="$(jq -c --arg a "$AGENT" --argjson n "$n" '[.[] | select(.user.login == $a and (has("pull_request") | not)) | . as $i
     | ((.body // "" | gsub("\r"; "") | [scan("(?m)^<!-- design-bp: (.*) -->$")[0]] | last // "null") | fromjson? // null) as $m
-    | select($m != null and $m.split_from? == $n) | {number: $i.number, id: $i.id, state: $i.state, process: $m.process}] | sort_by(.number)' <<< "$mine")"
-  known="$(v -c '.split.data')"
+    | select($m != null and $m.split_from? == $n) | {number: $i.number, state: $i.state, process: $m.process}] | sort_by(.number)' <<< "$mine")"
+  opened="$(jq -r '.[].number' <<< "$mine")"   # those whose labels, type and parent are set below: no other issue is edited
+  # Beside them, the issues that existed and that an earlier record of this split names, while they are open
+  pool="$mine"
+  while IFS= read -r num; do
+    e="$(gh api "repos/$REPOSITORY/issues/$num" --jq '{state}')" || die 2 "cannot read issue #$num, which an earlier split names"
+    pool="$(jq -c --argjson i "$num" --argjson e "$e" --slurpfile w "$D/view.json" 'if $e.state == "open" then . + [$w[0].named[] | select(.number == $i) + $e] else . end' <<< "$pool")"
+  done < <(jq -r --argjson p "$pool" --argjson n "$n" '.split.data.processes as $d | .named[].number | select(. != $n and (IN($p[].number) | not) and (IN($d[].issue) | not))' "$D/view.json")
+  had="$(v -c '[.split.data.processes[].issue]')"
+  known="$(v -c '.split.data' | jq -c --argjson g "$given" 'reduce $g[] as $e (.; .processes[$e.process - 1].issue = $e.issue)')"
   while IFS= read -r k; do
     p="$(jq -c --argjson k "$k" '.processes[$k - 1]' <<< "$known")"; num="$(jq -r '.issue // empty' <<< "$p")"
-    if [ -n "$num" ]; then echo "process $k: #$num, already named by the record"
+    if [ -n "$num" ]; then
+      if jq -e --argjson i "$num" 'index($i) != null' <<< "$had" > /dev/null; then echo "process $k: #$num, already named by the record"
+      else echo "process $k: #$num, which existed already"; fi
     else
-      num="$(sq -r --argjson p "$p" --argjson d "$known" 'include "split"; [$d.processes[].issue] as $used | [.[] | select(.number | IN($used[]) | not) | select(.process | same_process($p))][0].number // empty' <<< "$mine")"
-      if [ -n "$num" ]; then echo "process $k: #$num, already opened by an earlier run ($(jq -r --argjson i "$num" '.[] | select(.number == $i) | .state' <<< "$mine"))"
+      num="$(sq -r --argjson p "$p" --argjson d "$known" 'include "split"; [$d.processes[].issue] as $used | [.[] | select(.number | IN($used[]) | not) | select(.process | same_process($p))][0].number // empty' <<< "$pool")"
+      if [ -n "$num" ]; then
+        if grep -qxF -- "$num" <<< "$opened"; then echo "process $k: #$num, already opened by an earlier run ($(jq -r --argjson i "$num" '.[] | select(.number == $i) | .state' <<< "$pool"))"
+        else echo "process $k: #$num, which existed already, and which an earlier split names"; fi
       else
         { jq -r --argjson k "$k" '.issues[] | select(.process == $k) | .body | sub("[[:space:]]+$"; "")' "$3"; echo
           jq -r --argjson n "$n" '{split_from: $n, process: {title, actor, trigger, outcome, changes}} | "<!-- design-bp: \(tojson | gsub(">"; "\\u003e") | gsub("<"; "\\u003c")) -->"' <<< "$p"; } > "$D/issue-$k.md"
         title="$(jq -r --argjson k "$k" '.issues[] | select(.process == $k) | .title | gsub("[[:space:]]+"; " ")' "$3")"
         out="$(gh api "repos/$REPOSITORY/issues" -f "title=$title" -F "body=@$D/issue-$k.md" --jq '"\(.number)\t\(.html_url)"')" || die 2 "the issue of process $k could not be opened. Run the same command again: it uses those already opened"
-        num="${out%%$'\t'*}"; echo "process $k: #$num opened, ${out#*$'\t'}"
+        num="${out%%$'\t'*}"; opened="$opened"$'\n'"$num"; echo "process $k: #$num opened, ${out#*$'\t'}"
       fi
       known="$(jq -c --argjson k "$k" --argjson i "$num" '.processes[$k - 1].issue = $i' <<< "$known")"
     fi
   done < <(jq -r '.goal as $g | .processes | to_entries[] | select(.key + 1 != $g) | .key + 1' <<< "$known")
 
-  # Labels, type, parent and dependencies: what is missing is added, nothing is taken away
+  # Labels, type, parent and dependencies: what is missing is added, nothing is taken away. An issue that
+  # existed gets its dependencies alone, and one comment by which it finds its place when it is run.
   while IFS= read -r k; do
     num="$(jq -r --argjson k "$k" '.processes[$k - 1].issue' <<< "$known")"
+    if ! grep -qxF -- "$num" <<< "$opened"; then point "$n" "$num" "$k" "$known"; continue; fi
     e="$(jq -c --argjson k "$k" '[.issues[] | select(.process == $k)][0] // {}' "$3")"
     while IFS= read -r label; do
       [ -n "$label" ] || continue
@@ -513,7 +559,7 @@ cmd_issues() { # <issue> <dir> <issues.json>
     id="$(gh api "repos/$REPOSITORY/issues/$dep" --jq .id)" || die 2 "cannot read #$dep"
     try "#$num blocked by #$dep" "repos/$REPOSITORY/issues/$num/dependencies/blocked_by" -F "issue_id=$id"
   done < <(jq -r '.processes as $p | $p[] | .issue as $i | .depends_on[] | "\($i)\t\($p[.process - 1].issue)"' <<< "$known")
-  dropped="$(jq -r --argjson d "$known" --argjson n "$n" '[$d.processes[].issue] as $used | .[] | select(.state == "open" and (.number | IN($used[]) | not)) | "dropped: #\(.number), \(.process.title | gsub("[[:space:]]+"; " ")): the split no longer has it. It is left open: closing it is the maintainer'"'"'s"' <<< "$mine")"
+  dropped="$(jq -r --argjson d "$known" --argjson n "$n" '[$d.processes[].issue] as $used | .[] | select(.state == "open" and (.number | IN($used[]) | not)) | "dropped: #\(.number), \(.process.title | gsub("[[:space:]]+"; " ")): the split no longer has it. It is left open: closing it is the maintainer'"'"'s"' <<< "$pool")"
   [ -z "$REFUSED" ] || echo "$REFUSED"; [ -z "$dropped" ] || echo "$dropped"
 
   # The record, the same comment, now names each issue

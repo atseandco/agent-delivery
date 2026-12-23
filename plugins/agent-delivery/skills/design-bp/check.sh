@@ -30,7 +30,7 @@
 #   with its scenarios or why it is out; every scenario with what it adds; a proposed choice that the
 #   maintainer changed is traced like an answer. A source is "Q<n>", answered; "P<n>", a proposed choice; "<path>#<heading or
 #   identifier>", active on origin/main; "issue: \"<words>\"", words of the issue's body when the
-#   maintainer wrote it, or of the issue that the split of a feature opened it from (issue #21), when he wrote
+#   maintainer wrote it, or of the issue whose split it comes from (issues #21 and #26), when he wrote
 #   that one; or "comment: \"<words>\"", words of one comment of the maintainer on the
 #   issue, after the first decision file, quoted lines excluded. A rule may be its own source only when its text has not changed.
 #
