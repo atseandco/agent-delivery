@@ -57,6 +57,8 @@ check agent-delivery-withheld withheld.sh \
   'withheld: usage: withheld.sh add <file.json> [<list> <n>] | list [--all] | check [--public] <file> | commits <base> <tip> | any | visibility'
 check agent-delivery-areas issue-areas.sh \
   'issue-areas: usage: issue-areas.sh check <breakdown | issues.json>... | conflicts [--json] <breakdown | issues.json>...'
+check agent-delivery-report run-report.sh \
+  'run-report: usage: run-report.sh fetch --since <YYYY-MM-DD> [--until <YYYY-MM-DD>] --out <file> | report [--json] <file>'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
