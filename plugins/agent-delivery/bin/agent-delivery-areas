@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#
+# skills/fix-issue/issue-areas.sh as a command: Claude Code puts this directory on the Bash tool's PATH while
+# the plugin is enabled (https://code.claude.com/docs/en/plugins/components#executables), so that a
+# product's own skill calls it by name, wherever the plugin is installed. Arguments and exit codes
+# are issue-areas.sh's.
+
+set -euo pipefail
+
+root="$(dirname "$(dirname "$(realpath "$0")")")"
+exec "$root/skills/fix-issue/issue-areas.sh" "$@"

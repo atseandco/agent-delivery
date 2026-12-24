@@ -105,6 +105,9 @@ jobs:
           - name: Repository profile
             run: bash plugins/agent-delivery/skills/fix-issue/profile.test.sh
 
+          - name: Code areas of an issue
+            run: bash plugins/agent-delivery/skills/fix-issue/issue-areas.test.sh
+
           - name: Protected paths
             run: bash plugins/agent-delivery/skills/fix-issue/protected-paths.test.sh
 

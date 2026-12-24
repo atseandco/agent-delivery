@@ -17,11 +17,11 @@
 #   profile.sh verify [<ref>]   reads changed paths on stdin, or with <ref> takes those of
 #                               `git diff --name-only <ref>`; prints each verification rule
 #                               they trigger, one JSON object per line, in the profile's order
-#   profile.sh regex <glob>     prints the anchored ERE of a glob, as the other commands match it
+#   profile.sh regex <glob>...  prints the anchored ERE of each glob, one per line, as the other commands match it
 #
 # The profile is AGENT_PROFILE, or else .claude/agent-profile.json at the root of the git work
-# tree. Its format is "agent-profile/1"; every key but business_process and sensitive_areas is required, no other is
-# accepted, and "$comment" is allowed at its top level and in each table entry:
+# tree. Its format is "agent-profile/1"; every key but business_process, sensitive_areas and shared_resources is required, no
+# other is accepted, and "$comment" is allowed at its top level and in each table entry:
 #   repository          "<owner>/<name>"
 #   logins              { agent, maintainer }: the GitHub logins whose comments the tooling trusts
 #   decisions_index     path of the decisions index the plan and the reviews check
@@ -37,6 +37,9 @@
 #                         may not contain, whatever its case] }, at least one situation
 #   sensitive_areas     optional, read by security-pass.sh (issue #13): [ { paths: [glob], stake: what is at
 #                         stake there, in a few words } ], at least one. Without it there is no security pass
+#   shared_resources    optional, read by issue-areas.sh (issue #19): [ { name: in lower case, with hyphens, what: what two
+#                         issues cannot take or change at the same time, in a few words, paths: [glob], when it has some } ],
+#                         at least one, each name once
 # Paths are relative to the work tree's root, never absolute and never through "..". In a glob,
 # "**" alone is any path, "**/" any number of directories, a trailing "/**" anything below the
 # directory, "*" anything within one path segment.
@@ -66,7 +69,7 @@ problems() {
     def need($k; $at): ($k - keys)[] | "\($at)\(.): missing";
     if type != "object" then "(root): not an object" else
     ["schema","repository","logins","decisions_index","issues","protected_paths","verification","run_bounds"] as $top
-    | only($top + ["business_process", "sensitive_areas"]; ""), need($top; ""),
+    | only($top + ["business_process", "sensitive_areas", "shared_resources"]; ""), need($top; ""),
       (if has("schema") and .schema != "agent-profile/1" then "schema: \(.schema | tojson), expected \"agent-profile/1\"" else empty end),
       (if has("repository") and (.repository | type == "string" and test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$") | not) then "repository: not \"<owner>/<name>\"" else empty end),
       (.logins // null | if . == null then empty elif type != "object" then "logins: not an object" else
@@ -119,6 +122,16 @@ problems() {
               (if has("paths") and (.paths | strs and length > 0 | not) then "\($at).paths: not a non-empty list of globs" else empty end),
               (if has("stake") and (.stake | type == "string" and test("[^[:space:]]") | not) then "\($at).stake: does not say what is at stake" else empty end)
             end)
+         end end),
+      (if has("shared_resources") | not then empty else .shared_resources | if type != "array" or length == 0 then "shared_resources: not a non-empty list" else
+         (to_entries[] | .key as $i | .value | "shared_resources[\($i)]" as $at
+          | if type != "object" then "\($at): not an object" else
+              only(["name","what","paths"]; "\($at)."), need(["name","what"]; "\($at)."),
+              (if has("name") and (.name | type == "string" and test("^[a-z0-9]+(-[a-z0-9]+)*$") and . != "none" | not) then "\($at).name: not a name in lower case with hyphens, other than \"none\"" else empty end),
+              (if has("what") and (.what | type == "string" and test("[^[:space:]]") | not) then "\($at).what: does not say what is shared" else empty end),
+              (if has("paths") and (.paths | strs and length > 0 | not) then "\($at).paths: not a non-empty list of globs" else empty end)
+            end),
+         ([.[] | objects | .name | strings] | group_by(.)[] | select(length > 1) | "shared_resources: the name \"\(.[0])\" twice")
          end end)
     end' "$1"
 }
@@ -193,7 +206,7 @@ case "${1:-}" in
       if [ "$hit" -eq 1 ]; then jq -c --argjson i "$i" '.verification[$i] | del(."$comment")' "$PROFILE"; fi
     done ;;
   regex)
-    [ $# -eq 2 ] || die 2 "usage: profile.sh regex <glob>"
-    to_regex "$2"; echo ;;
-  *) die 2 "usage: profile.sh check | files | get <key> | patterns | verify [<ref>] | regex <glob>" ;;
+    [ $# -ge 2 ] || die 2 "usage: profile.sh regex <glob>..."
+    shift; for g in "$@"; do to_regex "$g"; echo; done ;;
+  *) die 2 "usage: profile.sh check | files | get <key> | patterns | verify [<ref>] | regex <glob>..." ;;
 esac
