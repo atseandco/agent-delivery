@@ -217,6 +217,26 @@ ok "two declared setup stops: the issue keeps its attempts" '[ -f "$W/35.body" ]
 attempts >"$W/36.out"; expect "a setup stop beside a failure" 0 $?
 ok "a setup stop beside a failure: the failure alone counts" '[ -f "$W/35.body" ] && grep -qF "attempts: 1 on #270" "$W/36.out"'
 bash "$D" 270 setup-x - - "x" 2>/dev/null; expect "declare-stop: setup-x refused" 2 $?
+# 38b. the text is scanned before it is posted, as that of run-plan.sh: a secret-shaped value (3) or the
+# repository's path (9) posts nothing. A repository without its profile, and a run past its duration, still declare
+N="$W/no-profile"; git init -q "$N"; key="ghp_$(printf 'a%.0s' {1..36})"
+stop() { rm -f "$W/38.body"; (cd "$N" && env -u AGENT_PROFILE PATH="$W/bin:$PATH" GH_BODY_COPY="$W/38.body" CLAUDE_PROJECT_DIR="$N" CLAUDE_CODE_SESSION_ID=s38 bash "$D" 270 "$@") >"$W/38.out" 2>&1; }
+stop failure - - "step 6, the log says $key"; expect "declare-stop: a secret-shaped value in done" 3 $?
+ok "declare-stop: nothing posted, the value not repeated" '[ ! -e "$W/38.body" ] && ! grep -qF "$key" "$W/38.out" && grep -qF "declare-stop: not posted" "$W/38.out"'
+stop duration "$key" - "step 6"; expect "declare-stop: a secret-shaped value in value" 3 $?
+stop failure - - "step 6, $N/src/a.ts fails"; expect "declare-stop: a path of the repository" 9 $?
+ok "declare-stop: nothing posted for a path" '[ ! -e "$W/38.body" ]'
+stop setup - - "step 1, no .claude/agent-profile.json; the maintainer fixes the repository, not the run"; expect "declare-stop: setup without a profile" 0 $?
+ok "declare-stop: setup without a profile is posted" '[ "$(head -1 "$W/38.body" 2>/dev/null)" = "Run stopped: setup" ]'
+stop reviewer-unavailable - - "step 7, review.sh codex exit 6"; expect "declare-stop: reviewer-unavailable, with its own lines" 0 $?
+mkdir -p "$N/.claude/logs/runs"; echo "$(( $(date +%s) - 86400 ))" > "$N/.claude/logs/runs/s38.start"
+jq -n '{run_bounds: {attempts_per_issue: 3, main_moved_free_stops_per_issue: 2, minutes_per_run: 180, minutes_per_codex_review: 15}}' > "$N/.claude/agent-profile.json"
+late() { jq -cn --arg c "$1" --arg d "$N" '{session_id: "s38", hook_event_name: "PreToolUse", cwd: $d, tool_name: "Bash", tool_input: {command: $c}}' | env -u AGENT_PROFILE -u RUN_LOG_DIR CLAUDE_PROJECT_DIR="$N" bash "$PLUG/hooks/run-bounds.sh" pre-tool-use >"$W/38.hook" 2>&1; }
+late "ls"; ok "past its duration, the run is refused another command" 'grep -q "deny" "$W/38.hook"'
+late "$D 270 duration \"1440 min\" \"180 min\" \"step 6\""; expect "past its duration, the hook lets the stop pass" 0 $?
+ok "past its duration, no decision on the stop" '[ ! -s "$W/38.hook" ]'
+stop duration "1440 min" "180 min" "branch feat/x, step 6"; expect "past its duration, the stop is posted" 0 $?
+ok "past its duration, the comment is there" '[ "$(head -1 "$W/38.body" 2>/dev/null)" = "Run stopped: duration" ]'
 # 39. without a readable profile every tool call is refused, except the stop that says so
 for b in "$W/missing.json" "$W/no-bounds.json"; do
   echo '{}' > "$W/no-bounds.json"; n="${b##*/}"

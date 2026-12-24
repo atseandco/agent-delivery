@@ -508,7 +508,11 @@ guard_withheld_push() { # <directory> <commit> <what>
   (cd "$ROOT" && withheld any) || return 0
   local out rc=0
   out="$(cd "$1" && withheld commits refs/remotes/origin/main "$2" 2>&1)" || rc=$?
-  [ "$rc" -eq 0 ] || deny "withheld. The push of $3: ${out#withheld: } Rewrite the commit without it, then push."
+  case "$rc" in
+    0) return 0 ;;
+    15) deny "withheld. The push of $3: ${out#withheld: } Rewrite the commit without it, then push." ;;
+    *) deny "withheld. The push of $3: ${out#withheld: } Nothing is pushed until it is checked: say so to the maintainer." ;;
+  esac
 }
 
 # Does the text hold a gh command that writes? For text this guard does not split.

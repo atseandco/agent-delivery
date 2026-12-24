@@ -101,7 +101,7 @@ R bash "$S" list; ok "the list gives the whole point, and says when no way to re
 printf '# Security\nWrite to the door keeper.\n' > "$P/SECURITY.md"; R bash "$S" list; ok "and the way SECURITY.md gives" 'grep -qF "Write to the door keeper." "$W/log"'; rm "$P/SECURITY.md"
 
 # ---- each public text of a run, with the title, the quote and the place --------------------------
-hook() { jq -cn --arg c "$1" --arg d "$P" '{session_id: "s1", hook_event_name: "PreToolUse", cwd: $d, tool_name: "Bash", tool_input: {command: $c}}' | bash "$PLUG/hooks/run-guards.sh" pre-tool-use > "$W/log" 2>&1; }
+hook() { jq -cn --arg c "$1" --arg d "$P" '{session_id: "s1", hook_event_name: "PreToolUse", cwd: $d, tool_name: "Bash", tool_input: {command: $c}}' | timeout 60 bash "$PLUG/hooks/run-guards.sh" pre-tool-use > "$W/log" 2>&1; }
 denied() { hook "$2"; ok "$1" '[ "$(jq -r .hookSpecificOutput.permissionDecision "$W/log" 2>/dev/null)" = deny ] && grep -q "Run guard: withheld" "$W/log"'; }
 allowed() { hook "$2"; ok "$1" '[ ! -s "$W/log" ]'; }
 plan() { printf '## Plan\n%s\n## Obligations\nnone\n## Ledger\n%s\n## Question\n%s\n' "$1" "$2" "$3" > "$W/plan.md"; rm -f "$W/posted"; R bash "$HERE/run-plan.sh" post 7 stop "$W/plan.md"; }
@@ -146,6 +146,33 @@ denied "a body on standard input cannot be read" "gh pr create --title t --body-
 denied "nor a body in a variable" 'gh pr create --title t --body "$BODY"'
 denied "nor a file that is not there" "gh pr create --title t --body-file $W/absent.md"
 denied "nor text that a shell runs" "bash -c 'gh pr create --title t --body x'"
+# ---- a text of an ordinary size and more ----------------------------------------------------------
+# 1 MB of code, several quotes on each line, five points. An answer in 20 seconds is slow, but is one.
+for i in 2 3 4 5; do jq --arg i "$i" '.id = "W\($i)" | .titles = ["Window \($i) opens from the street"] | .quotes = ["if (pane\($i).loose) return lift(pane\($i))"] | .places = ["src/window\($i).ts:\($i)0"]' "$W/withheld/o__r/W1.json" > "$W/withheld/o__r/W$i.json"; done
+code() { awk -v n="$1" 'BEGIN { while (size < n) { l = sprintf("  row(\"key.%d\", \"it\\n\", { \"a\": \"b\", c: `d` }); // \"other.ts:%d\"", ++i, i); size += length(l) + 1; print l } }'; }
+large() { local from=$SECONDS; R timeout 40 bash "$S" "${@:3}"; expect "$1" "$2" $?; ok "$1: in time" '[ '$((SECONDS - from))' -le 20 ]'; }
+commit_all() { git -C "$P" add -A; git -C "$P" commit -qm "fix: large"; }
+code 1000000 > "$P/src/large.ts"; cp "$P/src/large.ts" "$W/large"; commit_all
+large "1 MB of added lines" 0 commits origin/main HEAD
+large "1 MB of text" 0 check "$W/large"
+tr '\n' ' ' < "$W/large" > "$W/line"; large "1 MB on one line" 0 check "$W/line"
+printf '/*\n * The door opens with\n * an "expired" badge\n */\n' | tee -a "$W/large" >> "$P/src/large.ts"; commit_all
+large "1 MB of added lines, a title wrapped at the end" 15 commits origin/main HEAD
+large "1 MB of text, a title wrapped at the end" 15 check "$W/large"
+denied "the push of these lines" "git push -u origin work"
+{ cat "$W/line"; printf '\nif (pane5.loose)\n  return lift(pane5)\n'; } > "$W/t"; large "1 MB of text, a quote over two lines at the end" 15 check "$W/t"
+{ cat "$W/line"; printf '\nsee window5.ts,\nline 50\n'; } > "$W/t"; large "1 MB of text, a place over two lines at the end" 15 check "$W/t"
+git -C "$P" reset -q --hard HEAD~2; rm "$W"/withheld/o__r/W[2-5].json
+
+# A check that does not end in time says so itself: the hook that calls it would only be killed
+mkdir -p "$W/slow"; printf '#!/usr/bin/env bash\ncase "$*" in *withheld.jq*) exec sleep 8 ;; esac\nexec %q "$@"\n' "$(command -v jq)" > "$W/slow/jq"; chmod +x "$W/slow/jq"
+export AGENT_WITHHELD_SECONDS=1; WAS="$PATH"; PATH="$W/slow:$PATH"
+printf 'clean\n' > "$W/t"; R bash "$S" check "$W/t"; expect "a check out of time refuses the text" 2 $?
+ok "it says that time ran out, and what to do" 'grep -q "within 1 s" "$W/log" && grep -q "shorter" "$W/log"'
+denied "a push whose check is out of time" "git push -u origin work"
+ok "it says so, that the maintainer pushes, and asks for no other commit" 'grep -q "within 1 s" "$W/log" && grep -q "maintainer" "$W/log" && ! grep -q "Rewrite the commit" "$W/log"'
+PATH="$WAS"; unset AGENT_WITHHELD_SECONDS
+
 echo private > "$W/visibility"; allowed "a private repository" "gh pr create --title t --body '$TITLE'"
 denied "but another repository is taken as public" "gh issue create -R o/public --title t --body '$TITLE'"; public
 rm -r "$W/withheld"

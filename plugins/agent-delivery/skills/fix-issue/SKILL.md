@@ -411,7 +411,8 @@ any push may be named. You classify each finding; in doubt, withhold it.
    `Run plan:` comment: say so in the conversation.
 4. The plugin's scripts check each text that they post, and the run guards check `git commit`, `git push` and each `gh` command that
    writes. They look for the titles, the quotes, the sentences and the places. Exit `15`, or a refusal that begins "Run guard: withheld": take the
-   point out, and never reword it to get past the check, which does not recognise other words for the same thing. Read each text again yourself for that reason.
+   point out, and never reword it to get past the check, which does not recognise other words for the same thing. A check that says it is
+   out of time refuses too: make a text shorter; for a push, stop and tell the maintainer. Read each text again yourself for that reason.
 5. All of this protects a public repository. GitHub says which one is, and a visibility that cannot be read means public. When this prints
    `private`, the public texts name every finding as the steps say:
 
@@ -460,8 +461,8 @@ reviewer that did not come back; `decision` for an open decision or a question o
 maintainer or the client can answer; `failure` for anything else. `<value>` and `<limit>`
 are the bound's, or `-` when no bound is involved. `<what was done>` names the branch, the
 commits, the pull request if any, the last step reached, and the `Run plan:` comment step 2
-posted, if any, and no withheld point (What is never published): exit `15` posts nothing, and the same stop is declared again without
-it. The format of the comment is
+posted, if any. Exit `3` (a secret-shaped value), `9` (a path of the repository) or `15` (a withheld point, What is never published)
+posts nothing: declare the same stop again without the value, with the repository root replaced by `.`, or without the point. The format of the comment is
 fixed in `declare-stop.sh`.
 `${CLAUDE_PLUGIN_ROOT}/hooks/run-bounds.test.sh` tests the hook, the count and the stop's arguments.
 

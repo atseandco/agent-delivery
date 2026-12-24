@@ -229,6 +229,9 @@ What the check does not do: recognise the same point in other words; read a quot
 script of the product posts by itself, or a program other than `gh`; look at the output of the CI. A skill of the product that posts checks its text with
 `agent-delivery-withheld check <file>`: exit `15` is a refusal, `2` a text that could not be checked.
 
+The check takes about 3 seconds for 1 MB. After 25 seconds (`AGENT_WITHHELD_SECONDS`) it gives up and refuses, and says so: a text is then made
+shorter, and a push is left to the maintainer.
+
 ## Enable it in a product
 
 One pull request in the product's repository.
