@@ -19,7 +19,7 @@ In `plugins/agent-delivery/`:
 
 | Path | Content |
 | --- | --- |
-| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`; an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). `security-pass.sh`, with `security-output.schema.json`, bounds the security pass, and `withheld.sh`, with `withheld.jq`, keeps a weakness out of public texts: see [Security in a delivery](#security-in-a-delivery). `run-report.sh`, with `run-report.jq`, measures how runs follow the skill: see [Measure how runs follow the skill](#measure-how-runs-follow-the-skill). `issue-areas.sh`, with `issue-areas.jq`, reads where an issue is expected to work, and names the pairs that overlap: see [The code areas of an issue](#the-code-areas-of-an-issue). |
+| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`; an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). `security-pass.sh`, with `security-output.schema.json`, bounds the security pass, and `withheld.sh`, with `withheld.jq`, keeps a weakness out of public texts: see [Security in a delivery](#security-in-a-delivery). `run-report.sh`, with `run-report.jq`, measures how runs follow the skill: see [Measure how runs follow the skill](#measure-how-runs-follow-the-skill). `diff-focus.sh`, with the texts of `topics/`, lists the quality rules that a diff touches and picks what its reviewers look at: see [The quality rules a diff touches](#the-quality-rules-a-diff-touches). `issue-areas.sh`, with `issue-areas.jq`, reads where an issue is expected to work, and names the pairs that overlap: see [The code areas of an issue](#the-code-areas-of-an-issue). |
 | `skills/design/` | The skill `/agent-delivery:design <issue or brief file> [local\|structural]`: Claude and Codex design one decision together, before any plan. See [Design a decision](#design-a-decision). Its script, `design.sh`, builds what each designer is given, refuses what they may not answer, computes the version they sign, the outcome of each choice and the record; its three `*.schema.json` are the forms of an answer, a proposal and a verdict. |
 | `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process, then to its software contract. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `split.sh`, with `split.jq` and the three `split*.schema.json`, holds the split of a feature by two models, its record and its issues; `check.sh` checks the documents and their trace without a model; `contract.sh` holds the states and the request of the software contract, `check-contract.sh` checks it, `software-contract.md` gives its steps, and `check-common.sh` is what both checks share; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
@@ -381,6 +381,39 @@ script of the product posts by itself, or a program other than `gh`; look at the
 The check takes about 3 seconds for 1 MB. After 25 seconds (`AGENT_WITHHELD_SECONDS`) it gives up and refuses, and says so: a text is then made
 shorter, and a push is left to the maintainer.
 
+## The quality rules a diff touches
+
+A run that a rule blocks can make it pass by loosening it. The files that hold these rules are not protected paths: most of their changes are
+ordinary, and a protected path stops every run. Instead, `diff-focus.sh` reads the diff before the agreement review of step 7, without a model, and lists:
+
+- each changed file that the profile names as holding quality rules, new, renamed or deleted ones included, with its changed lines;
+- in any other file, each added line that silences a rule or takes a test out of the run, in C#, MSBuild files, TypeScript, JavaScript, shell, YAML,
+  `.editorconfig` and `package.json`: `#pragma warning disable`, `NoWarn`, `eslint-disable`, `@ts-ignore`, a test skipped or made exclusive, for instance;
+- each test file deleted, or renamed so that no test runner takes it.
+
+It refuses nothing and stops nothing. Both reviewers get the list. A loosening that the issue does not ask for, and that the code could avoid, is a blocking
+finding; a narrow suppression with its reason beside it, a rule made stricter or a file changed for another purpose is not one by itself, and the
+reviewer says which it is. The pull request names the files in one line, under "To weigh before merging".
+
+The same script picks what the reviewers look at, from the files of the diff: silent failures, tests, database, accessibility. Each topic is one text of 12
+lines at most in `skills/fix-issue/topics/`, given to both reviewers only when a changed file calls for it. It adds no call, no reviewer and no cycle, and changes nothing of what
+blocks. What the product's `AGENTS.md` or `CLAUDE.md` says prevails.
+
+One key of the profile gives the paths of each topic, and those of the quality rules. Each topic is optional. An example, with invented values:
+
+```json
+"review_topics": {
+  "quality-rules": [".editorconfig", "**/eslint.config.js", "tests/architecture/**"],
+  "silent-failures": ["src/**"],
+  "tests": ["tests/**", "e2e/**"],
+  "database": ["db/scripts/**", "src/**/persistence/**"],
+  "accessibility": ["src/ui/**"]
+}
+```
+
+What the list does not see: a test taken out of a file that stays; a rule loosened in a file that the profile does not name, in a form that the script does not know; a
+suppression that moves within its own file, which is only counted. It reads each line alone, so that a line of a string or of a comment that spans several lines may be listed for nothing.
+
 ## Enable it in a product
 
 One pull request in the product's repository.
@@ -409,7 +442,7 @@ One pull request in the product's repository.
 
 2. `.claude/agent-profile.json`, the product's profile, format `agent-profile/1`: the repository, the
    agent's and the maintainer's logins, the decisions index, the issues convention, the protected
-   paths, the verification rules and the run bounds; `business_process`, for `design-bp`, `sensitive_areas`, for the [security pass](#security-in-a-delivery), and `shared_resources`, for the [code areas](#the-code-areas-of-an-issue), are optional. The header of
+   paths, the verification rules and the run bounds; `business_process`, for `design-bp`, `sensitive_areas`, for the [security pass](#security-in-a-delivery), `shared_resources`, for the [code areas](#the-code-areas-of-an-issue), and `review_topics`, for the [quality rules and the topics of a review](#the-quality-rules-a-diff-touches), are optional. The header of
    [`profile.sh`](plugins/agent-delivery/skills/fix-issue/profile.sh) describes every key;
    `profile.sh check`, run in the product's work tree, names each key at fault. A run stops at
    step 1 when the profile is missing or invalid.
@@ -488,6 +521,7 @@ fixes the repository.
 | Nothing new: the profile, the template and the App's permissions stay as they are. For `design-bp`: a product whose contracts are numbered `## 1. Title`, with one table row for each scenario and invariant, begun by its identifier, passes the check as it is; `check-contract.sh --read` says so beforehand | 1.13.0 |
 | Nothing: `shared_resources` is optional, and issues without the two lines are worked on as before. **An earlier version refuses a profile that has the key**: add it in the pull request that moves the pin to 1.14.0 or later, never before, and take it out in one that moves the pin back. The product's own skill writes the lines: see [The code areas of an issue](#the-code-areas-of-an-issue) | 1.14.0 |
 | Nothing. In the status line, `"refreshInterval": 30` is advised: see [Enable it in a product](#enable-it-in-a-product). The run record has two more keys, `steps` and `alerts`: a product that documents its format may add them | 1.15.0 |
+| Nothing: `review_topics` is optional. Without it, the suppressions and the deleted tests are still listed, no file is one of rules, and no topic is picked. **An earlier version refuses a profile that has it**: add the key in the pull request that moves the pin to 1.16.0 or later, never before, and take it out in one that moves the pin back. `AGENTS.md` and the template do not change | 1.16.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`
@@ -547,7 +581,7 @@ Two properties of Claude Code to know:
 ## Tests
 
 From the repository root; nothing reaches GitHub, Doppler or Codex, which the tests replace with
-stubs. `review.test.sh`, `settle.test.sh`, `design.test.sh` and `bp.test.sh` need `pnpm` and download `ajv-cli` from the npm registry.
+stubs. `review.test.sh`, `settle.test.sh`, `diff-focus.test.sh`, `design.test.sh` and `bp.test.sh` need `pnpm` and download `ajv-cli` from the npm registry.
 
 ```bash
 for t in $(git ls-files '*.test.sh'); do echo "## $t"; bash "$t" | tail -n 1; done

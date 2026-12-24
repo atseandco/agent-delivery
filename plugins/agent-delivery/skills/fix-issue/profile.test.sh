@@ -226,6 +226,19 @@ bad "shared_resources: a name twice"     "$SRK | .shared_resources[1].name = \"m
 bad "shared_resources: a blank what"     "$SRK | .shared_resources[1].what = \" \""       'shared_resources[1].what'
 bad "shared_resources: no path"          "$SRK | .shared_resources[0].paths = []"         'shared_resources[0].paths'
 bad "shared_resources: an unknown key"   "$SRK | .shared_resources[0].owner = \"x\""      'shared_resources[0].owner'
+# 14. review_topics: optional, and checked when it is there (issue #14)
+RTK='.review_topics = {"$comment": "kept", "quality-rules": ["**/lint.config.js"], "silent-failures": ["src/**"], "tests": ["tests/**"], "database": ["db/**"], "accessibility": ["ui/**"]}'
+variant "$RTK"; expect "review_topics: valid, with every topic" 0 "$(run check)"
+run get review_topics >/dev/null; ok "review_topics: read" '[ "$(jq -r ".database[0]" "$W/out")" = "db/**" ]'
+variant '.review_topics = {"tests": ["tests/**"]}'; expect "review_topics: one topic is enough" 0 "$(run check)"
+cp "$W/valid.json" "$W/p.json"; expect "review_topics: a profile without it stays valid" 0 "$(run check)"
+bad "review_topics: not an object"       '.review_topics = ["tests"]'                     'review_topics: not'
+bad "review_topics: empty"               '.review_topics = {}'                            'review_topics: not'
+bad "review_topics: only a comment"      '.review_topics = {"$comment": "x"}'             'review_topics: not'
+bad "review_topics: an unknown topic"    '.review_topics = {"speed": ["**"]}'             'review_topics.speed: unknown topic'
+bad "review_topics: no path"             "$RTK | .review_topics.tests = []"               'review_topics.tests'
+bad "review_topics: paths not a list"    "$RTK | .review_topics.database = \"db/**\""     'review_topics.database'
+bad "review_topics: a path not a string" "$RTK | .review_topics.accessibility = [1]"      'review_topics.accessibility'
 cp "$W/valid.json" "$W/p.json"; run regex 'a/**' 'b/*.cs' > /dev/null
 ok "regex: several globs, one per line" '[ "$(cat "$W/out")" = "^a/.*$"$'"'\\n'"'"^b/[^/]*\\.cs$" ]'
 

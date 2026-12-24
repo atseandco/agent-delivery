@@ -176,7 +176,18 @@ ok "README: 1.14.0, the form, the profile's key and its example" 'grep -qF "| 1.
 ok "README: 1.15.0, and the status line with its refresh" 'grep -qF "| 1.15.0 |" "$ROOT/README.md" && grep -qE "^ +\"refreshInterval\": [0-9]+$" "$ROOT/README.md" && grep -qF "agent-delivery-report" "$ROOT/README.md"'
 ok "README: each step, the event that shows it, and each loop with its threshold" '(for w in read plan branch change tests verify review commit push checks; do grep -qE "^\| [0-9]+ \| $w \|" "$ROOT/README.md" || { echo "  absent: $w"; exit 1; }; done; for l in "the same command fails" "the same refusal" "back and forth"; do grep -qF "$l" "$ROOT/README.md" || { echo "  absent: $l"; exit 1; }; done)'
 ok "SKILL.md: no instruction about the steps shown or the loops" '! grep -qE "run-watch|status line shows|LOOP" "$FS"'
-ok "plugin.json: 1.15.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.15.0 ]'
+# The quality rules that a diff touches, and what its files call for (issue #14)
+ok "SKILL.md: a plan that loosens a rule says so, with why" 'section 2 3 | flat | grep -F "quality rule" | grep -qF "says so in the plan, with why"'
+ok "SKILL.md: step 7 runs the script after the security pass and before the agreement review" 'section 7 8 | flat | grep -qE "security-pass.sh accept.*Against the issue: mark.*diff-focus.sh <dir>.*run the agreement review"'
+ok "SKILL.md: it stops nothing, and is run again for the second cycle" 'section 7 8 | flat | grep -F "stops nothing" | grep -qF "second cycle"'
+ok "SKILL.md: both inputs get the same text, in step 7 only" 'cycle | grep -F "in step 7, the content of \`<dir>/diff-focus.md\`" | grep -F "the same in both inputs" | grep -qF "nothing when it is empty"'
+ok "SKILL.md: the maintainer sees it under what to weigh" 'section 9 10 | flat | grep -qE "To weigh before merging.*\`pull request:\` line that \`diff-focus.sh\` printed"'
+ok "SKILL.md: step 10 reports what each reviewer said of each entry" 'section 10 11 | flat | grep -qF "each entry of the quality rules"'
+ok "reviewer: knows the added text" 'flat < "$PLUG/agents/reviewer.md" | grep -qF "the quality rules that the diff touches"'
+ok "design-bp and design: nothing of it" '! grep -rqE "diff-focus|review_topics|topics/" "$PLUG/skills/design-bp" "$PLUG/skills/design"'
+ok "topics: no name of a product, and what blocks is not redefined" '! grep -rniE "saas|btp|supabase|postgres|\.net|next\.js|react" "$PLUG/skills/fix-issue/topics" && ! grep -nE "P0|P1|blocking" "$PLUG"/skills/fix-issue/topics/{silent-failures,tests,database,accessibility}.md'
+ok "README: 1.16.0, the key and its example" 'grep -qF "| 1.16.0 |" "$ROOT/README.md" && grep -qF "\"review_topics\"" "$ROOT/README.md" && grep -qF "diff-focus.sh" "$ROOT/README.md"'
+ok "plugin.json: 1.16.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.16.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -102,6 +102,9 @@ jobs:
           - name: Design checks of an issue
             run: bash plugins/agent-delivery/skills/fix-issue/design-checks.test.sh
 
+          - name: Quality rules and topics of a diff
+            run: bash plugins/agent-delivery/skills/fix-issue/diff-focus.test.sh
+
           - name: Repository profile
             run: bash plugins/agent-delivery/skills/fix-issue/profile.test.sh
 
