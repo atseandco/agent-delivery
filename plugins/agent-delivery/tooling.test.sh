@@ -172,7 +172,11 @@ ok "README: 1.13.0, and how the contract is written" 'grep -qF "| 1.13.0 |" "$RO
 ok "SKILL.md: step 4 reads the areas as a forecast, never as a permission" 'section 4 5 | flat | grep -F "Code areas (forecast)" | grep -F "opens no protected path" | grep -qF "goes on"'
 ok "reviewer: a file outside the forecast is no finding" 'flat < "$PLUG/agents/reviewer.md" | grep -F "Code areas (forecast)" | grep -qF "is not a finding"'
 ok "README: 1.14.0, the form, the profile's key and its example" 'grep -qF "| 1.14.0 |" "$ROOT/README.md" && grep -qF -- "- Code areas (forecast): " "$ROOT/README.md" && grep -qF -- "- Shared resources (forecast): " "$ROOT/README.md" && grep -qF "\"shared_resources\"" "$ROOT/README.md" && grep -qF "agent-delivery-areas" "$ROOT/README.md"'
-ok "plugin.json: 1.14.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.14.0 ]'
+# What the maintainer sees of a run, and measures afterwards (issue #14)
+ok "README: 1.15.0, and the status line with its refresh" 'grep -qF "| 1.15.0 |" "$ROOT/README.md" && grep -qE "^ +\"refreshInterval\": [0-9]+$" "$ROOT/README.md" && grep -qF "agent-delivery-report" "$ROOT/README.md"'
+ok "README: each step, the event that shows it, and each loop with its threshold" '(for w in read plan branch change tests verify review commit push checks; do grep -qE "^\| [0-9]+ \| $w \|" "$ROOT/README.md" || { echo "  absent: $w"; exit 1; }; done; for l in "the same command fails" "the same refusal" "back and forth"; do grep -qF "$l" "$ROOT/README.md" || { echo "  absent: $l"; exit 1; }; done)'
+ok "SKILL.md: no instruction about the steps shown or the loops" '! grep -qE "run-watch|status line shows|LOOP" "$FS"'
+ok "plugin.json: 1.15.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.15.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

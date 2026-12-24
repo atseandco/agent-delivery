@@ -46,6 +46,7 @@ bash plugins/agent-delivery/bin.test.sh
 bash plugins/agent-delivery/hooks/run-bounds.test.sh
 bash plugins/agent-delivery/hooks/run-guards.test.sh
 bash plugins/agent-delivery/hooks/run-record.test.sh
+bash plugins/agent-delivery/hooks/run-watch.test.sh
 bash plugins/agent-delivery/identity/github-app-token.test.sh
 bash plugins/agent-delivery/identity/claude-agent.test.sh
 bash plugins/agent-delivery/skills/design/design.test.sh          # needs pnpm and the npm registry
@@ -61,6 +62,7 @@ bash plugins/agent-delivery/skills/fix-issue/profile.test.sh
 bash plugins/agent-delivery/skills/fix-issue/protected-paths.test.sh
 bash plugins/agent-delivery/skills/fix-issue/review.test.sh      # needs pnpm and the npm registry
 bash plugins/agent-delivery/skills/fix-issue/run-plan.test.sh
+bash plugins/agent-delivery/skills/fix-issue/run-report.test.sh
 bash plugins/agent-delivery/skills/fix-issue/security-pass.test.sh # needs pnpm and the npm registry
 bash plugins/agent-delivery/skills/fix-issue/settle.test.sh      # needs pnpm and the npm registry
 bash plugins/agent-delivery/skills/fix-issue/verified-diff.test.sh

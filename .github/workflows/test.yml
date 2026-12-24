@@ -114,6 +114,12 @@ jobs:
           - name: Verified diff
             run: bash plugins/agent-delivery/skills/fix-issue/verified-diff.test.sh
 
+          - name: Steps and loops of a run
+            run: bash plugins/agent-delivery/hooks/run-watch.test.sh
+
+          - name: Report on the runs
+            run: bash plugins/agent-delivery/skills/fix-issue/run-report.test.sh
+
           - name: Schema check's own tests
             run: bash ci/check-review-schema.test.sh
 
