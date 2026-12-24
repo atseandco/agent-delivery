@@ -40,6 +40,13 @@
         ]
       }
     ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-watch.sh\"", "async": true }
+        ]
+      }
+    ],
     "UserPromptExpansion": [
       {
         "hooks": [

@@ -2,8 +2,9 @@
 # Run records of agent runs (issue #371). The agent never posts a record: hooks and
 # review.sh collect it, this script closes and publishes it.
 #
-#   run-record.sh statusline      status line command: writes the session's cost snapshot,
-#                                 prints a short status line
+#   run-record.sh statusline      status line command: writes the session's cost snapshot, prints a short status
+#                                 line. In a run, it begins with the issue, the step, its cycle, the minutes since it
+#                                 began and the attempt, and before them the loop that the run is in (issue #14)
 #   run-record.sh expansion       UserPromptExpansion on /fix-issue <N>: closes any open run
 #                                 of the session, starts a new one
 #   run-record.sh session-end     SessionEnd: closes the session's open run, publishes
@@ -17,6 +18,7 @@
 # A workspace, a Claude Code session, a run (one /fix-issue invocation, its run_id) and an
 # attempt (#370) are distinct. State lives in .claude/logs/runs/ (ignored by git;
 # RUN_LOG_DIR overrides it, for tests): <session>.cost.json, run-<run_id>.json,
+# <session>.watch.json (the steps and the loops of the session's run, created here, kept by run-watch.sh),
 # codex-calls.jsonl (written by review.sh), claude-reviews.jsonl (the subagent-* modes),
 # docker-lock.jsonl (written by scripts/ci/docker-lock.sh, #494), and errors.log, where the standard error of gh
 # and attempts.sh is kept, since a hook's own output is not shown. A record is published
@@ -26,7 +28,9 @@
 # lacks is one that its version did not measure. codex.calls holds {step, cycle, exit, tokens, model,
 # effort, seconds} and claude_reviews {step, cycle, seconds}, one entry per call, a repeat included;
 # what could not be read is null. The targeted check of the plan (issue #25) is the step "plan-targeted", with a
-# null cycle: it is no cycle, and review_cycles leaves it out. Publication is idempotent on run_id; a
+# null cycle: it is no cycle, and review_cycles leaves it out. steps {step, name, cycle, began_at} are those that run-watch.sh
+# saw, in order, and alerts {kind, count, repeats} the loops it warned of: alerts raised, and the most repetitions; both are null
+# when its state could not be read. No text of a command is in a record: it is public. Publication is idempotent on run_id; a
 # record that could not be published stays pending and is retried at the next session start.
 #
 # The estimated cost is the run's share of the session's cumulative cost the status line
@@ -39,11 +43,12 @@ ROOT="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 STATE="${RUN_LOG_DIR:-$ROOT/.claude/logs/runs}"
 REVIEWER="agent-delivery:reviewer"
 BOUNDS="${AGENT_PROFILE:-$ROOT/.claude/agent-profile.json}"
-ATTEMPTS="$(dirname "$(realpath "$0")")/../skills/fix-issue/attempts.sh"
-WITHHELD="$(dirname "$(realpath "$0")")/../skills/fix-issue/withheld.sh"
+[ "${1:-}" = statusline ] || HERE="$(dirname "$(realpath "$0")")"   # the status line is run often: it starts no program it can spare
+ATTEMPTS="${HERE:-}/../skills/fix-issue/attempts.sh"
+WITHHELD="${HERE:-}/../skills/fix-issue/withheld.sh"
 
 command -v jq >/dev/null 2>&1 || { echo "run-record: jq is required" >&2; exit 1; }
-mkdir -p "$STATE" 2>/dev/null || { echo "run-record: cannot create $STATE" >&2; exit 1; }
+[ -d "$STATE" ] || mkdir -p "$STATE" 2>/dev/null || { echo "run-record: cannot create $STATE" >&2; exit 1; }
 LOG="$STATE/errors.log"
 
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
@@ -92,8 +97,17 @@ close_run() { # file end_epoch end_source
          waited_seconds: (map(.waited_s) | add // 0), held_seconds: (map(.held_s) | add // 0)}' \
       "$STATE/docker-lock.jsonl" 2>>"$LOG")" && docker="$d" || log "unreadable docker-lock.jsonl"
   fi
+  # What run-watch.sh saw of this very run: the steps and the kinds of alert, never the text that goes with one
+  local seen='{"steps":null,"alerts":null}' w
+  if [ -s "$STATE/$sess.watch.json" ]; then
+    w="$(jq -c --arg id "$(jq -r .run_id "$f")" 'select(.run_id == $id) | {
+        steps: [ .steps[] | {step, name, cycle, began_at: (.began | todate)} ],
+        alerts: [ .alerts | to_entries[] | {kind: .key, count: .value.count, repeats: .value.repeats} ] }' \
+      "$STATE/$sess.watch.json" 2>>"$LOG")" || log "unreadable $sess.watch.json"
+    [ -z "$w" ] || seen="$w"
+  fi
   local tmp; tmp="$(mktemp)"
-  jq --argjson end "$end" --arg endiso "$(iso "$end")" --arg src "$src" --argjson share "$share" \
+  jq --argjson seen "$seen" --argjson end "$end" --arg endiso "$(iso "$end")" --arg src "$src" --argjson share "$share" \
      --arg status "$status" --argjson calls "$calls" --argjson docker "$docker" --argjson reviews "$reviews" '
     .status = "closed" | .ended_epoch = $end | .ended_at = $endiso | .end_source = $src
     | .duration_seconds = ($end - .started_epoch)
@@ -102,7 +116,7 @@ close_run() { # file end_epoch end_source
     | .review_cycles = ([ $calls[] | select(.step != null and .cycle != null) ] | group_by(.step)
                         | map({ key: .[0].step, value: (map(.cycle) | max) }) | from_entries)
     | .claude_reviews = $reviews
-    | .docker = $docker
+    | .docker = $docker | . + $seen
     | .claude_cost = { estimated_usd: $share, status: $status, baseline: .cost_baseline,
                        note: "client-side estimate at list price from the status line; not a billed amount" }' \
      "$f" > "$tmp" && mv "$tmp" "$f"
@@ -159,7 +173,8 @@ publish() {
     jq --argjson o "$outcome" --arg repo "$repo" '. + $o + {repository: $repo}
       | {schema, run_id, repository, issue, workspace, session_id, started_at, ended_at, end_source,
          duration_seconds, outcome, pull_request, stop_reason, attempts_before, attempt_limit,
-         review_cycles, codex, claude_reviews, docker, claude_cost}' "$f" > "$tmp.json"
+         review_cycles, codex, claude_reviews, docker, claude_cost}
+        + (if has("steps") then {steps, alerts} else {} end)' "$f" > "$tmp.json"
     if [ "$existing" -eq 0 ]; then
       body="$(jq -r '"Run record: \(.outcome)\(if .pull_request then " #\(.pull_request)" elif .stop_reason then " (\(.stop_reason))" else "" end) on #\(.issue), \(.duration_seconds / 60 | floor) min, run \(.run_id)"' "$tmp.json")"
       { printf '%s\n\n```json\n' "$body"; jq . "$tmp.json"; printf '```\n'; } > "$tmp"
@@ -178,15 +193,39 @@ publish() {
   [ "$failed" -eq 0 ] || { echo "run-record: $failed record(s) not published; they stay pending" >&2; return 1; }
 }
 
+# The status line's two outputs, a line each: the cost snapshot, then what is shown, in 100 columns at most. When it is too long, the
+# model goes first, then the cost and the time of the session, then what the loop repeats.
+LINE='
+  now as $t
+  | (.model.display_name // "Claude") as $model
+  | "est. $\((.cost.total_cost_usd // 0) * 100 | round / 100) · \((.cost.total_duration_ms // 0) / 60000 | floor) min" as $spent
+  | ((try ($w | fromjson) catch null) as $r
+     | try ($r.steps[-1] | [
+         "#\($r.issue | numbers) · \(.step | numbers) \(.name | strings)\(if .reason then " (\(.reason))" else "" end)\(if .cycle then " c\(.cycle)" else "" end) \([$t - .began, 0] | max / 60 | floor) min",
+         "attempt \($r.attempt // "?")/\($r.limit // "?")" ] | join(" · ")) catch null) as $run
+  | (if $run == null then null else (try ($w | fromjson).live catch null) end) as $loop
+  | (if $loop == null then null else "LOOP \($loop.n)x \({failure: "fails", refusal: "refused", "back-and-forth": "back and forth"}[$loop.kind])" end) as $alert
+  | (if $alert == null then null else "\($alert): \($loop.what)" end) as $full
+  | def line: map(select(. != null)) | join(" · ");
+    ({cost_usd: (.cost.total_cost_usd // null), duration_ms: (.cost.total_duration_ms // null), measured_epoch: ($t | floor)} | tojson),
+    (if $run == null then [$model, $spent] | line
+     else first((([$full, $run, $model, $spent], [$full, $run, $spent], [$full, $run], [$alert, $run]) | line | select(length <= 100)),
+                ([$alert, $run] | line | .[0:100])) end)'
+
 MODE="${1:-}"
 case "$MODE" in
   statusline)
-    read_input
-    if [ -n "$session" ]; then
-      jq --argjson at "$(now)" '{cost_usd: (.cost.total_cost_usd // null), duration_ms: (.cost.total_duration_ms // null), measured_epoch: $at}' \
-        <<<"$input" > "$STATE/$session.cost.json.tmp" 2>/dev/null && mv "$STATE/$session.cost.json.tmp" "$STATE/$session.cost.json"
+    # Claude Code cancels it when another update comes: all is read and computed first, then the snapshot takes its place
+    # in one move, then the line is printed whole.
+    input="$(cat)"; watch=/dev/null; session=""
+    if [[ "$input" =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([A-Za-z0-9._-]+)\" ]]; then
+      session="${BASH_REMATCH[1]}"; [ ! -r "$STATE/$session.watch.json" ] || watch="$STATE/$session.watch.json"
     fi
-    jq -r '"\(.model.display_name // "Claude") · est. $\((.cost.total_cost_usd // 0) * 100 | round / 100) · \((.cost.total_duration_ms // 0) / 60000 | floor) min"' <<<"$input" 2>/dev/null || true
+    out="$(jq -r --rawfile w "$watch" "$LINE" <<<"$input" 2>/dev/null)" || exit 0
+    if [ -n "$session" ]; then
+      printf '%s\n' "${out%%$'\n'*}" > "$STATE/$session.cost.json.tmp" && mv -f "$STATE/$session.cost.json.tmp" "$STATE/$session.cost.json"
+    fi 2>/dev/null
+    printf '%s\n' "${out#*$'\n'}"
     exit 0
     ;;
   expansion)
@@ -222,6 +261,11 @@ case "$MODE" in
        attempts_before: (if $before == "" then null else ($before | tonumber) end),
        attempt_limit: (if $limit == "" then null else ($limit | tonumber) end),
        cost_start_usd: $cstart, cost_baseline: $base}' > "$STATE/run-$id.json"
+    # What run-watch.sh observes from here on: the event that brought us here is step 1
+    jq -c '{run_id, issue, attempt: (if .attempts_before == null then null else .attempts_before + 1 end), limit: .attempt_limit,
+            now: 1, steps: [{step: 1, name: "read", cycle: null, began: .started_epoch}],
+            alerts: {}, live: null, fails: {}, seen: {}, refused: {}, files: {}, moves: {}}' "$STATE/run-$id.json" > "$STATE/$session.watch.json.new" 2>>"$LOG" \
+      && mv -f "$STATE/$session.watch.json.new" "$STATE/$session.watch.json" || log "the steps of run $id will not be seen"
     exit 0
     ;;
   subagent-start|subagent-stop|subagent-read)

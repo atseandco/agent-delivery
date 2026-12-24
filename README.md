@@ -19,13 +19,13 @@ In `plugins/agent-delivery/`:
 
 | Path | Content |
 | --- | --- |
-| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`; an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). `security-pass.sh`, with `security-output.schema.json`, bounds the security pass, and `withheld.sh`, with `withheld.jq`, keeps a weakness out of public texts: see [Security in a delivery](#security-in-a-delivery). `issue-areas.sh`, with `issue-areas.jq`, reads where an issue is expected to work, and names the pairs that overlap: see [The code areas of an issue](#the-code-areas-of-an-issue). |
+| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`; an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). `security-pass.sh`, with `security-output.schema.json`, bounds the security pass, and `withheld.sh`, with `withheld.jq`, keeps a weakness out of public texts: see [Security in a delivery](#security-in-a-delivery). `run-report.sh`, with `run-report.jq`, measures how runs follow the skill: see [Measure how runs follow the skill](#measure-how-runs-follow-the-skill). `issue-areas.sh`, with `issue-areas.jq`, reads where an issue is expected to work, and names the pairs that overlap: see [The code areas of an issue](#the-code-areas-of-an-issue). |
 | `skills/design/` | The skill `/agent-delivery:design <issue or brief file> [local\|structural]`: Claude and Codex design one decision together, before any plan. See [Design a decision](#design-a-decision). Its script, `design.sh`, builds what each designer is given, refuses what they may not answer, computes the version they sign, the outcome of each choice and the record; its three `*.schema.json` are the forms of an answer, a proposal and a verdict. |
 | `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process, then to its software contract. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `split.sh`, with `split.jq` and the three `split*.schema.json`, holds the split of a feature by two models, its record and its issues; `check.sh` checks the documents and their trace without a model; `contract.sh` holds the states and the request of the software contract, `check-contract.sh` checks it, `software-contract.md` gives its steps, and `check-common.sh` is what both checks share; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
 | `agents/security.md` | The security pass, the subagent `agent-delivery:security`, read-only. |
 | `agents/designer.md` | The Claude designer, the subagent `agent-delivery:designer`, read-only. The other is Codex, run by `review.sh ask`. |
-| `hooks/` | `run-bounds.sh` stops a run that exceeds its duration, and refuses every tool call while the profile's bounds cannot be read, except the declared stop `setup`; `run-guards.sh` refuses an edit of the work tree while a reviewer runs, a push of a commit that does not contain a freshly fetched `origin/main`, a bypass of Git hooks, and a commit, a push or a `gh` command that publishes a withheld point (its header says what each guard recognises; a [PreToolUse](https://code.claude.com/docs/en/hooks) hook with `"onFailure": "block"`, which needs Claude Code 2.1.295 or later); `run-record.sh` publishes a record of each run on its issue. It is published at session end (`run-record.sh session-end`) only in a session launched by `identity/claude-agent.sh`, which raises Claude Code's 1.5-second SessionEnd budget to the hook's `timeout`: a plugin hook's `timeout` does not raise it ([SessionEnd](https://code.claude.com/docs/en/hooks-reference#sessionend)). In any other session, it is published at the next session start in the workspace (`run-record.sh session-start`). |
+| `hooks/` | `run-bounds.sh` stops a run that exceeds its duration, and refuses every tool call while the profile's bounds cannot be read, except the declared stop `setup`; `run-guards.sh` refuses an edit of the work tree while a reviewer runs, a push of a commit that does not contain a freshly fetched `origin/main`, a bypass of Git hooks, and a commit, a push or a `gh` command that publishes a withheld point (its header says what each guard recognises; a [PreToolUse](https://code.claude.com/docs/en/hooks) hook with `"onFailure": "block"`, which needs Claude Code 2.1.295 or later); `run-watch.sh`, with `run-watch.jq`, observes the step of a run and its loops, which the status line shows: see [See a run while it runs](#see-a-run-while-it-runs); `run-record.sh` prints that line, and publishes a record of each run on its issue. It is published at session end (`run-record.sh session-end`) only in a session launched by `identity/claude-agent.sh`, which raises Claude Code's 1.5-second SessionEnd budget to the hook's `timeout`: a plugin hook's `timeout` does not raise it ([SessionEnd](https://code.claude.com/docs/en/hooks-reference#sessionend)). In any other session, it is published at the next session start in the workspace (`run-record.sh session-start`). |
 | `templates/` | `pull_request_template.md`, the reference pull request template: see [What a product must hold](#what-a-product-must-hold). |
 | `bin/` | The commands a product's own skills call: see [Commands on the Bash tool's PATH](#commands-on-the-bash-tools-path). |
 | `identity/` | The GitHub App identity of an agent workspace, for git and `gh`, and `claude-agent.sh`, the launcher of agent sessions, run from a stable copy of this repository: see [its README](plugins/agent-delivery/identity/README.md). |
@@ -36,7 +36,7 @@ CLI, and the identity needs `curl`, `openssl`, `flock` and the Doppler CLI.
 ## Commands on the Bash tool's PATH
 
 Claude Code puts a plugin's top-level `bin/` on the Bash tool's `PATH` while the plugin is enabled
-([Executables](https://code.claude.com/docs/en/plugins/components#executables)). This plugin has four
+([Executables](https://code.claude.com/docs/en/plugins/components#executables)). This plugin has five
 commands there:
 
 | Command | Runs |
@@ -45,6 +45,7 @@ commands there:
 | `agent-delivery-profile` | `skills/fix-issue/profile.sh` |
 | `agent-delivery-withheld` | `skills/fix-issue/withheld.sh` |
 | `agent-delivery-areas` | `skills/fix-issue/issue-areas.sh` |
+| `agent-delivery-report` | `skills/fix-issue/run-report.sh` |
 
 A product's own skill calls them by name, with the script's arguments, never through a path to the
 plugin:
@@ -106,6 +107,66 @@ where GitHub refuses, the run says so in one line. Commit statuses are not read.
 
 A stop `reviewer-unavailable` leaves the change uncommitted in the work tree. Its comment says what to repair, and until when
 the same session can go on from the refused call: `minutes_per_run` after that session started.
+
+## See a run while it runs
+
+In a `fix-issue` run, the status line begins with the issue, the step, its review cycle when there is one, the minutes since that step
+began and the attempt out of its limit; then comes what it gives outside a run:
+
+```
+#289 · 7 review c2 12 min · attempt 1/3 · Opus 5.6 · est. $14.5 · 63 min
+LOOP 3x fails: dotnet test · #289 · 6 verify 25 min · attempt 1/3 · est. $14.5 · 63 min
+```
+
+The step is observed, never declared: a hook reads the tool calls of the session once they are done
+([PostToolBatch](https://code.claude.com/docs/en/hooks)), in the background, so that no call waits for it. The agent is told nothing, and a
+subagent's calls move nothing. A step that nothing shows is not guessed: the line keeps the last one seen.
+
+| Step | Shown as | What shows it |
+| --- | --- | --- |
+| 1 | read | `/fix-issue` was typed |
+| 2 | plan | `run-plan.sh`, `design-checks.sh`, `review.sh` on a plan, whose files give the cycle; `plan-targeted` for a targeted check |
+| 3 | branch | `git switch` or `git checkout` to a branch other than `main` |
+| 4 | change | the first edit in the work tree on that branch, or a work tree that a command has left changed |
+| 5 | tests | nothing: writing a test and writing the change are the same event, so the line stays at step 4 |
+| 6 | verify | `profile.sh verify`, `verified-diff.sh record` |
+| 7 | review | `/code-review`, `security-pass.sh`, `review.sh` on a diff, whose files give the cycle |
+| 8 | commit | `git commit` |
+| 9 | push | `git push`, `git rebase`, `protected-paths.sh`, `gh pr create` |
+| 10 | checks | `pr-checks.sh`; `stopped (<reason>)` once `declare-stop.sh` has posted a stop |
+
+`LOOP` warns the maintainer, and nobody else: it refuses no call and stops no run. It says what repeats and how many times, and goes away when the
+run moves on. Each signal is computed from the calls, and raised at the third time:
+
+| Signal | It counts | It does not count |
+| --- | --- | --- |
+| `fails` | the same command fails, with nothing done since that could change its result | a suite run again after an edit or another command; a wait for a lock, a time or the CI |
+| `refused` | the same refusal by a guard or a bound, in one step | refusals for different reasons, or a second try |
+| `back and forth` | a file goes again from one content to another, as it did before | a change taken out once to see a test fail, or several different ones |
+
+Replayed on the 121 past `fix-issue` runs whose transcripts were on the maintainer's computer on 2026-12-24, this would have warned in one run, for three
+refusals in a row by the duration bound, rightly. What it does not see: a failure that a command hides, as in `dotnet test | tail`, one of a command left in the
+background, a file that a command rewrites, and a run that changes something each time without getting closer.
+
+The run record holds the steps, each with when it began (`steps`), and the alerts, with their kind and count (`alerts`), never the text of a command. A record without
+these keys was made by a version that did not measure.
+
+## Measure how runs follow the skill
+
+From the product's work tree, without a model, and without writing anything on GitHub:
+
+```bash
+agent-delivery-report fetch --since 2026-12-15 --out <traces.json>
+agent-delivery-report report [--json] <traces.json>
+```
+
+`fetch` saves the comments `Run record:`, `Run plan:` and `Run stopped:` of the profile's two logins, and the pull requests that the records name. `report` reads that file
+alone, and the same file gives the same report. For each rule of `SKILL.md` that these traces can prove or refute, it gives its section, how many runs followed it, how many did not
+and which ones. What a record lacks is "not measured", never a failure, and a trivial change is not a run without a plan. It lists the rules that no trace shows, with what it
+would take, then gives the runs of the period: outcomes, reasons of the stops, review cycles, and the median minutes, Codex tokens and estimated cost.
+
+Two limits. The rules are those of the installed version, while the runs may have followed an earlier one. A pull request is read as it is when it is fetched, so that an edit made
+since then, by the maintainer for instance, is read as the run's.
 
 ## Design a decision
 
@@ -360,7 +421,8 @@ One pull request in the product's repository.
    {
      "statusLine": {
        "type": "command",
-       "command": "\"${CLAUDE_CODE_PLUGIN_CACHE_DIR:-$HOME/.claude/plugins}\"/cache/atseandco-agents/agent-delivery/<version>/hooks/run-record.sh statusline"
+       "command": "\"${CLAUDE_CODE_PLUGIN_CACHE_DIR:-$HOME/.claude/plugins}\"/cache/atseandco-agents/agent-delivery/<version>/hooks/run-record.sh statusline",
+       "refreshInterval": 30
      }
    }
    ```
@@ -374,6 +436,10 @@ One pull request in the product's repository.
    this version move together, in one pull request of the product: otherwise the status line runs the
    copy of another version, which Claude Code removes 14 days after an update
    ([Cleanup of previous versions](https://code.claude.com/docs/en/plugins/loading#cleanup-of-previous-versions)).
+   `refreshInterval` runs it again every 30 seconds, besides Claude Code's own events
+   ([Status line](https://code.claude.com/docs/en/statusline)): without it, the minutes shown stand still while a run waits, for a reviewer for
+   instance. They are whole minutes, so a shorter interval shows nothing more. One refresh takes about 13 ms, reads one small local file, and calls neither git nor the
+   network. With it, a session that ends without its `SessionEnd` hook has its run recorded as ended at its last refresh, idle time included, as one that ends normally does.
    Without the status line, a run record carries no cost, recorded as not read, never as zero
    ([ADR-ORG-016](https://github.com/michaelatsey/saas-btp/blob/46e4ce7cb33a928ea352d2df719941264d3aa1f8/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md), §6).
 
@@ -421,6 +487,7 @@ fixes the repository.
 | Nothing: `sensitive_areas` is optional, and without it no security pass runs. **An earlier version refuses a profile that has it**: add the key in the pull request that moves the pin to 1.12.0 or later, never before, and take it out in one that moves the pin back. A `SECURITY.md` that says how to report a weakness in private is advised. A skill of the product that posts by itself checks its text with `agent-delivery-withheld` | 1.12.0 |
 | Nothing new: the profile, the template and the App's permissions stay as they are. For `design-bp`: a product whose contracts are numbered `## 1. Title`, with one table row for each scenario and invariant, begun by its identifier, passes the check as it is; `check-contract.sh --read` says so beforehand | 1.13.0 |
 | Nothing: `shared_resources` is optional, and issues without the two lines are worked on as before. **An earlier version refuses a profile that has the key**: add it in the pull request that moves the pin to 1.14.0 or later, never before, and take it out in one that moves the pin back. The product's own skill writes the lines: see [The code areas of an issue](#the-code-areas-of-an-issue) | 1.14.0 |
+| Nothing. In the status line, `"refreshInterval": 30` is advised: see [Enable it in a product](#enable-it-in-a-product). The run record has two more keys, `steps` and `alerts`: a product that documents its format may add them | 1.15.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`
