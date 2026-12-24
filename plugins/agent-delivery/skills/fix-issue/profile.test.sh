@@ -211,5 +211,23 @@ bad "sensitive_areas: stake missing"     "$SAK | del(.sensitive_areas[0].stake)"
 bad "sensitive_areas: a blank stake"     "$SAK | .sensitive_areas[0].stake = \" \""       'sensitive_areas[0].stake'
 bad "sensitive_areas: an unknown key"    "$SAK | .sensitive_areas[0].severity = \"high\"" 'sensitive_areas[0].severity'
 
+# 13. shared_resources: optional, and checked when it is there (issue #19)
+SRK='.shared_resources = [{"name": "migration-number", "what": "the next script", "paths": ["db/**"], "$comment": "kept"}, {"name": "staging", "what": "one environment"}]'
+variant "$SRK"; expect "shared_resources: valid, with and without paths" 0 "$(run check)"
+run get shared_resources >/dev/null; ok "shared_resources: read" '[ "$(jq -r ".[1].name" "$W/out")" = staging ]'
+cp "$W/valid.json" "$W/p.json"; expect "shared_resources: a profile without it stays valid" 0 "$(run check)"
+bad "shared_resources: not a list"       '.shared_resources = {}'                         'shared_resources'
+bad "shared_resources: an empty list"    '.shared_resources = []'                         'shared_resources'
+bad "shared_resources: not an object"    '.shared_resources = ["staging"]'                'shared_resources[0]'
+bad "shared_resources: name missing"     "$SRK | del(.shared_resources[0].name)"          'shared_resources[0].name'
+bad "shared_resources: a name in capitals" "$SRK | .shared_resources[0].name = \"Next number\"" 'shared_resources[0].name'
+bad "shared_resources: named none"       "$SRK | .shared_resources[1].name = \"none\""    'shared_resources[1].name'
+bad "shared_resources: a name twice"     "$SRK | .shared_resources[1].name = \"migration-number\"" 'shared_resources'
+bad "shared_resources: a blank what"     "$SRK | .shared_resources[1].what = \" \""       'shared_resources[1].what'
+bad "shared_resources: no path"          "$SRK | .shared_resources[0].paths = []"         'shared_resources[0].paths'
+bad "shared_resources: an unknown key"   "$SRK | .shared_resources[0].owner = \"x\""      'shared_resources[0].owner'
+cp "$W/valid.json" "$W/p.json"; run regex 'a/**' 'b/*.cs' > /dev/null
+ok "regex: several globs, one per line" '[ "$(cat "$W/out")" = "^a/.*$"$'"'\\n'"'"^b/[^/]*\\.cs$" ]'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

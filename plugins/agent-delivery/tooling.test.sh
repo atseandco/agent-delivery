@@ -168,7 +168,11 @@ ok "contract: applies the agreement review, never a copy, and not section 4" 'bc
 ok "contract: declares no stop" '! grep -qF "declare-stop.sh" "$BC"'
 ok "reviewer: knows the input of a contract" 'flat < "$PLUG/agents/reviewer.md" | grep -qF "software contract"'
 ok "README: 1.13.0, and how the contract is written" 'grep -qF "| 1.13.0 |" "$ROOT/README.md" && grep -qF "BP contract" "$ROOT/README.md"'
-ok "plugin.json: 1.13.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.13.0 ]'
+# The code areas and the shared resources of an issue (issue #19)
+ok "SKILL.md: step 4 reads the areas as a forecast, never as a permission" 'section 4 5 | flat | grep -F "Code areas (forecast)" | grep -F "opens no protected path" | grep -qF "goes on"'
+ok "reviewer: a file outside the forecast is no finding" 'flat < "$PLUG/agents/reviewer.md" | grep -F "Code areas (forecast)" | grep -qF "is not a finding"'
+ok "README: 1.14.0, the form, the profile's key and its example" 'grep -qF "| 1.14.0 |" "$ROOT/README.md" && grep -qF -- "- Code areas (forecast): " "$ROOT/README.md" && grep -qF -- "- Shared resources (forecast): " "$ROOT/README.md" && grep -qF "\"shared_resources\"" "$ROOT/README.md" && grep -qF "agent-delivery-areas" "$ROOT/README.md"'
+ok "plugin.json: 1.14.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.14.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

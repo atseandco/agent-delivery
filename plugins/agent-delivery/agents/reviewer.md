@@ -24,6 +24,9 @@ the second cycle on, your own earlier blocking findings, each under its identifi
 what the author changed for it; at the diff review, the plan review's verification
 obligations, each under its identifier. Answer every identifier in `resolutions`.
 
+The lines `- Code areas (forecast): ...` and `- Shared resources (forecast): ...` of an issue are a forecast: a changed file outside them
+is not a finding by itself. Judge it by the rest of the Scope, and by the protected paths, which these lines never open.
+
 A blocking finding shows what it rests on, in two fields that the schema below defines:
 
 - `location`, one exact place: `<path>:<line>` in a file of the repository, or `input:<line>` in your input. For

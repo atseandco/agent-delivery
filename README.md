@@ -19,7 +19,7 @@ In `plugins/agent-delivery/`:
 
 | Path | Content |
 | --- | --- |
-| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`; an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). `security-pass.sh`, with `security-output.schema.json`, bounds the security pass, and `withheld.sh`, with `withheld.jq`, keeps a weakness out of public texts: see [Security in a delivery](#security-in-a-delivery). |
+| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`; an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). `security-pass.sh`, with `security-output.schema.json`, bounds the security pass, and `withheld.sh`, with `withheld.jq`, keeps a weakness out of public texts: see [Security in a delivery](#security-in-a-delivery). `issue-areas.sh`, with `issue-areas.jq`, reads where an issue is expected to work, and names the pairs that overlap: see [The code areas of an issue](#the-code-areas-of-an-issue). |
 | `skills/design/` | The skill `/agent-delivery:design <issue or brief file> [local\|structural]`: Claude and Codex design one decision together, before any plan. See [Design a decision](#design-a-decision). Its script, `design.sh`, builds what each designer is given, refuses what they may not answer, computes the version they sign, the outcome of each choice and the record; its three `*.schema.json` are the forms of an answer, a proposal and a verdict. |
 | `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process, then to its software contract. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `split.sh`, with `split.jq` and the three `split*.schema.json`, holds the split of a feature by two models, its record and its issues; `check.sh` checks the documents and their trace without a model; `contract.sh` holds the states and the request of the software contract, `check-contract.sh` checks it, `software-contract.md` gives its steps, and `check-common.sh` is what both checks share; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
@@ -36,7 +36,7 @@ CLI, and the identity needs `curl`, `openssl`, `flock` and the Doppler CLI.
 ## Commands on the Bash tool's PATH
 
 Claude Code puts a plugin's top-level `bin/` on the Bash tool's `PATH` while the plugin is enabled
-([Executables](https://code.claude.com/docs/en/plugins/components#executables)). This plugin has three
+([Executables](https://code.claude.com/docs/en/plugins/components#executables)). This plugin has four
 commands there:
 
 | Command | Runs |
@@ -44,6 +44,7 @@ commands there:
 | `agent-delivery-review` | `skills/fix-issue/review.sh` |
 | `agent-delivery-profile` | `skills/fix-issue/profile.sh` |
 | `agent-delivery-withheld` | `skills/fix-issue/withheld.sh` |
+| `agent-delivery-areas` | `skills/fix-issue/issue-areas.sh` |
 
 A product's own skill calls them by name, with the script's arguments, never through a path to the
 plugin:
@@ -236,6 +237,60 @@ contract as it stands and writes nothing:
 <plugin>/skills/design-bp/check-contract.sh --read BP-001
 ```
 
+## The code areas of an issue
+
+Two runs that work side by side, and change the same place or take the next number of the same series, cost a rebase or a lost
+attempt. Each issue derived from a contract says where it is expected to work, in two lines of its `## Scope`:
+
+```
+- Code areas (forecast): `src/orders/create.cs`, `src/billing/**`, `src/returns/**` (new)
+- Shared resources (forecast): migration-number, staging
+```
+
+They are in Scope because it says what the issue covers, every agent reads it before it plans, and a line there adds no heading. An
+area is a path from the root, a directory being all it holds, or a glob with the profile's syntax; `(new)` follows one that does not exist yet, a new directory being written `src/returns/`.
+`none` is written, never left out. It is a forecast, not a permission: it opens no protected path, and a run that needs another file goes on as
+the rest of the Scope allows.
+
+A shared resource is what two issues cannot take or change at the same time although their areas differ, or that nearly every issue changes: the next
+number of a series, a generated file, a lockfile, an index, one test environment. Only the product knows them: its profile names them, with their paths when they
+have some. An example, with invented values:
+
+```json
+"shared_resources": [
+  { "name": "migration-number", "what": "the next number of a database script", "paths": ["db/scripts/**"] },
+  { "name": "lockfile", "what": "the lockfile of every package", "paths": ["pnpm-lock.yaml"] },
+  { "name": "staging", "what": "the one test environment" }
+]
+```
+
+Two commands read the lines, without a model, from the product's work tree. They never write to GitHub, and never pick an order:
+
+```bash
+agent-delivery-areas check <breakdown directory>
+agent-delivery-areas conflicts [--json] <breakdown directory> [<issues.json>]
+gh issue list --state open --limit 1000 --json number,title,state,body,blockedBy > <issues.json>
+```
+
+- `check` refuses (exit `8`) a new sub-issue without its two lines or with another form; a path that does not exist and is not said to be new, and the reverse; an area
+  that covers more than half of the tracked files; a resource that is not declared; one whose paths an area covers, and that is not named. Without the profile's key, it checks the form and the areas, and
+  says that no resource is declared.
+- `conflicts` names each pair of open issues that overlaps, by an area or by a resource, with what they share, unless one waits for the other, directly or
+  through others, as `blocked_by` says between issues. Two features that wait do not count: their sub-issues get started together all the same. An overlap refuses nothing (exit `0`): some are right, and the answer is to work one after the other. `--json` gives the same
+  to a program; the header of [`issue-areas.sh`](plugins/agent-delivery/skills/fix-issue/issue-areas.sh) describes it.
+- An issue that exists and has no such lines is `unknown`, never without conflict. So is one whose lines cannot be read, in `conflicts`.
+
+What it does not see: a file that nobody forecast. No overlap is not a proof that two issues can run together. On ten closed issues of
+michaelatsey/saas-btp, forecasts written without the diff covered 71 % of the files changed from the first body, and 80 % from the body at the start of the work.
+The pull request that adds this section gives the detail and its limits.
+
+The breakdown is written by the product's own skill. What `/deliver-bp` adds to its `SKILL.md`, ready to be copied:
+
+> At step 4, end the Scope of each new sub-issue with its two lines, `- Code areas (forecast): ...` and `- Shared resources (forecast): ...`, in the form that the plugin's README gives:
+> take the paths and the owners that the contract names, then look in the repository for the tests, the generated files and the guides that change with them, and write `none` when there is none.
+> At step 5, run `agent-delivery-areas check <scratch>/breakdown` after `$D check`, correct the breakdown until it exits `0`, then run `agent-delivery-areas conflicts <scratch>/breakdown` and add both
+> outputs to each reviewer's input. The reviewers look at whether an area is as narrow as the contract allows, whether a place or a resource that the work needs is missing, and whether an overlap hides a missing dependency.
+
 ## Security in a delivery
 
 A product may name its sensitive areas in its profile. An example, with invented values:
@@ -293,7 +348,7 @@ One pull request in the product's repository.
 
 2. `.claude/agent-profile.json`, the product's profile, format `agent-profile/1`: the repository, the
    agent's and the maintainer's logins, the decisions index, the issues convention, the protected
-   paths, the verification rules and the run bounds; `business_process`, for `design-bp`, and `sensitive_areas`, for the [security pass](#security-in-a-delivery), are optional. The header of
+   paths, the verification rules and the run bounds; `business_process`, for `design-bp`, `sensitive_areas`, for the [security pass](#security-in-a-delivery), and `shared_resources`, for the [code areas](#the-code-areas-of-an-issue), are optional. The header of
    [`profile.sh`](plugins/agent-delivery/skills/fix-issue/profile.sh) describes every key;
    `profile.sh check`, run in the product's work tree, names each key at fault. A run stops at
    step 1 when the profile is missing or invalid.
@@ -365,6 +420,7 @@ fixes the repository.
 | Nothing new, and `AGENTS.md` does not change: the input of a targeted check says what that call is. The pull request template does not change either. A skill of the product that applies the "Agreement review" section keeps its decisions: `settle` is given at the plan review only. A reader of the run records may meet a call whose `step` is `plan-targeted` and whose `cycle` is `null` | 1.11.0 |
 | Nothing: `sensitive_areas` is optional, and without it no security pass runs. **An earlier version refuses a profile that has it**: add the key in the pull request that moves the pin to 1.12.0 or later, never before, and take it out in one that moves the pin back. A `SECURITY.md` that says how to report a weakness in private is advised. A skill of the product that posts by itself checks its text with `agent-delivery-withheld` | 1.12.0 |
 | Nothing new: the profile, the template and the App's permissions stay as they are. For `design-bp`: a product whose contracts are numbered `## 1. Title`, with one table row for each scenario and invariant, begun by its identifier, passes the check as it is; `check-contract.sh --read` says so beforehand | 1.13.0 |
+| Nothing: `shared_resources` is optional, and issues without the two lines are worked on as before. **An earlier version refuses a profile that has the key**: add it in the pull request that moves the pin to 1.14.0 or later, never before, and take it out in one that moves the pin back. The product's own skill writes the lines: see [The code areas of an issue](#the-code-areas-of-an-issue) | 1.14.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`
