@@ -183,8 +183,27 @@ rr session-end <<<'{"session_id":"s13","reason":"other"}'; last_record; ok "an u
 # a record that an earlier version closed and could not post is published as it is
 echo '[]' > "$G/comments.json"; rm -f "$L"/run-*.json "$L"/*.jsonl
 jq -n '{schema: "run-record/1", run_id: "s14-1", issue: 280, workspace: "w", session_id: "s14", status: "closed", started_epoch: 1, started_at: "2026-01-01T00:00:00Z", ended_at: "2026-01-01T00:10:00Z", end_source: "session-end", duration_seconds: 600, attempts_before: 0, attempt_limit: 2, review_cycles: {plan: 1}, codex: {calls: [{step: "plan", cycle: 1, exit: 0, tokens: 7}], total_tokens: 7}, docker: null, claude_cost: null}' > "$L/run-s14-1.json"
+jq '.run_id = "s14-2"' "$L/run-s14-1.json" > "$W/earlier.json"
 rr publish; expect "a record closed by an earlier version" 0 $?; last_record
 ok "published with what it holds, the rest null" '[ "$(jq -c "[.run_id, .codex.calls[0].tokens, .codex.total_tokens, .claude_reviews]" "$j")" = "[\"s14-1\",7,7,null]" ]'
+
+# 15. The steps seen and the alerts raised (issue #14), from what run-watch.sh kept of this very run
+echo '[]' > "$G/comments.json"; rm -f "$L"/run-*.json "$L"/*.jsonl
+rr expansion <<<'{"session_id":"s16","command_name":"fix-issue","command_args":"282"}'; se="$(jq -r .started_epoch "$(runfile)")"
+ok "a run that starts: step 1 is seen, the attempt counted" '[ "$(jq -c "[.issue, .attempt, .limit, (.steps | map(.step)), .run_id]" "$L/s16.watch.json")" = "[282,1,2,[1],\"s16-$se\"]" ]'
+jq -c '.steps += [{step: 2, name: "plan", cycle: 1, began: (.steps[0].began + 60)}, {step: 10, name: "stopped", cycle: null, reason: "review", began: (.steps[0].began + 120)}]
+  | .alerts = {failure: {count: 2, repeats: 5}} | .live = {kind: "failure", n: 5, what: "secret-command"} | .fails = {"123456789": 5}' "$L/s16.watch.json" > "$W/w.json"; cp "$W/w.json" "$L/s16.watch.json"
+rr session-end <<<'{"session_id":"s16","reason":"other"}'; last_record
+ok "the steps, each with when it began" '[ "$(jq -c ".steps | map([.step, .name, .cycle, (.began_at | fromdate) - $se])" "$j")" = "[[1,\"read\",null,0],[2,\"plan\",1,60],[10,\"stopped\",null,120]]" ]'
+ok "the alerts, with their kind, their count and the most repetitions" '[ "$(jq -c .alerts "$j")" = "[{\"kind\":\"failure\",\"count\":2,\"repeats\":5}]" ]'
+ok "no text of a command, nor a number that stands for one; the format stays" '! grep -qE "secret-command|123456789" "$G/posts/$(( $(ls "$G/posts" | wc -l) - 1 )).md" && [ "$(jq -r .schema "$j")" = run-record/1 ]'
+# the state of another run of the session, or a broken one, is not this run's
+for broken in '{"run_id": "s17-1", "steps": [{"step": 9, "name": "push", "cycle": null, "began": 1}], "alerts": {}}' '{"steps":'; do
+  echo '[]' > "$G/comments.json"; rr expansion <<<'{"session_id":"s17","command_name":"fix-issue","command_args":"283"}'; echo "$broken" > "$L/s17.watch.json"
+  rr session-end <<<'{"session_id":"s17","reason":"other"}'; last_record; ok "a state that is not this run's: null, never empty" '[ "$(jq -c "[has(\"steps\"), .steps, .alerts]" "$j")" = "[true,null,null]" ]'
+done
+echo '[]' > "$G/comments.json"; cp "$W/earlier.json" "$L/run-s14-2.json"; rr publish; last_record
+ok "a record closed by an earlier version has neither key: it did not measure" 'jq -e ".run_id == \"s14-2\" and (has(\"steps\") or has(\"alerts\") | not)" "$j" >/dev/null'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
