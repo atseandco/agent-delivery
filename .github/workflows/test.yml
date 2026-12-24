@@ -3,6 +3,10 @@ name: Test
 # Every test suite of this repository, one step each, and the output schemas against the
 # strict-mode rules the second reviewer's run relies on. No path filter: the job is meant to be a
 # required check, so it reports on every pull request. A new *.test.sh needs its step here.
+#
+# The steps run side by side in three groups, one after the other (`parallel`, at most 10 at a time:
+# https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsparallel).
+# A group lasts as long as its longest suite; the runner has 4 cores.
 on:
   pull_request:
   push:
@@ -30,71 +34,85 @@ jobs:
         with:
           version: 11.9.0
 
-      - name: Plugin as a whole
-        run: bash plugins/agent-delivery/tooling.test.sh
+      # The quick ones. Security pass is the only one of them that needs `pnpm dlx`: it fetches the
+      # validator, which the next groups then find in the store.
+      - parallel:
+          - name: Plugin as a whole
+            run: bash plugins/agent-delivery/tooling.test.sh
 
-      - name: Commands on the PATH
-        run: bash plugins/agent-delivery/bin.test.sh
+          - name: Commands on the PATH
+            run: bash plugins/agent-delivery/bin.test.sh
 
-      - name: Run bounds
-        run: bash plugins/agent-delivery/hooks/run-bounds.test.sh
+          - name: Run bounds
+            run: bash plugins/agent-delivery/hooks/run-bounds.test.sh
 
-      - name: Run guards
-        run: bash plugins/agent-delivery/hooks/run-guards.test.sh
+          - name: Run guards
+            run: bash plugins/agent-delivery/hooks/run-guards.test.sh
 
-      - name: Run records
-        run: bash plugins/agent-delivery/hooks/run-record.test.sh
+          - name: Run records
+            run: bash plugins/agent-delivery/hooks/run-record.test.sh
 
-      - name: GitHub App tokens
-        run: bash plugins/agent-delivery/identity/github-app-token.test.sh
+          - name: GitHub App tokens
+            run: bash plugins/agent-delivery/identity/github-app-token.test.sh
 
-      - name: Session launcher
-        run: bash plugins/agent-delivery/identity/claude-agent.test.sh
+          - name: Session launcher
+            run: bash plugins/agent-delivery/identity/claude-agent.test.sh
 
-      - name: Design
-        run: bash plugins/agent-delivery/skills/design/design.test.sh
+          - name: Security pass
+            run: bash plugins/agent-delivery/skills/fix-issue/security-pass.test.sh
 
-      - name: Design of a Business Process
-        run: bash plugins/agent-delivery/skills/design-bp/bp.test.sh
+          - name: Checks of a pull request
+            run: bash plugins/agent-delivery/skills/fix-issue/pr-checks.test.sh
 
-      - name: Split of a feature into Business Processes
-        run: bash plugins/agent-delivery/skills/design-bp/split.test.sh
+          - name: Run plans
+            run: bash plugins/agent-delivery/skills/fix-issue/run-plan.test.sh
 
-      - name: Documents of a Business Process
-        run: bash plugins/agent-delivery/skills/design-bp/check.test.sh
+      # The four longest. Agreement review creates, then removes, files in the work tree: nothing beside
+      # it reads this repository's own tree.
+      - parallel:
+          - name: Agreement review
+            run: bash plugins/agent-delivery/skills/fix-issue/review.test.sh
 
-      - name: Design checks of an issue
-        run: bash plugins/agent-delivery/skills/fix-issue/design-checks.test.sh
+          - name: Split of a feature into Business Processes
+            run: bash plugins/agent-delivery/skills/design-bp/split.test.sh
 
-      - name: Checks of a pull request
-        run: bash plugins/agent-delivery/skills/fix-issue/pr-checks.test.sh
+          - name: Design
+            run: bash plugins/agent-delivery/skills/design/design.test.sh
 
-      - name: Repository profile
-        run: bash plugins/agent-delivery/skills/fix-issue/profile.test.sh
+          - name: Design of a Business Process
+            run: bash plugins/agent-delivery/skills/design-bp/bp.test.sh
 
-      - name: Protected paths
-        run: bash plugins/agent-delivery/skills/fix-issue/protected-paths.test.sh
+      # The others.
+      - parallel:
+          - name: Software contract of a Business Process
+            run: bash plugins/agent-delivery/skills/design-bp/contract.test.sh
 
-      - name: Agreement review
-        run: bash plugins/agent-delivery/skills/fix-issue/review.test.sh
+          - name: Check of a software contract
+            run: bash plugins/agent-delivery/skills/design-bp/check-contract.test.sh
 
-      - name: Run plans
-        run: bash plugins/agent-delivery/skills/fix-issue/run-plan.test.sh
+          - name: Documents of a Business Process
+            run: bash plugins/agent-delivery/skills/design-bp/check.test.sh
 
-      - name: Earlier P1 left open at the plan review
-        run: bash plugins/agent-delivery/skills/fix-issue/settle.test.sh
+          - name: Earlier P1 left open at the plan review
+            run: bash plugins/agent-delivery/skills/fix-issue/settle.test.sh
 
-      - name: Security pass
-        run: bash plugins/agent-delivery/skills/fix-issue/security-pass.test.sh
+          - name: Withheld points
+            run: bash plugins/agent-delivery/skills/fix-issue/withheld.test.sh
 
-      - name: Withheld points
-        run: bash plugins/agent-delivery/skills/fix-issue/withheld.test.sh
+          - name: Design checks of an issue
+            run: bash plugins/agent-delivery/skills/fix-issue/design-checks.test.sh
 
-      - name: Verified diff
-        run: bash plugins/agent-delivery/skills/fix-issue/verified-diff.test.sh
+          - name: Repository profile
+            run: bash plugins/agent-delivery/skills/fix-issue/profile.test.sh
 
-      - name: Schema check's own tests
-        run: bash ci/check-review-schema.test.sh
+          - name: Protected paths
+            run: bash plugins/agent-delivery/skills/fix-issue/protected-paths.test.sh
+
+          - name: Verified diff
+            run: bash plugins/agent-delivery/skills/fix-issue/verified-diff.test.sh
+
+          - name: Schema check's own tests
+            run: bash ci/check-review-schema.test.sh
 
       - name: Output schemas against the strict-mode rules
         run: bash ci/check-review-schema.sh

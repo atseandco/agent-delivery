@@ -3,7 +3,7 @@
 # what the two explorers are given and may answer, the questions and their answers, what is posted,
 # what the reviewers are given and what may be pushed. SKILL.md says when each command runs. No
 # model takes part in any of it. split.sh holds the split of a feature (issue #21), check.sh checks the
-# documents.
+# documents, contract.sh holds the software contract that follows them (issue #19), check-contract.sh checks it.
 #
 #   bp.sh mode      <issue> <dir>              prints the mode, first line "mode: <mode>", then what
 #                                              it rests on, read from GitHub and origin/main; writes
@@ -35,7 +35,13 @@
 #   bp.sh decisions <issue> <dir> <file.json>  checks and renders a decision file
 #   bp.sh open      <issue> <dir> <question.md>   once both series are used: renders the question that
 #                                              is still open, for the maintainer's own words
-#   bp.sh post      <issue> <dir> <split|decisions|open|trace>   scans and posts what was rendered
+#   bp.sh design    <issue> <dir> <brief.md>   once the documents are validated: starts, in <dir>/design, the one
+#                                              design of the contract's structural choices, by the design skill's script
+#   bp.sh contract  <issue> <dir> <request.json>   checks and renders the request of the contract: how each
+#                                              technical question is settled, the files to approve, what is asked
+#   bp.sh blocked   <issue> <dir> <why.md>     renders the report that the contract cannot be written from the
+#                                              documents as they are, with its evidence
+#   bp.sh post      <issue> <dir> <split|decisions|open|trace|contract|blocked>   scans and posts what was rendered
 #   bp.sh review    <issue> <dir> 1            writes both reviewers' inputs for a cycle
 #   bp.sh review    <issue> <dir> 2 <claude.json|invalid> <codex.json|invalid> <changes.md>
 #   bp.sh ran       <dir> <cycle> [--refused] [--model <id>] [--tokens <n>] [--seconds <n>]   the reviewer
@@ -52,10 +58,11 @@
 # has no answer, or the pull request is open and nothing was asked; write, every question is
 # answered and no pull request is open (a line "open:" then names a question left once both series
 # were used, which no comment settles yet: nothing is reviewed before one does); revise, the maintainer asked for something on the pull
-# request that no "BP revision" comment took; done, both documents are validated on origin/main.
+# request that no "BP revision" comment took; done, both documents are validated on origin/main. A line "contract:"
+# then says where the software contract stands, as contract.sh's header explains.
 #
 # Bounds: a split, three calls to each model, plus one repeat of a refused output for each call; explore, two calls, plus one repeat of a refused output for each; write, two review cycles;
-# revise, one; a cycle, one call to each reviewer, plus one repeat of a refused output for each (review.sh repeat). Two series of at most eight questions each.
+# revise, one; the contract has the same two cycles, or one, and one design of six calls at most; a cycle, one call to each reviewer, plus one repeat of a refused output for each (review.sh repeat). Two series of at most eight questions each.
 #
 # <dir> is outside the repository and belongs to one run: nothing in it is a state that the next run
 # needs. issues.json: {issues: [{process: <n>, title, body, labels: [...], type: null|text, parent:
@@ -102,6 +109,7 @@ REPO="$(realpath "$REPO")"; cd "$REPO"
 CALL_PREFIX=bp
 . "$HERE/../design/calls.sh"
 . "$HERE/split.sh"
+. "$HERE/contract.sh"
 
 get() { "$FIX/profile.sh" get "$1"; }
 setup() { # the profile's values
@@ -126,11 +134,43 @@ protected() { "$FIX/protected-paths.sh" -; }     # those of stdin that the profi
 # ---- where the design stands ---------------------------------------------------------------------
 status_at_base() { git show "$BASE:$1" 2> /dev/null | awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit } sub(/^status:[ \t]*/, "") { sub(/[ \t\r]+$/, ""); print; exit }'; }
 
+# on_github <branch>: {on_origin, pull, requests}: its pull request, and what the maintainer asked on it
+on_github() {
+  local branch="$1" on_origin=false pull requests='[]' k
+  if git fetch --quiet --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2> /dev/null; then on_origin=true; fi
+  # Only a branch of the repository itself: a fork's branch may bear the same name.
+  pull="$(list "repos/$REPOSITORY/pulls?state=all&head=${REPOSITORY%%/*}:$branch&per_page=100")" || exit $?
+  pull="$(jq --arg r "$REPOSITORY" --arg b "$branch" '[.[] | select(.head.ref == $b and .head.repo.full_name == $r)]
+    | (map(select(.state == "open")) | first) // (sort_by(.number) | last) // null
+    | if . == null then null else {number, url: .html_url, state, merged: (.merged_at != null)} end' <<< "$pull")"
+  if jq -e '.state? == "open"' <<< "$pull" > /dev/null; then
+    k="$(jq -r .number <<< "$pull")"
+    requests="$( { list "repos/$REPOSITORY/issues/$k/comments?per_page=100" | jq '{comments: .}'
+                   list "repos/$REPOSITORY/pulls/$k/reviews?per_page=100" | jq '{reviews: .}'
+                   list "repos/$REPOSITORY/pulls/$k/comments?per_page=100" | jq '{lines: .}'; } \
+      | jq -s --arg agent "$AGENT" --arg m "$MAINT" 'add
+        | ([.comments[] | select((.user.login == $agent or .user.login == $m) and (.body | startswith("BP revision: ")))
+            | .body | gsub("\r"; "") | split("\n") | last(.[] | select(startswith("<!-- design-bp: "))) | capture("^<!-- design-bp: (?<j>.*) -->$").j | fromjson | .taken[]]) as $taken
+        | [ (.comments[] | select(.body | test("^BP [a-z]+: ") | not) | {key: "c\(.id)", login: .user.login, url: .html_url, body}),
+            (.reviews[] | select((.body // "") != "") | {key: "r\(.id)", login: .user.login, url: .html_url, body}),
+            (.lines[] | {key: "l\(.id)", login: .user.login, url: .html_url, body: "\(.path):\(.line // .original_line // "?"): \(.body)"}) ]
+        | map(select(.login == $m and (.key | IN($taken[]) | not)))')" || die 2 "cannot read what was said on pull request #$k"
+  fi
+  jq -n --argjson o "$on_origin" --argjson p "$pull" --argjson r "$requests" '{on_origin: $o, pull: $p, requests: $r}'
+}
+traced() { # <branch> <files of a trace>: true when they are those that the branch holds on origin
+  local f kept
+  while IFS=$'\t' read -r f kept; do
+    [ "$(git show "refs/remotes/origin/$1:$f" 2> /dev/null | sha256sum | cut -d' ' -f1)" = "$kept" ] || { echo false; return; }
+  done < <(jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<< "$2")
+  echo true
+}
+
 # view <issue>: reads GitHub and origin/main, and prints the view as JSON
 # What is left to do with an issue that the last split of its origin does not name: jq, on .orphan
 ORPHAN='"\(if .contested then "the maintainer contests it, and it is made again there first; then " else "" end)run bp.sh issues on #\(.number) again, which names the issue of each process, or this one is dropped, and closing it is the maintainer'"'"'s"'
 view() {
-  local n="$1" issue comments v branch="" f prot pull=null requests='[]' kept k on_origin=false valid=true held trace=null from own parent=null orphan=null
+  local n="$1" issue comments v branch="" f prot pull=null requests='[]' has on_origin=false valid=true held trace=null from own parent=null orphan=null
   fetch
   issue="$(gh api "repos/$REPOSITORY/issues/$n")" || die 2 "cannot read issue #$n"
   comments="$(list "repos/$REPOSITORY/issues/$n/comments?per_page=100")" || exit $?
@@ -156,35 +196,11 @@ view() {
     branch="$(jq -r .bp.branch <<< "$v")"
     while IFS= read -r f; do case "$f" in */process.md|*/acceptance.md) [ "$(status_at_base "$f")" = validated ] || valid=false ;; esac; done < <(jq -r '.bp.paths[]' <<< "$v")
     prot="$(jq -r '.bp.paths[]' <<< "$v" | protected | jq -Rn '[inputs]')" || die 2 "cannot tell the protected paths"
-    if git fetch --quiet --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2> /dev/null; then on_origin=true; fi
-    # Only a branch of the repository itself: a fork's branch may bear the same name.
-    pull="$(list "repos/$REPOSITORY/pulls?state=all&head=${REPOSITORY%%/*}:$branch&per_page=100")" || exit $?
-    pull="$(jq --arg r "$REPOSITORY" --arg b "$branch" '[.[] | select(.head.ref == $b and .head.repo.full_name == $r)]
-      | (map(select(.state == "open")) | first) // (sort_by(.number) | last) // null
-      | if . == null then null else {number, url: .html_url, state, merged: (.merged_at != null)} end' <<< "$pull")"
-    if jq -e '.state? == "open"' <<< "$pull" > /dev/null; then
-      k="$(jq -r .number <<< "$pull")"
-      requests="$( { list "repos/$REPOSITORY/issues/$k/comments?per_page=100" | jq '{comments: .}'
-                     list "repos/$REPOSITORY/pulls/$k/reviews?per_page=100" | jq '{reviews: .}'
-                     list "repos/$REPOSITORY/pulls/$k/comments?per_page=100" | jq '{lines: .}'; } \
-        | jq -s --arg agent "$AGENT" --arg m "$MAINT" 'add
-          | ([.comments[] | select((.user.login == $agent or .user.login == $m) and (.body | startswith("BP revision: ")))
-              | .body | gsub("\r"; "") | split("\n") | last(.[] | select(startswith("<!-- design-bp: "))) | capture("^<!-- design-bp: (?<j>.*) -->$").j | fromjson | .taken[]]) as $taken
-          | [ (.comments[] | select(.body | test("^BP [a-z]+: ") | not) | {key: "c\(.id)", login: .user.login, url: .html_url, body}),
-              (.reviews[] | select((.body // "") != "") | {key: "r\(.id)", login: .user.login, url: .html_url, body}),
-              (.lines[] | {key: "l\(.id)", login: .user.login, url: .html_url, body: "\(.path):\(.line // .original_line // "?"): \(.body)"}) ]
-          | map(select(.login == $m and (.key | IN($taken[]) | not)))')" || die 2 "cannot read what was said on pull request #$k"
-    fi
-    # Does the posted trace belong to the documents the branch holds on origin?
-    if [ "$on_origin" = true ] && jq -e .trace <<< "$v" > /dev/null; then
-      trace=true
-      while IFS=$'\t' read -r f kept; do
-        held="$(git show "refs/remotes/origin/$branch:$f" 2> /dev/null | sha256sum | cut -d' ' -f1)"
-        [ "$held" = "$kept" ] || trace=false
-      done < <(jq -r '.trace.files | to_entries[] | "\(.key)\t\(.value)"' <<< "$v")
-    fi
+    has="$(on_github "$branch")" || exit $?
+    pull="$(jq .pull <<< "$has")"; requests="$(jq .requests <<< "$has")"; on_origin="$(jq .on_origin <<< "$has")"
+    if [ "$on_origin" = true ] && jq -e .trace <<< "$v" > /dev/null; then trace="$(traced "$branch" "$(jq .trace.files <<< "$v")")"; fi
   fi
-  jq --argjson issue "$issue" --arg m "$MAINT" --argjson pull "$pull" --argjson requests "$requests" \
+  v="$(jq --argjson issue "$issue" --arg m "$MAINT" --argjson pull "$pull" --argjson requests "$requests" \
      --argjson prot "${prot:-[]}" --argjson on "$on_origin" --argjson valid "$valid" --argjson current "$trace" --argjson parent "$parent" --argjson orphan "$orphan" '
     def open_: select(.answer? == null or (.answer | has("reason")));
     . + {issue: ($issue | {number, title, body: ((.body // "") | gsub("\r"; "")), url: .html_url, trusted: (.user.login == $m)}),
@@ -204,7 +220,8 @@ view() {
         elif $valid and (.bp.kind == "new" or (.pull.merged? // false)) then "done"
         elif (.unanswered | length) > 0 then "waiting"
         elif .pull.state? == "open" then (if (.requests | length) > 0 then "revise" else "waiting" end)
-        else "write" end)' <<< "$v"
+        else "write" end)' <<< "$v")" || die 2 "cannot tell where #$n stands"
+  contract_view "$n" "$v"
 }
 look() { view "$1" > "$D/view.tmp" || exit $?; mv "$D/view.tmp" "$D/view.json"; }  # <issue>
 v() { jq -r "$@" "$D/view.json"; }
@@ -214,6 +231,7 @@ cmd_mode() { # <issue> <dir>
   jq -r 'def one: gsub("[[:space:]]+"; " ");
     "# What was posted on #\(.issue.number), and what the maintainer answered", "",
     (if .bp then empty else (.split // empty | .body) end), (.series[], .opens[] | .body, ""),
+    (.contract // empty | (.design // empty), .requests[], (.blocked // empty) | .body, ""),
     "## Answers read by the script", "",
     (.answers | to_entries[] | select(.value | has("reason") | not) | "- \(.key): \([.value.option, .value.text] | map(select(. != null) | one) | join(": ")) (\(.value.url))"),
     (.proposed[] | "- \(.id), \(if .change.text? then "changed: \(.change.text | one) (\(.change.url))" elif .change then "waits for an answer, \(.change.reason) (\(.change.url))" else "as proposed: \(.choice | one)" end)"),
@@ -248,7 +266,8 @@ cmd_mode() { # <issue> <dir>
      elif .pull.merged then "pull request: \(.pull.url), merged, and a document is not validated on main"
      else "pull request: \(.pull.url), closed without merge: read why before writing again" end),
     (.requests[] | "request: \(.url): \(.body | one)"),
-    (if .mode == "done" then "next: the software contract of \(.bp.id) (contract.md), then its breakdown into issues" else empty end)'
+    empty'
+  contract_lines
 }
 in_mode() { # <mode>...: the mode the last look gave
   local m; m="$(v .mode)"
@@ -524,7 +543,9 @@ cmd_decisions() { # <issue> <dir> <file.json>
     jq --slurpfile w "$D/view.json" '$w[0].bp as $b | {kind: $b.kind, bp: $b.id, branch: $b.branch, paths: ($b.paths + (.paths // []) | unique)}' "$3" > "$D/about.json"
     ONCE=""; CITED=""
   fi
-  prot="$(jq -r '.paths[]' "$D/about.json" | protected | jq -Rn '[inputs]')" || die 2 "cannot tell the protected paths"
+  # The software contract comes next, in the same folder: one approval covers it with the documents (issue #19).
+  jq '. + {contract: ([.paths[] | select(endswith("/process.md"))][0] | rtrimstr("process.md") + "contract.md")}' "$D/about.json" > "$D/about.tmp" && mv "$D/about.tmp" "$D/about.json"
+  prot="$(jq -r '.paths[], .contract' "$D/about.json" | protected | jq -Rn '[inputs]')" || die 2 "cannot tell the protected paths"
   f="$D/decisions-$((n + 1)).md"
   [ "$n" -gt 0 ] || cp -- "$D/place.json" "$D/head.json"; [ "$n" -eq 0 ] || echo null > "$D/head.json"
   jq -r --slurpfile place "$D/head.json" --argjson poffset "$poffset" --slurpfile about "$D/about.json" --argjson prot "$prot" --argjson offset "$offset" --argjson sit "$sit" --argjson n "$n" \
@@ -558,7 +579,7 @@ cmd_decisions() { # <issue> <dir> <file.json>
         ($p[] | "- **\(.id)** \(.title | one): \(.choice | one)\(if (.from // [] | length) > 0 then " (\(.from | join(", ")))" else "" end)", "  - Why: \(.reason | one)", "  - With another choice: \(.otherwise | one)", "  - Why it is not a question: \(.harmless | one)"), "" else empty end),
       (if (.deduced // [] | length) > 0 then "## Deduced, not asked", "", (.deduced[] | "- \(.rule | one) (from \(.from | one))"), "" else empty end),
       "## Protected paths to approve", "",
-      (if ($prot | length) == 0 then "None of the paths below is protected." else ($prot[] | "- `\(.)`") end),
+      (if ($prot | length) == 0 then "None of the paths below is protected." else ($prot[] | "- `\(.)`\(if . == $a.contract then ", the software contract, written after you merge the documents: approved now, it needs no other word" else "" end)") end),
       (($a.paths - $prot) | if length > 0 then "", "Written too, not protected: \(map("`\(.)`") | join(", "))." else empty end),
       "", "Branch: `\($a.branch)`. Nothing is pushed without your approval, and only you merge.", "",
       (if ($s | length) > 0 then "## Situations", "",
@@ -604,11 +625,16 @@ send() { # <issue or pull request> <file>
   echo "bp: posted $url"
 }
 cmd_post() { # <issue> <dir> <split|decisions|open|trace>
-  local f
-  number "$1"; setup; outside "$2"
-  case "$3" in split|decisions|open|trace) ;; *) die 2 "nothing named $3 is posted: split, decisions, open or trace" ;; esac
+  local f="" checked=""
+  number "$1"; setup; outside "$2"; f="$D/trace.md"; checked="$D/checked.json"
+  case "$3" in split|decisions|open|trace|contract|blocked) ;; *) die 2 "nothing named $3 is posted: split, decisions, open, trace, contract or blocked" ;; esac
   mkdir -p "$D"; look "$1"
+  if [ "$3$(v .work.phase)" = tracecontract ]; then f="$D/contract-trace.md"; checked="$D/contract-checked.json"; fi
   case "$3" in
+    contract) f="$D/contract-request-$(($(v '.contract.requests // [] | length') + 1)).md"
+      [ -f "$f" ] || die 12 "no request waits to be posted: bp.sh contract writes it"
+      [ "$(v .contract)" = null ] || in_state write revise ;;
+    blocked) f="$D/blocked.md"; in_state write revise ;;
     split) f="$D/split.md"; in_mode explore; followed
       [ "$(v .place)" = null ] || die 12 "a split is already posted: $(v .place.url)"
       [ -f "$D/split-result.json" ] || die 12 "no split has ended in $D"
@@ -617,8 +643,8 @@ cmd_post() { # <issue> <dir> <split|decisions|open|trace>
     decisions) [ "$(v .bp)" != null ] || placed; f="$D/decisions-$(($(v '.series | length') + 1)).md"
       [ -f "$f" ] || die 12 "no decision file waits to be posted: bp.sh decisions writes it" ;;
     open) f="$D/open.md"; in_mode write; ! still_open || die 12 "a question is open already: $(v .open.url)" ;;
-    trace) f="$D/trace.md"; [ -f "$f" ] && [ -f "$D/checked.json" ] || die 12 "no trace: check.sh writes it once the documents are clean"
-      [ "$(sed -n 's/^<!-- design-bp: \(.*\) -->$/\1/p' "$f" | tail -1 | jq -cS .files)" = "$(jq -cS .files "$D/checked.json")" ] || die 5 "the trace is not that of the documents checked: run check.sh again" ;;
+    trace) [ -f "$f" ] && [ -f "$checked" ] || die 12 "no trace: the check without a model writes it once it finds no defect"
+      [ "$(sed -n 's/^<!-- design-bp: \(.*\) -->$/\1/p' "$f" | tail -1 | jq -cS .files)" = "$(jq -cS .files "$checked")" ] || die 5 "the trace is not that of the files checked: run the check again" ;;
   esac
   [ -f "$f" ] || die 12 "nothing to post at $f"
   [ "$3" = trace ] || [ "$(cat "$f.sha256" 2> /dev/null)" = "$(sha "$f")" ] || die 5 "$f changed since it was rendered: change its JSON, and render it again"
@@ -626,52 +652,25 @@ cmd_post() { # <issue> <dir> <split|decisions|open|trace>
 }
 cmd_revised() { # <issue> <dir> <reply.md>
   number "$1"; setup; outside "$2"
-  [ -f "$D/view.json" ] && [ "$(v .mode)" = revise ] || die 12 "no request was listed in $D: bp.sh mode comes first"
+  [ -f "$D/view.json" ] && [ "$(v .work.mode)" = revise ] || die 12 "no request was listed in $D: bp.sh mode comes first"
   [ -s "$3" ] || die 2 "no reply in $3"
-  { echo "BP revision: $(v '.requests | length') request(s) read"; echo; cat -- "$3"; echo
-    v '"<!-- design-bp: \({taken: [.requests[].key]} | tojson) -->"'; } > "$D/revision.md"
-  send "$(v .pull.number)" "$D/revision.md"
+  { echo "BP revision: $(v '.work.requests | length') request(s) read"; echo; cat -- "$3"; echo
+    v '"<!-- design-bp: \({taken: [.work.requests[].key]} | tojson) -->"'; } > "$D/revision.md"
+  send "$(v .work.pull.number)" "$D/revision.md"
 }
 
 # ---- the reviews ---------------------------------------------------------------------------------------
-as_checked() { # are the documents of the work tree those that check.sh accepted?
-  [ -f "$D/checked.json" ] || return 1
-  local f h
-  while IFS=$'\t' read -r f h; do [ -f "$f" ] && [ "$(sha "$f")" = "$h" ] || return 1; done < <(jq -r '.files | to_entries[] | "\(.key)\t\(.value)"' "$D/checked.json")
+files() { if [ -f "$D/view.json" ]; then v '.work.phase // "documents"'; else echo documents; fi; } # how this run names its reviews
+as_checked() { # are the files of the work tree those that the check without a model accepted?
+  local f h checked="$D/checked.json"; [ "$(files)" = documents ] || checked="$D/contract-checked.json"
+  [ -f "$checked" ] || return 1
+  while IFS=$'\t' read -r f h; do [ -f "$f" ] && [ "$(sha "$f")" = "$h" ] || return 1; done < <(jq -r '.files | to_entries[] | "\(.key)\t\(.value)"' "$checked")
 }
 change_for() { awk -v h="### $2" '$0 == h { on = 1; next } /^### / { on = 0 } on' "$1"; } # <changes.md> <identifier>
 
-cmd_review() { # <issue> <dir> <cycle> [<claude.json|invalid> <codex.json|invalid> <changes.md>]
-  local cycle="$3" max mode who letter prev f id branch ids missing=""
-  number "$1"; setup; outside "$2"; [ -f "$D/view.json" ] || die 12 "bp.sh mode comes first"
-  mode="$(v .mode)"
-  case "$mode" in write) max=2 ;; revise) max=1 ;; *) die 12 "nothing is reviewed in mode $mode" ;; esac
-  [ "$mode" != write ] || ! still_open || die 12 "nothing is reviewed while a question is open: $(v .open.question) ($(v .open.url))"
-  case "$cycle" in ''|*[!0-9]*) die 2 "not a cycle: $cycle" ;; esac
-  [ "$cycle" -ge 1 ] && [ "$cycle" -le "$max" ] || die 12 "at most $max review cycle(s) in mode $mode: no cycle $cycle"
-  [ ! -e "$D/documents-c$cycle-claude.in" ] || die 12 "the inputs of cycle $cycle are built already, and are not changed"
-  as_checked || die 12 "the documents are not those that check.sh accepted: run it first"
-  if [ "$cycle" -eq 2 ]; then
-    [ -e "$D/documents-c1-claude.in" ] || die 12 "cycle 1 comes first"
-    [ $# -eq 6 ] || die 2 "the second cycle takes both first outputs, or invalid, and what was changed for each finding"
-    [ -s "$6" ] || die 2 "no such file, or an empty one: $6"
-    for f in "C $4" "X $5"; do
-      ids="$(bash "$REVIEW" ids "${f%% *}" "${f#* }")" || exit $?
-      while IFS=$'\t' read -r id _; do [ -z "$id" ] || change_for "$6" "$id" | grep -q '[^[:space:]]' || missing="$missing${missing:+, }$id"; done <<< "$ids"
-    done
-    [ -z "$missing" ] || die 5 "$6 does not say, under \"### <identifier>\", what was changed for $missing"
-  else
-    [ $# -eq 3 ] || die 2 "the first cycle takes no earlier output"
-  fi
-  branch="$(v .bp.branch)"
-  mapfile -t PATHS < <(v '.bp.paths[]')
-  git add -N -- "${PATHS[@]}"
-  v '.issue | "\(.title)", "", .body' > "$D/feature.md"
-  v 'if .parent then "", "It carries one process of #\(.parent.number), whose words are\(if .parent.trusted then "" else " not" end) the maintainer'"'"'s:", "", .parent.title, "", .parent.body else empty end' >> "$D/feature.md"
-  for who in claude codex; do
-    letter=C; prev="${4:-}"; [ "$who" = claude ] || { letter=X; prev="${5:-}"; }
-    f="$D/documents-c$cycle-$who"
-    { cat <<TXT
+documents_input() { # <mode> <branch>: what both reviewers of the business documents get
+  local mode="$1" branch="$2"
+  cat <<TXT
 Review the documents of $(v .bp.id) below against the maintainer's answers, the decision file and the trace, as a diff review.
 
 They are the business documents of a Business Process: process.md says what happens and under which
@@ -692,15 +691,48 @@ another process already guarantees, a detail of implementation, or what is out o
 scenario is a finding as before: refusals, misuse and security keep theirs.
 
 TXT
-      cat "$HERE/derivation-rules.md"
-      part ISSUE "$D/feature.md"; part "DECISION FILE AND ANSWERS" "$D/decisions.md"
-      part TRACE "$D/trace.md"; part "OUTPUT OF THE CHECK WITHOUT A MODEL" "$D/check.log"
-      if [ "$mode" = revise ]; then
-        v '.requests[] | "- \(.body)"' > "$D/requests.md"; part "WHAT THE MAINTAINER ASKS TO CHANGE" "$D/requests.md"
-        printf '\nReview only what this revision changes, against what the maintainer asked and answered.\n'
-        git diff "refs/remotes/origin/$branch" -- "${PATHS[@]}" > "$D/documents.diff"
-      else git diff "$BASE" -- "${PATHS[@]}" > "$D/documents.diff"; fi
-      part "DIFF OF THE DOCUMENTS" "$D/documents.diff"
+  cat "$HERE/derivation-rules.md"
+  part ISSUE "$D/feature.md"; part "DECISION FILE AND ANSWERS" "$D/decisions.md"
+  part TRACE "$D/trace.md"; part "OUTPUT OF THE CHECK WITHOUT A MODEL" "$D/check.log"
+  if [ "$mode" = revise ]; then
+    v '.requests[] | "- \(.body)"' > "$D/requests.md"; part "WHAT THE MAINTAINER ASKS TO CHANGE" "$D/requests.md"
+    printf '\nReview only what this revision changes, against what the maintainer asked and answered.\n'
+    git diff "refs/remotes/origin/$branch" -- "${PATHS[@]}" > "$D/documents.diff"
+  else git diff "$BASE" -- "${PATHS[@]}" > "$D/documents.diff"; fi
+  part "DIFF OF THE DOCUMENTS" "$D/documents.diff"
+}
+cmd_review() { # <issue> <dir> <cycle> [<claude.json|invalid> <codex.json|invalid> <changes.md>]
+  local cycle="$3" max mode who letter prev f id branch ids missing="" phase
+  number "$1"; setup; outside "$2"; [ -f "$D/view.json" ] || die 12 "bp.sh mode comes first"
+  phase="$(files)"; mode="$(v .work.mode)"
+  case "$mode" in write) max=2 ;; revise) max=1 ;; *) die 12 "nothing is reviewed in mode $mode" ;; esac
+  [ "$phase" = documents ] || [ "$(v '.contract.requests | length')" -gt 0 ] || die 12 "no request is posted: bp.sh contract comes first"
+  [ "$mode" != write ] || ! still_open || die 12 "nothing is reviewed while a question is open: $(v .open.question) ($(v .open.url))"
+  case "$cycle" in ''|*[!0-9]*) die 2 "not a cycle: $cycle" ;; esac
+  [ "$cycle" -ge 1 ] && [ "$cycle" -le "$max" ] || die 12 "at most $max review cycle(s) in mode $mode: no cycle $cycle"
+  [ ! -e "$D/$phase-c$cycle-claude.in" ] || die 12 "the inputs of cycle $cycle are built already, and are not changed"
+  as_checked || die 12 "the files are not those that the check without a model accepted: run it first"
+  if [ "$cycle" -eq 2 ]; then
+    [ -e "$D/$phase-c1-claude.in" ] || die 12 "cycle 1 comes first"
+    [ $# -eq 6 ] || die 2 "the second cycle takes both first outputs, or invalid, and what was changed for each finding"
+    [ -s "$6" ] || die 2 "no such file, or an empty one: $6"
+    for f in "C $4" "X $5"; do
+      ids="$(bash "$REVIEW" ids "${f%% *}" "${f#* }")" || exit $?
+      while IFS=$'\t' read -r id _; do [ -z "$id" ] || change_for "$6" "$id" | grep -q '[^[:space:]]' || missing="$missing${missing:+, }$id"; done <<< "$ids"
+    done
+    [ -z "$missing" ] || die 5 "$6 does not say, under \"### <identifier>\", what was changed for $missing"
+  else
+    [ $# -eq 3 ] || die 2 "the first cycle takes no earlier output"
+  fi
+  branch="$(v .work.branch)"
+  mapfile -t PATHS < <(v '.work.paths[]')
+  git add -N -- "${PATHS[@]}"
+  v '.issue | "\(.title)", "", .body' > "$D/feature.md"
+  v 'if .parent then "", "It carries one process of #\(.parent.number), whose words are\(if .parent.trusted then "" else " not" end) the maintainer'"'"'s:", "", .parent.title, "", .parent.body else empty end' >> "$D/feature.md"
+  for who in claude codex; do
+    letter=C; prev="${4:-}"; [ "$who" = claude ] || { letter=X; prev="${5:-}"; }
+    f="$D/$phase-c$cycle-$who"
+    { if [ "$phase" = contract ]; then contract_input "$mode" "$branch"; else documents_input "$mode" "$branch"; fi
       if [ "$cycle" -eq 2 ]; then
         printf '\nThis is the second cycle: verify. Your earlier findings, and what the author changed for each:\n'
         if [ "$prev" = invalid ]; then echo; echo "Your first output was refused by the check of its form, and none of its findings is kept."; change_for "$6" "$letter"
@@ -716,11 +748,11 @@ TXT
     if [ "$cycle" -eq 2 ]; then bash "$REVIEW" idsfile "$f.ids" "$letter" --previous "$prev"; else bash "$REVIEW" idsfile "$f.ids" "$letter"; fi
     bash "$REVIEW" mark "$f.in"
   done
-  echo "bp: review cycle $cycle of at most $max, inputs $D/documents-c$cycle-claude.in and $D/documents-c$cycle-codex.in"
+  echo "bp: review cycle $cycle of at most $max, inputs $D/$phase-c$cycle-claude.in and $D/$phase-c$cycle-codex.in"
 }
 cmd_ran() { # <dir> <cycle> [options]
-  outside "$1"; [ -e "$D/documents-c$2-claude.in" ] || die 12 "no review cycle $2 in $D"
-  local call="$D/documents-c$2-claude" f; shift 2; f="$call.call.json"
+  outside "$1"; [ -e "$D/$(files)-c$2-claude.in" ] || die 12 "no review cycle $2 in $D"
+  local call; call="$D/$(files)-c$2-claude"; local f; shift 2; f="$call.call.json"
   # The run guards refuse this script while Codex still reviews, so a refused call may be recorded after its repeat (issue #10).
   if [ "${1:-}" = --refused ]; then shift; [ -e "$call.refused.json" ] || die 12 "no refused output of the subagent in this cycle"; f="$call.refused.call.json"; fi
   reported "$@"
@@ -728,26 +760,28 @@ cmd_ran() { # <dir> <cycle> [options]
 }
 
 cmd_calls() { # <dir>
-  local c who f n=0 max=2
-  outside "$1"
+  local c who f n=0 max=2 phase
+  outside "$1"; phase="$(files)"
   echo "$CALLS_HEAD"
   [ ! -f "$D/split-state.json" ] || jq -r "$CALLS_TABLE split_calls" "$D/split-state.json"
   if [ -f "$D/state.json" ]; then
     jq -r 'def n: if . == null then "not read" else tostring end; .calls[]
       | "| explore, \(if .by == "codex" then "Codex" else "Claude" end) | \(.model | n) | \(.effort | n) | \(.tokens | n) | \(.seconds | n) | \(.status) |"' "$D/state.json"
   fi
+  [ ! -f "$D/design/state.json" ] || design_calls
   for c in 1 2; do
-    [ ! -e "$D/documents-c$c-claude.in" ] || n=$c
+    [ ! -e "$D/$phase-c$c-claude.in" ] || n=$c
     for who in Claude Codex; do
-      for f in "$D/documents-c$c-${who,,}".{refused.call,call}.json; do [ -f "$f" ] || continue
+      for f in "$D/$phase-c$c-${who,,}".{refused.call,call}.json; do [ -f "$f" ] || continue
       jq -r --arg w "$who" --arg c "$c" --arg f "$f" 'def n: if . == null then "not read" else tostring end;
         "| review \($c), \($w) | \(.model | n) | \(.effort | n) | \(.tokens | n) | \(.seconds | n) | \(if ($f | endswith(".refused.call.json")) then "refused, asked once more" elif (.exit // 0) == 0 then "returned" else "exit \(.exit)" end) |"' "$f"
       done
     done
   done
-  [ ! -f "$D/view.json" ] || [ "$(v .mode)" != revise ] || max=1
+  [ ! -f "$D/view.json" ] || [ "$(v .work.mode)" != revise ] || max=1
   echo
   [ ! -f "$D/split-state.json" ] || (STATE=split-state.json; echo "Split: $(made claude) call(s) to Claude and $(made codex) to Codex, of at most $SPLIT_MAX each, plus one repeat of a refused output each.")
+  [ ! -f "$D/design/state.json" ] || echo "Design: $(jq '[.calls[] | select(.status != "refused")] | length' "$D/design/state.json") of at most 6, plus one repeat of a refused output for each call."
   echo "Explorations: $([ -f "$D/state.json" ] && count || echo 0) of at most 2, plus one repeat of a refused output each. Review cycles: $n of at most $max, plus one repeat of a refused output for each call."
 }
 
@@ -755,25 +789,26 @@ cmd_calls() { # <dir>
 cmd_push() { # <issue> <dir> [--unfinished]
   local branch changed f named bad="" reason rc=0
   number "$1"; setup; outside "$2"; [ $# -eq 2 ] || [ "$3" = --unfinished ] || die 2 "unknown option: $3"
-  mkdir -p "$D"; look "$1"; in_mode write revise waiting
-  [ "$(v .bp)" != null ] || die 12 "no decision file is posted"
+  mkdir -p "$D"; look "$1"
+  if [ "$(files)" = contract ]; then in_state write revise waiting; [ "$(v .work.branch)" != null ] || die 12 "no request is posted: bp.sh contract comes first"
+  else in_mode write revise waiting; [ "$(v .bp)" != null ] || die 12 "no decision file is posted"; fi
   bad="$(v '[.proposed[] | select(.change.reason?) | .id] | join(", ")')"
   [ -z "$bad" ] || [ "${3:-}" = --unfinished ] || die 12 "not pushed: $bad waits for the maintainer's answer, and the documents hold the choice as proposed"
-  branch="$(v .bp.branch)"
-  [ "$(git symbolic-ref -q --short HEAD)" = "$branch" ] || die 12 "the documents are pushed from their branch, $branch"
+  branch="$(v .work.branch)"
+  [ "$(git symbolic-ref -q --short HEAD)" = "$branch" ] || die 12 "this is pushed from its branch, $branch"
   changed="$(git diff --name-only --no-renames "$BASE...HEAD")"
   [ -n "$changed" ] || die 12 "$branch changes nothing"
-  named="$(v '.bp.paths[]')"
+  named="$(v '.work.paths[]')"
   while IFS= read -r f; do grep -qxF -- "$f" <<< "$named" || bad="$bad${bad:+, }$f"; done <<< "$changed"
-  [ -z "$bad" ] || die 12 "not pushed: the decision file does not name $bad"
+  [ -z "$bad" ] || die 12 "not pushed: $([ "$(files)" = contract ] && echo "the request" || echo "the decision file") does not name $bad"
   changed="$(protected <<< "$changed")" || die 2 "cannot tell the protected paths"
   while IFS= read -r f; do
-    [ -z "$f" ] || jq -e --arg f "$f" '.approval | . != null and .yes and (.paths | index($f) != null)' "$D/view.json" > /dev/null || bad="$bad${bad:+, }$f"
+    [ -z "$f" ] || jq -e --arg f "$f" '.work.approval | . != null and .yes and (.paths | index($f) != null)' "$D/view.json" > /dev/null || bad="$bad${bad:+, }$f"
   done <<< "$changed"
   [ -z "$bad" ] || die 12 "not pushed: the maintainer has not approved $bad, with \"Paths: yes\" in a comment of $MAINT on #$1"
   mapfile -t PATHS <<< "$named"
-  [ -z "$(git status --porcelain -- "${PATHS[@]}")" ] || die 12 "not pushed: a document is not committed as it stands"
-  [ "${3:-}" = --unfinished ] || as_checked || die 12 "not pushed: the documents are not those that check.sh accepted"
+  [ -z "$(git status --porcelain -- "${PATHS[@]}")" ] || die 12 "not pushed: a file is not committed as it stands"
+  [ "${3:-}" = --unfinished ] || as_checked || die 12 "not pushed: the files are not those that the check without a model accepted"
   # The run guards see this command, not the push inside it: ask them about the push itself.
   reason="$(jq -n --arg c "git push -u origin $branch" --arg d "$REPO" '{session_id: "design-bp", hook_event_name: "PreToolUse", tool_name: "Bash", cwd: $d, tool_input: {command: $c}}' \
     | CLAUDE_PROJECT_DIR="$REPO" bash "$GUARDS" pre-tool-use)" || rc=$?
@@ -781,14 +816,15 @@ cmd_push() { # <issue> <dir> [--unfinished]
   [ -z "$reason" ] || die 12 "not pushed. $(jq -r '.hookSpecificOutput.permissionDecisionReason // .' <<< "$reason")"
   git push -u origin "$branch" || die 2 "the push failed"
   echo "bp: pushed $branch at $(git rev-parse HEAD)"
-  [ -z "$changed" ] || echo "Changes protected paths (ADR-ORG-009 §4): $(sed 's/.*/`&`/' <<< "$changed" | paste -sd, - | sed 's/,/, /g'). Opened by #$1, approved in the maintainer's comment $(v .approval.url)."
+  [ -z "$changed" ] || echo "Changes protected paths (ADR-ORG-009 §4): $(sed 's/.*/`&`/' <<< "$changed" | paste -sd, - | sed 's/,/, /g'). Opened by #$1, approved in the maintainer's comment $(v .work.approval.url)."
+  if [ "$(files)" = contract ]; then contract_short; return; fi
   v 'if (.proposed | length) == 0 then empty else "bp: for the short view, each proposed choice:", (.proposed[] | "- \(.id), \(.title): \(if .change.text? then "\(.change.text | gsub("[[:space:]]+"; " ")) (changed by the maintainer)" else .choice end)") end'
 }
 
-usage="usage: bp.sh mode <issue> <dir> | numbers | split <issue> <dir> <brief.md> | prepare <dir> [proposal|common|revision] | accept <dir> [proposal|common|revision] [--model <id>] [--tokens <n>] [--seconds <n>] | codex <dir> [proposal|verdict|last-verdict] | settle <dir> <checks.json> | issues <issue> <dir> <issues.json> | next <issue> <dir> | brief <issue> <dir> <brief.md> | decisions <issue> <dir> <file.json> | open <issue> <dir> <question.md> | post <issue> <dir> <split|decisions|open|trace> | review <issue> <dir> <1|2> [<claude.json|invalid> <codex.json|invalid> <changes.md>] | ran <dir> <cycle> [--refused] [options] | push <issue> <dir> [--unfinished] | revised <issue> <dir> <reply.md> | calls <dir>"
+usage="usage: bp.sh mode <issue> <dir> | numbers | split <issue> <dir> <brief.md> | prepare <dir> [proposal|common|revision] | accept <dir> [proposal|common|revision] [--model <id>] [--tokens <n>] [--seconds <n>] | codex <dir> [proposal|verdict|last-verdict] | settle <dir> <checks.json> | issues <issue> <dir> <issues.json> | next <issue> <dir> | brief <issue> <dir> <brief.md> | decisions <issue> <dir> <file.json> | open <issue> <dir> <question.md> | post <issue> <dir> <split|decisions|open|trace|contract|blocked> | review <issue> <dir> <1|2> [<claude.json|invalid> <codex.json|invalid> <changes.md>] | ran <dir> <cycle> [--refused] [options] | push <issue> <dir> [--unfinished] | revised <issue> <dir> <reply.md> | design <issue> <dir> <brief.md> | contract <issue> <dir> <request.json> | blocked <issue> <dir> <why.md> | calls <dir>"
 cmd="${1:-}"; [ $# -eq 0 ] || shift
 case "$cmd:$#" in
-  mode:2|numbers:0|split:3|settle:2|issues:3|next:2|brief:3|prepare:1|codex:1|decisions:3|open:3|post:3|review:3|review:6|push:2|push:3|revised:3|calls:1) "cmd_$cmd" "$@" ;;
+  mode:2|numbers:0|split:3|settle:2|issues:3|next:2|brief:3|prepare:1|codex:1|decisions:3|open:3|post:3|review:3|review:6|push:2|push:3|revised:3|design:3|contract:3|blocked:3|calls:1) "cmd_$cmd" "$@" ;;
   prepare:2|codex:2) "split_$cmd" "$@" ;;
   accept:[1-8]) case "${2:-}" in ''|--*) cmd_accept "$@" ;; *) split_accept "$@" ;; esac ;;
   ran:[2-9]) cmd_ran "$@" ;;

@@ -1,6 +1,6 @@
 ---
 name: design-bp
-description: Turn a feature described in an issue into the two business documents of a Business Process, process.md and acceptance.md - a split into processes decided by two models, two independent explorations, one short series of questions to the maintainer, the documents, their check and review, one pull request.
+description: Turn a feature described in an issue into the two business documents of a Business Process, process.md and acceptance.md, then its software contract, contract.md - a split into processes decided by two models, two independent explorations, one short series of questions to the maintainer, the documents, their check and review, one pull request; then the technical choices, the contract, its check and review, one pull request.
 argument-hint: <issue number>
 disable-model-invocation: true
 ---
@@ -41,7 +41,7 @@ ${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh mode $ARGUMENTS <dir>
 A script computes it; do only what it says. Exit `3`: the profile lacks something: name it and end. Any other failure: say what it printed and end.
 
 - `explore`: step 2. Its `split:` lines say whether the feature is split already. `split: none yet` or `to make`: from the
-  triage. A recorded split where this issue is `this issue`: go to "The issues, and the next process", which also resumes it. An issue that
+  triage, unless the issue asks for the contract of a process validated already: `software-contract.md` says what to do. A recorded split where this issue is `this issue`: go to "The issues, and the next process", which also resumes it. An issue that
   is a process of another one's split: go to "Brief of the exploration".
   When a `split:` line says that the maintainer contests the split that this issue comes from, and that nothing is designed here:
   give the comment's URL, name the issue that was split, on which the next run is to be started, and end.
@@ -53,7 +53,8 @@ A script computes it; do only what it says. Exit `3`: the profile lacks somethin
   and its URL, say that one comment of the maintainer on the issue, in their own words, settles it or cuts the scope, and end. Write
   nothing and start no review. When it says that a pull request was closed without merge, read why first, and say it.
 - `revise`: step 6.
-- `done`: name the next step it prints. End.
+- `done`: both documents are validated. When a line `contract:` follows, read `${CLAUDE_PLUGIN_ROOT}/skills/design-bp/software-contract.md` whole, and go on
+  there, in this same run: it takes the place of steps 2 to 6.
 
 `<dir>/decisions.md` holds what was posted and what was answered, as the script read it.
 
@@ -282,7 +283,7 @@ Join `<dir>/explore-claude.json` and `<dir>/explore-codex.json` into one `decisi
   its reason. Write for somebody who has read nothing else. When a requested result makes the solution much more costly, say so
   in `cost`, and offer the cheaper result as an option.
 - At most eight questions. With more, keep those that change most what people live, and propose a smaller scope for the rest.
-- `paths` names every file the documents need: both documents, and a domain file only when a concept or an invariant is
+- `paths` names every file the documents need, not `contract.md`, which the script adds to what is approved: both documents, and a domain file only when a concept or an invariant is
   shared by several processes. `branch` is named as the product's `CLAUDE.md` says.
 - Last, apply all your recommended options and proposed choices together to every situation of the file, one by one. Correct a
   situation that they contradict, or reword its question, then fill `applied_together`: the situations gone through, and what was corrected.

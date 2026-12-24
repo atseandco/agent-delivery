@@ -356,10 +356,12 @@ done
 kill "$SLEEPER"; wait "$SLEEPER" 2>/dev/null; rm -f "$LOCKS/codex.$SLEEPER"; SLEEPER=""
 
 # 8. design-bp (issue #12): each command it gives, run alone, is one the guards let through
-if [ -f "$PLUG/skills/design-bp/SKILL.md" ]; then snippets "$PLUG/skills/design-bp/SKILL.md"; fi > "$W/7.bp"
+for f in SKILL software-contract; do if [ -f "$PLUG/skills/design-bp/$f.md" ]; then snippets "$PLUG/skills/design-bp/$f.md"; fi; done > "$W/7.bp"
 ok "snippets: found in design-bp" '[ "$(wc -l < "$W/7.bp")" -ge 15 ]'
 ok "snippets: each command of a split is among them" \
   '(for c in "split " "prepare x proposal" "prepare x common" "prepare x revision" "accept x proposal" "codex x proposal" "codex x verdict" "codex x last-verdict" "settle " "post 9 x split" "issues " "next "; do grep -qF "bp.sh $c" "$W/7.bp" || { echo "  absent: $c"; exit 1; }; done)'
+ok "snippets: each command of the contract is among them (issue #19)" \
+  '(for c in "bp.sh contract x x x" "bp.sh design x x x" "bp.sh blocked x x x" "post x x contract" "post x x blocked" "check-contract.sh x"; do grep -qF "$c" "$W/7.bp" || { echo "  absent: $c"; exit 1; }; done)'
 complete design-bp "$W/7.bp"
 ok "design-bp: says how to run a command before the first snippet" \
   'awk "/\`\`\`bash/ { exit } { print }" "$PLUG/skills/design-bp/SKILL.md" 2>/dev/null | tr "\n" " " | grep -qF "no variable, no \`cd\`, no operator"'
