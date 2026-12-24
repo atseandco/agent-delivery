@@ -52,6 +52,8 @@ bash plugins/agent-delivery/skills/design/design.test.sh          # needs pnpm a
 bash plugins/agent-delivery/skills/design-bp/bp.test.sh          # needs pnpm and the npm registry
 bash plugins/agent-delivery/skills/design-bp/split.test.sh       # needs pnpm and the npm registry
 bash plugins/agent-delivery/skills/design-bp/check.test.sh
+bash plugins/agent-delivery/skills/design-bp/check-contract.test.sh
+bash plugins/agent-delivery/skills/design-bp/contract.test.sh    # needs pnpm and the npm registry
 bash plugins/agent-delivery/skills/fix-issue/design-checks.test.sh
 bash plugins/agent-delivery/skills/fix-issue/pr-checks.test.sh
 bash plugins/agent-delivery/skills/fix-issue/profile.test.sh
@@ -67,5 +69,6 @@ bash ci/check-review-schema.sh
 ```
 
 `review.test.sh` creates, then removes, a few files in the work tree: do not edit the repository while
-it runs. `.github/workflows/test.yml` runs the same list, one step per suite, in the job `test`: a new
-suite needs its line here and its step there.
+it runs. `.github/workflows/test.yml` runs the same list, one step per suite, in the job `test`, in
+groups that run side by side: a new suite needs its line here and its step there, in a group whose
+suites do not depend on each other.

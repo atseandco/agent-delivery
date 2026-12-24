@@ -153,6 +153,10 @@ ok "the scripts that post are those known" '[ "$posts" = "hooks/run-record.sh sk
 ok "each checks what is withheld" '(for f in $posts; do grep -qE "withheld.sh\" check|WITHHELD\" check|unwithheld \"" "$PLUG/$f" || exit 1; done)'
 ok "README: 1.12.0, the profile's key and its example" 'grep -qF "| 1.12.0 |" "$ROOT/README.md" && grep -qF "\"sensitive_areas\"" "$ROOT/README.md" && grep -qF "agent-delivery-withheld" "$ROOT/README.md"'
 
+# Every suite is in CLAUDE.md's list, and is one step of the job that the branch rules require
+suites() { git -C "$ROOT" ls-files '*.test.sh'; }
+ok "CLAUDE.md: every suite" '(for f in $(suites); do grep -qF "bash $f" "$ROOT/CLAUDE.md" || { echo "  absent: $f"; exit 1; }; done)'
+ok "test.yml: every suite, one step each, in the job test" '(for f in $(suites); do [ "$(grep -cE "^ +run: bash $f$" "$ROOT/.github/workflows/test.yml")" = 1 ] || { echo "  not one step: $f"; exit 1; }; done) && grep -qx "    name: test" "$ROOT/.github/workflows/test.yml"'
 # The software contract (issue #19)
 BC="$PLUG/skills/design-bp/software-contract.md"; bc() { flat < "$BC" 2>/dev/null; }
 ok "design-bp: done goes on to the contract, whose steps are read then" 'grep -F "\`done\`" "$BS" | grep -qF "software-contract.md"'
