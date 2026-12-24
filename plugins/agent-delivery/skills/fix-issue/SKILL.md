@@ -114,8 +114,8 @@ maintainer nor the agent, a record or a check that is not there) or `2`: declare
 reason `failure`, with the line printed, and stop for the maintainer. Never copy a check by hand.
 `design-checks.test.sh` tests the script.
 
-If the diff can be described in one sentence, skip the rest of this step and say so; with
-design checks, write the obligations all the same:
+If the diff can be described in one sentence, skip the rest of this step and say so, after two things. List
+and check the files it changes, as below: these files are checked all the same. And with design checks, write the obligations:
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh obligations --design <dir>/design-checks.json --out <dir>/obligations.json
@@ -127,6 +127,34 @@ files to touch, the order of work, the tests, and the decisions in the decisions
 (`${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh get decisions_index`) that bear on the change.
 A change that needs to loosen a quality rule (a severity lowered, a warning ignored, a test skipped or deleted)
 says so in the plan, with why the code cannot avoid it, so that this step judges it first.
+
+The plan lists every file that it changes, adds, renames or deletes. Write the same list to `<dir>/plan-files.txt`, one path a line, complete
+from the root, both paths of a rename, and nothing else on the line. Before the inputs of the review are built, and again each time a revision
+adds a file, check that the maintainer has approved each protected path among them (ADR-ORG-009 §4):
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/protected-paths.sh approved $ARGUMENTS --file <dir>/plan-files.txt
+```
+
+- Exit `0`: none is protected, and it prints nothing, or all are open, each with the URL of what opens it. Go on.
+- Exit `13`: it names each path that is not open. Call no reviewer. When the plan can do without that file, as the issue allows, revise it and
+  check again. Otherwise the run stops here:
+  1. post the plan, its files included, with `${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/run-plan.sh post $ARGUMENTS stop <file>`, whose file is described below;
+     a section that has nothing yet says `none`, and a change of one sentence gives that sentence and its files as its plan;
+  2. declare the stop:
+
+     ```bash
+     ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/declare-stop.sh $ARGUMENTS decision - - "<step reached, branch and commits if any, Run plan comment>, protected paths not approved: <paths>. Once the maintainer has posted the approval, the same session can go on from the check if asked to, until its duration bound, or a new run begins from the posted plan"
+     ```
+
+  3. print in the conversation the comment to post, as the script gave it, and say the same two ways to go on. Then end. When a text is refused
+     because a path is a withheld point (exit `15`), name that path in the conversation alone.
+- Exit `2`: the check was not made, and nothing is approved. Correct a list that it refuses, and run it again; for anything else, declare the
+  stop with reason `failure`.
+
+Never post an approval, edit a comment or the issue's body to obtain one, nor ask another session to. When the maintainer asks this session to go
+on, run the same check again, never on their word alone: at exit `0`, go on from there, in the same step. A run whose step 2 has no review posts its plan
+again first, with `continue`. `protected-paths.test.sh` tests the script.
 
 Then run the agreement review (below) on the plan, against the issue and the decisions
 index. The plan reaches the reviewers through a scratch file outside the repository.
@@ -209,6 +237,16 @@ non-ignored file intent-to-add, as step 7 does).
 
 ## 7. Review the diff, for correctness and against the issue
 
+First, before any model is called, check the protected paths that the work tree changes, new files included:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/protected-paths.sh approved $ARGUMENTS --work-tree
+```
+
+Its exit codes are read as in step 2. Exit `13`: a path that the plan did not list is not open. Take the change out of that file when the issue does not
+need it, run step 6 again, then the check. Otherwise stop as in step 2, the path added to the plan that is posted, and leave the change uncommitted in the
+work tree; the stop says so.
+
 Two reviews, in this order, with a security pass between them when the diff touches a sensitive area. None
 replaces another: the first looks for bugs in the diff, the last checks it against the issue.
 
@@ -290,21 +328,22 @@ maintainer with the conflicting files listed. Declare this stop with reason `mai
 branch lacks (`git log --oneline HEAD..origin/main`); the next attempt plans again from
 the `Run plan:` comment.
 
-Push the branch alone, as one command (`git push -u origin <branch>`). The plugin's run guards
-fetch `origin/main` again and refuse the push of a commit that does not contain it (Guards of a
-run, below). Before opening the pull request, list the protected paths the branch
-changes (ADR-ORG-009 §4); `protected-paths.test.sh` tests the list:
+Still before the push, check the protected paths that the branch changes (ADR-ORG-009 §4):
 
 ```bash
-${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/protected-paths.sh origin/main
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/protected-paths.sh approved $ARGUMENTS --base origin/main
 ```
 
-When it prints any path, the body's first line, above the template's first heading, is
-`Changes protected paths (ADR-ORG-009 §4): <paths>. Opened by #$ARGUMENTS, <how>.`, with
-every printed path in backticks, separated by commas, and `<how>` either "created by the
-maintainer" or "approved in the maintainer's comment <URL>". When it prints nothing, the
-body has no such line. Exit `2`: the list could not be made; declare the stop with reason
-`failure` and stop for the maintainer.
+Its exit codes are read as in step 2; at `13`, push nothing, and stop as in step 2, the commit left on the local branch.
+
+Push the branch alone, as one command (`git push -u origin <branch>`). The plugin's run guards
+fetch `origin/main` again and refuse the push of a commit that does not contain it (Guards of a
+run, below).
+
+When the check above printed any path, the body's first line, above the template's first heading, is
+`Changes protected paths (ADR-ORG-009 §4): <paths>. Opened by #$ARGUMENTS, <how>.`, with the path of
+every `open:` line in backticks, separated by commas, and `<how>` the words of the `how:` line, as they
+are. When it printed nothing, the body has no such line.
 
 Every title and body below is public: write them after What is never published, below, which replaces with one sentence each
 line that these rules ask for on a withheld point, a draft's findings and a disagreement included.
@@ -478,8 +517,8 @@ exit `6` or `7` (One cycle, item 4, which says how the same session then goes on
 attempt; `main-moved` for the rebase of step 9 stopped on a
 conflict, which counts as an attempt only beyond `main_moved_free_stops_per_issue` in
 the repository profile (issue #465); `review` for the review cap, a disagreement or a
-reviewer that did not come back; `decision` for an open decision or a question only the
-maintainer or the client can answer; `failure` for anything else. `<value>` and `<limit>`
+reviewer that did not come back; `decision` for an open decision, a question only the
+maintainer or the client can answer, or a protected path that is not approved; `failure` for anything else. `<value>` and `<limit>`
 are the bound's, or `-` when no bound is involved. `<what was done>` names the branch, the
 commits, the pull request if any, the last step reached, and the `Run plan:` comment step 2
 posted, if any. Exit `3` (a secret-shaped value), `9` (a path of the repository) or `15` (a withheld point, What is never published)

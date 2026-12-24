@@ -57,8 +57,8 @@ def RULES: .issue as $i | [
    run: on_calls(judge(first_of("plan") != null and first_of("diff") != null; first_of("plan") < first_of("diff"); "the diff was reviewed first"))},
   {id: "plan-posted", section: "2. Plan the change", rule: "a plan that was reviewed is posted on the issue, whatever the decision",
    run: on_calls(judge(first_of("plan") != null and (first_of("diff") != null or opened or (.stop_reason | IN("review", "decision"))); .plans != []; "no Run plan comment"))},
-  {id: "plan-continue", section: "2. Plan the change", rule: "a run goes on to the diff only when the plan ends in continue",
-   run: on_calls(judge(.plans != [] and first_of("diff") != null; .plans[-1] == "continue"; "the last plan says \(.plans[-1])"))},
+  {id: "plan-continue", section: "2. Plan the change", rule: "a run goes on to the diff only when the plan ends in continue",   # a stop on a protected path posts it again later
+   run: on_calls(judge(.plans != [] and first_of("diff") != null; any(.plans[]; . == "continue"); "no plan says continue"))},
   {id: "branch-after-plan", section: "3. Create the branch", rule: "the branch is created once the plan's review has ended",
    run: on_steps(where(.step == 2 and .cycle != null) as $p | where(.step == 3) as $b | judge($p != [] and $b != []; ($p | max) < ($b | min); "the plan was reviewed after the branch"))},
   {id: "verify-first", section: "6. Verify, and show the output", rule: "the change is verified before the diff's agreement review",

@@ -66,6 +66,7 @@ run 33 . '.files += ["infra/x.tf"] | .body = "Changes protected paths (ADR-ORG-0
 stopped 34 attempts '.attempts_before = 3 | .codex = {calls: [], total_tokens: 0} | .claude_reviews = [] | .steps |= .[:1] | .duration_seconds = 60'
 run 35 '.codex.calls += [{step: "plan-targeted", cycle: null, exit: 5}, {step: "plan-targeted", cycle: null, exit: 0}] | .claude_reviews += [{step: "plan-targeted", cycle: null}]'; plan 35 continue
 run 36 '.codex.calls = [.codex.calls[0], {step: "diff", cycle: 1, exit: 1}, {step: "diff2", cycle: 1, exit: 0}, {step: "diff2", cycle: 2, exit: 0}] | .claude_reviews = [.codex.calls[] | {step, cycle}]'; plan 36 continue   # a call that failed evaluated nothing
+run 37 .; plan 37 continue; plan 37 stop 10:30:00                                       # stopped on a protected path after the plan's review, then gone on
 # A record of an earlier version: what it did not measure, and what its skill did not ask yet
 run 40 'del(.steps, .alerts, .claude_reviews) | .claude_cost = {estimated_usd: null, status: "not-read"}' '.body |= sub("## To weigh before merging\n\nNothing.\n\n"; "") | .commits[0].date = "2026-12-18T00:00:00Z"'; plan 40 continue; stop 40 failure 10:55:00
 note 41 11:00:00 $'Run record: unreadable\n\n```json\n{"schema": \n```'
@@ -108,16 +109,16 @@ is "  the rules that its version did not measure, or may not have had" "both-rev
 ok "each rule comes with a section that SKILL.md has" '(while IFS= read -r s; do grep -qE "^#+ $s" "$HERE/SKILL.md" || { echo "  absent: $s"; exit 1; }; done < <(jq -r ".rules[].section, .not_measurable[].section" "$W/r.json" | sort -u)) && [ -n "$(jq -r ".rules[].section" "$W/r.json")" ]'
 ok "what no trace can show is said, with what it would take" 'jq -e ".not_measurable | length >= 5 and all(.[]; (.rule | length) > 0 and (.needed | length) > 0)" "$W/r.json" >/dev/null'
 is "a record that cannot be read, or of another format, is counted apart" "2" "$(jq .period.unreadable "$W/r.json")"
-is "the period: runs, outcomes, reasons" '[32,{"interrupted":1,"pr-opened":26,"stopped":5},{"attempts":1,"because":1,"failure":1,"review":1,"reviewer-unavailable":1}]' "$(jq -c '.period | [.runs, .outcomes, .stop_reasons]' "$W/r.json")"
-is "medians, over the runs that measured" '{"minutes":{"median":60,"of":32},"codex_tokens":{"median":300,"of":31},"estimated_usd":{"median":10,"of":31}}' "$(jq -c '.period | {minutes, codex_tokens, estimated_usd}' "$W/r.json")"
-is "the cycles of each step, a call that failed left out" '{"plan":{"1":29},"diff":{"1":26,"2":1,"3":1}}' "$(jq -c '.period.cycles' "$W/r.json")"
+is "the period: runs, outcomes, reasons" '[33,{"interrupted":1,"pr-opened":27,"stopped":5},{"attempts":1,"because":1,"failure":1,"review":1,"reviewer-unavailable":1}]' "$(jq -c '.period | [.runs, .outcomes, .stop_reasons]' "$W/r.json")"
+is "medians, over the runs that measured" '{"minutes":{"median":60,"of":33},"codex_tokens":{"median":300,"of":32},"estimated_usd":{"median":10,"of":32}}' "$(jq -c '.period | {minutes, codex_tokens, estimated_usd}' "$W/r.json")"
+is "the cycles of each step, a call that failed left out" '{"plan":{"1":30},"diff":{"1":27,"2":1,"3":1}}' "$(jq -c '.period.cycles' "$W/r.json")"
 
 # ---- the same file, the same report; one form for a person ----------------------------------------------------------------
 "$R" report "$W/t.json" > "$W/a.txt"; sleep 1; (cd / && TZ=Asia/Tokyo LC_ALL=C "$R" report "$W/t.json") > "$W/b.txt"
 ok "the same file gives the same report, byte for byte" '[ -s "$W/a.txt" ] && cmp -s "$W/a.txt" "$W/b.txt"'
 "$R" report --json "$W/t.json" | cmp -s - "$W/r.json"; is "  so does --json" 0 $?
 jq '.comments |= reverse | .pulls |= reverse' "$W/t.json" > "$W/t2.json"; "$R" report "$W/t2.json" | cmp -s - "$W/a.txt"; is "  whatever the order of the traces" 0 $?
-ok "for a person: the rule, its section, the counts and the runs" 'grep -qE "^ +25 +1 +0 +6 +.*subject" "$W/a.txt" && grep -A2 "subject" "$W/a.txt" | grep -qF "#15" && grep -qF "Not measurable" "$W/a.txt" && grep -qF "32 runs" "$W/a.txt"'
+ok "for a person: the rule, its section, the counts and the runs" 'grep -qE "^ +26 +1 +0 +6 +.*subject" "$W/a.txt" && grep -A2 "subject" "$W/a.txt" | grep -qF "#15" && grep -qF "Not measurable" "$W/a.txt" && grep -qF "33 runs" "$W/a.txt"'
 ok "  and that the rules are those of this version" 'grep -qiF "earlier version" "$W/a.txt"'
 jq '.comments = [] | .pulls = []' "$W/t.json" > "$W/none.json"; "$R" report "$W/none.json" > "$W/none.txt"; is "no run at all: said, exit 0" "0 yes" "$? $(grep -qF '0 runs' "$W/none.txt" && echo yes)"
 echo '{"schema":"other"}' > "$W/bad.json"; "$R" report "$W/bad.json" > /dev/null 2>&1; is "another file: exit 2" 2 $?

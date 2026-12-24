@@ -2,14 +2,14 @@
 #
 # The steps of skills/fix-issue/SKILL.md, and the event that shows each one:
 #    1 read     /fix-issue was typed (run-record.sh expansion)
-#    2 plan     run-plan.sh, design-checks.sh, review.sh on a plan; its cycle, from the name of the review's files
+#    2 plan     run-plan.sh, design-checks.sh, protected-paths.sh on the plan's files, review.sh on a plan; its cycle, from the name of the review's files
 #    3 branch   git switch or git checkout to a branch other than main
 #    4 change   the first edit in the work tree once on the branch, or a work tree that a command left dirty
 #    5 tests    nothing: writing a test and writing the change are the same event. The line stays at step 4
 #    6 verify   profile.sh verify, verified-diff.sh record
-#    7 review   /code-review, security-pass.sh, review.sh on a diff; its cycle, as above
+#    7 review   protected-paths.sh on the work tree, /code-review, security-pass.sh, review.sh on a diff; its cycle, as above
 #    8 commit   git commit
-#    9 push     git push, git rebase, protected-paths.sh, gh pr create
+#    9 push     git push, git rebase, protected-paths.sh on the branch, gh pr create
 #   10 checks   pr-checks.sh; "stopped" when declare-stop.sh has posted a stop, whatever step it came from
 # A script's exit code does not matter, a call that a guard refused shows nothing, and a step that nothing shows is not
 # guessed: the last one seen stays.
@@ -77,6 +77,9 @@ def shown($cur; $out):
     elif test("^\\S*profile\\.sh verify\\b") then select($cur >= 3) | at(6; "verify"; null)
     elif test("^\\S*security-pass\\.sh (prepare|accept) ") then at(7; "review"; null)
     elif test("^git commit\\b") then select($cur >= 3) | at(8; "commit"; null)
+    # Each form of the check belongs to one step. After a stop (10), the same session goes on from the check that stopped it
+    elif test("^\\S*protected-paths\\.sh approved \\S+ --file ") then select($cur <= 3 or $cur == 10) | at(2; "plan"; null)
+    elif test("^\\S*protected-paths\\.sh approved \\S+ --work-tree\\b") then select($cur >= 3) | at(7; "review"; null)
     elif test("^git (push|rebase)\\b|^gh pr create\\b|^\\S*protected-paths\\.sh ") then select($cur >= 3) | at(9; "push"; null)
     elif test("^\\S*pr-checks\\.sh ") then at(10; "checks"; null)
     elif test("^\\S*declare-stop\\.sh ") then select($out | test("(^|\\n)declared: "))
