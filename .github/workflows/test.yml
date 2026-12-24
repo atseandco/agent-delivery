@@ -70,7 +70,7 @@ jobs:
           - name: Run plans
             run: bash plugins/agent-delivery/skills/fix-issue/run-plan.test.sh
 
-      # The four longest. Agreement review creates, then removes, files in the work tree: nothing beside
+      # The five longest. Agreement review creates, then removes, files in the work tree: nothing beside
       # it reads this repository's own tree.
       - parallel:
           - name: Agreement review
@@ -81,6 +81,9 @@ jobs:
 
           - name: Design
             run: bash plugins/agent-delivery/skills/design/design.test.sh
+
+          - name: Design on hold
+            run: bash plugins/agent-delivery/skills/design/hold.test.sh
 
           - name: Design of a Business Process
             run: bash plugins/agent-delivery/skills/design-bp/bp.test.sh

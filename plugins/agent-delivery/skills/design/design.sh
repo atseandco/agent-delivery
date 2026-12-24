@@ -3,6 +3,13 @@
 # may answer, the version both sign, the outcome of each choice and the record. SKILL.md says when
 # each command runs; this file only says what each one does. No model takes part in any of it.
 #
+#   design.sh dir     [<issue>]
+#       makes a new place for one design and prints "directory: <dir>", the <dir> of the other commands.
+#       It outlives the session and a restart of the computer, which a scratchpad and /tmp may not: a
+#       design on hold is all in it. It is <place>/design, where <place> is a new directory, readable by
+#       its owner only, in ${AGENT_DESIGNS_DIR:-${XDG_STATE_HOME:-~/.local/state}/agent-delivery/designs}/
+#       <owner>__<name>/; the inputs of the Claude designer go beside <dir>, in <place>. Nothing removes
+#       it: a design that is no longer needed is removed by hand, <place> whole.
 #   design.sh brief   <dir> <local|structural> <brief.md> [<issue>]
 #       starts a design in <dir>, outside the repository. The brief holds exactly the sections
 #       "## Need", "## What must be true at the end", "## Constraints", "## Active decisions" and
@@ -16,6 +23,11 @@
 #   design.sh codex   <dir> <answer|verdict|last-verdict>
 #       a call to Codex, through fix-issue's review.sh ask: writes its input, checks its output and
 #       keeps it. It lasts up to minutes_per_codex_review.
+#   design.sh resume  <dir>
+#       takes up a design, on hold or between two calls: checks that every accepted file is the one that
+#       was accepted and that the work tree is the one of the design's commit, then prints "design: next, ",
+#       the one step that is next. Only the maintainer asks for it. When the work tree is on another
+#       commit, it says which one the design needs and how to go back to it, and changes nothing.
 #   design.sh facts   <dir> <facts.md>
 #       the checks made between the first answers and the proposal, each with its source.
 #   design.sh record  <dir>
@@ -33,12 +45,19 @@
 # refused is asked once more, with the reason; a second refusal ends it. A Codex call that fails is
 # not made again.
 #
+# On hold (issue #39): a Codex call that ends in 6 without any answer is unavailable, not failed. It is
+# not counted, and the design waits, for as long as it takes: the command says what Codex reported, the
+# calls done and the line that the maintainer types. Until `resume`, the same call is refused (12). An
+# answer that Codex gave before its error makes the call a failed one, as before: nobody asks again when
+# there is something to read. While the last verdict is on hold, `record` works, on the first version;
+# once recorded, the design is not taken up.
+#
 # Exit: 0 done; 2 usage, or a failed post with nothing posted by it; 3 a secret-shaped value; 4 the
-# work tree changed since the design began; 5 an output refused, with the reason; 6 Codex
-# unavailable; 7 the validator failed; 8 the call exceeded its bound; 9 a path of the repository in
+# work tree changed since the design began, or is on another commit; 5 an output refused, with the reason; 6 Codex
+# unavailable, the design on hold when it gave no answer; 7 the validator failed; 8 the call exceeded its bound; 9 a path of the repository in
 # an input; 10 the brief lacks something, to ask the maintainer before any call; 11 the brief, the
 # facts or an accepted output changed, the signature is void; 12 the call is not allowed now (order,
-# limit or second refusal), the record is not due yet, or it is already posted; 13 a part of the
+# limit, second refusal, or on hold until resume), the record is not due yet, or it is already posted; 13 a part of the
 # record is too long for a comment, nothing was posted; 14 the record is posted, its details are not;
 # 15 the record holds a point that is withheld (withheld.sh of fix-issue), nothing was posted.
 
@@ -56,16 +75,19 @@ REPO="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2> /dev/null || true
 REPO="$(realpath "$REPO")"
 
 CALL_PREFIX=design
+ON_HOLD=say_hold
 # The state of the calls, their order of refusal and repeat, and what both skills do with an output
 . "$HERE/calls.sh"
 
 # ---- state ------------------------------------------------------------------------------------
 # <dir>/state.json: level, issue, commit, brief_sha256, facts_sha256 once the facts are kept, posted
 # {record, details} (their URLs), and one entry per call: {n, name, by, attempt, status: started |
-# accepted | refused | failed, file, sha256, model, effort, tokens, seconds, exit}.
+# accepted | refused | failed | unavailable, file, sha256, model, effort, tokens, seconds, exit}; an
+# unavailable one also has ended, reported and reset (calls.sh), and resumed, the time it was taken up.
 open_dir() { # <dir> -> D, LEVEL, LIMIT
   D="$(realpath -m -- "$1")"
-  [ -f "$D/state.json" ] || die 2 "no design in $D: give it an accepted brief first"
+  jq -e '(.level | type) == "string" and (.brief_sha256 | type) == "string"' "$D/state.json" > /dev/null 2>&1 \
+    || die 2 "no design in $D: give it an accepted brief first"
   LEVEL="$(jq -r .level "$D/state.json")"
   if [ "$LEVEL" = local ]; then LIMIT=4; else LIMIT=6; fi
 }
@@ -92,6 +114,9 @@ allow() { # <name>
   case "$status" in
     accepted) die 12 "$name is already accepted: a call is made once" ;;
     failed) die 12 "$name failed, and is not made again" ;;
+    unavailable)
+      [ ! -f "$D/record.md" ] || die 12 "already recorded, without $name: $D/record.md"
+      [ -n "$(last "$name" resumed)" ] || die 12 "on hold: Codex was unavailable for $name. Only the maintainer takes it up, by typing: $(take_up)" ;;
   esac
   ! ended "$name" || die 12 "$name was refused twice: it is not asked again"
   case "$name" in
@@ -116,6 +141,87 @@ allow() { # <name>
   if [ "$left" -lt 1 ] || [ "$left" -lt "$base" ]; then
     die 12 "limit of $LIMIT calls at level $LEVEL: $used made, $base needed to finish"
   fi
+}
+
+# ---- a place for a design, and a design on hold ---------------------------------------------------
+cmd_dir() { # [<issue>]
+  local issue="${1:-}" base key place
+  case "$issue" in *[!0-9]*) die 2 "issue must be a number: $issue" ;; esac
+  base="$(realpath -m -- "${AGENT_DESIGNS_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-delivery/designs}")"
+  case "$base/" in "$REPO"/*) die 2 "refused, inside the repository: $base" ;; esac
+  key="$(jq -r '.repository | select(type == "string" and test("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")) | sub("/"; "__")' \
+    "${AGENT_PROFILE:-$REPO/.claude/agent-profile.json}" 2> /dev/null)" || key=""
+  base="$base/${key:-$(basename "$REPO")}"
+  mkdir -p "$base" && place="$(mktemp -d "$base/${issue:-brief}-$(date +%Y%m%d)-XXXXXX")" || die 2 "cannot make a directory in $base"
+  echo "directory: $place/design"
+}
+
+take_up() { case "$D" in *[[:space:]]*) echo "/agent-delivery:design \"$D\"" ;; *) echo "/agent-delivery:design $D" ;; esac; }
+titled() { # <name>: "answer, Codex"
+  case "$1" in *-claude|proposal|revision) echo "${1%-claude}, Claude" ;; *) echo "${1%-codex}, Codex" ;; esac
+}
+say_hold() { # <name>: what the maintainer reads when Codex gave no answer
+  local done_ reset
+  done_="$(jq -r '(.facts_sha256 != null) as $facts
+    | [.calls[] | select(.status == "accepted") | "\(.name | sub("-(claude|codex)$"; "")) (\(if .by == "codex" then "Codex" else "Claude" end))"]
+    | (if $facts then (index("proposal (Claude)") // length) as $i | .[:$i] + ["facts"] + .[$i:] else . end)
+    | if length == 0 then "nothing yet" else join(", ") end' "$D/state.json")"
+  reset="$(last "$1" reset)"
+  echo
+  echo "design: ON HOLD, not ended: Codex was unavailable for this call ($(titled "$1")) and gave no answer."
+  echo "design: Codex reported: $(last "$1" reported)"
+  if [ -n "$reset" ]; then echo "design: Codex gives the reset at $reset, in this computer's time zone"; else echo "design: Codex gives no time for the reset"; fi
+  echo "design: done, and not made again: $done_"
+  echo "design: the call without an answer is not counted: $(count) of $LIMIT calls made"
+  echo "design: nobody makes this call again before the maintainer types this line, in a new session or in this one while its time bound allows:"
+  take_up
+  if [ "$1" = last-verdict ]; then
+    echo "design: or, without waiting, the record on the first version, whose failed choices stay open; the design is then not taken up any more:"
+    printf '%s record %s\n' "$HERE/design.sh" "$D"
+  fi
+}
+
+next_call() { # the one step that is next, whatever stopped the design
+  local n
+  for n in answer-claude answer-codex; do accepted "$n" || { echo "$n"; return; }; done
+  [ -n "$(jq -r '.facts_sha256 // empty' "$D/state.json")" ] || { echo facts; return; }
+  for n in proposal verdict; do accepted "$n" || { echo "$n"; return; }; done
+  if [ "$(last last-verdict status)" = unavailable ]; then echo last-verdict; else next_step; fi
+}
+
+cmd_resume() { # <dir>
+  local n next commit head
+  open_dir "$1"
+  [ -z "$(posted record)" ] || die 12 "already posted: $(posted record). There is nothing to take up"
+  [ ! -f "$D/record.md" ] || die 12 "already recorded: $D/record.md. There is nothing to take up"
+  intact
+  while IFS= read -r n; do
+    ! ended "$n" || die 12 "$n has ended without an accepted output: this design is not on hold, and is not taken up"
+    [ "$(last "$n" status)" != started ] || die 12 "$n was started, and its end is not known: this design is not on hold, and is not taken up"
+  done < <(jq -r '[.calls[].name] | unique[]' "$D/state.json")
+
+  commit="$(jq -r .commit "$D/state.json")"; head="$(git -C "$REPO" rev-parse HEAD 2> /dev/null || true)"
+  if [ "$head" != "$commit" ]; then
+    echo "design: this design rests on the commit $commit, and the work tree is on ${head:-no commit}. Nothing was changed."
+    echo "design: in a clone whose work tree is clean, type:"
+    git -C "$REPO" cat-file -e "$commit^{commit}" 2> /dev/null || echo "git fetch origin $commit"
+    echo "git switch --detach $commit"
+    echo "design: then, in a session of that clone:"
+    take_up
+    exit 4
+  fi
+  unchanged
+
+  next="$(next_call)"
+  if [ "$(last "$next" status)" = unavailable ]; then
+    update --arg n "$next" --argjson at "$(date +%s)" '(.calls | map(.name) | rindex($n)) as $i | .calls[$i].resumed = $at'
+  fi
+  echo "design: taken up, level $LEVEL, $(count) of $LIMIT calls made, in $D"
+  case "$next" in
+    facts) echo "design: next, facts, the session (section 3)" ;;
+    record) echo "design: next, record (section 7)" ;;
+    *) echo "design: next, $(titled "$next") (section $(case "$next" in answer-*) echo 2 ;; proposal) echo 4 ;; verdict) echo 5 ;; *) echo 6 ;; esac))" ;;
+  esac
 }
 
 # ---- the brief --------------------------------------------------------------------------------
@@ -454,6 +560,8 @@ next_step() {
   left=$((LIMIT - $(count)))
   if [ "$LEVEL" = structural ] && [ -n "$(failed_choices)" ]; then
     if accepted revision; then
+      # An unavailable last verdict holds no record back: it stands on the first version, or waits (resume)
+      [ "$(last last-verdict status)" != unavailable ] || { echo record; return; }
       if ! accepted last-verdict && ! ended last-verdict && [ "$left" -ge 1 ]; then echo last-verdict; return; fi
     else
       s="$(last revision status)"
@@ -581,9 +689,11 @@ cmd_post() { # <dir>
     || die 14 "the record is posted, $(posted record), but its details are not. Look at the issue, then run post again: it posts the details only"
 }
 
-usage="usage: design.sh brief <dir> <local|structural> <brief.md> [<issue>] | prepare <dir> <answer|proposal|revision> | accept <dir> <answer|proposal|revision> [--model <id>] [--tokens <n>] [--seconds <n>] | codex <dir> <answer|verdict|last-verdict> | facts <dir> <facts.md> | record <dir> | post <dir>"
+usage="usage: design.sh dir [<issue>] | brief <dir> <local|structural> <brief.md> [<issue>] | resume <dir> | prepare <dir> <answer|proposal|revision> | accept <dir> <answer|proposal|revision> [--model <id>] [--tokens <n>] [--seconds <n>] | codex <dir> <answer|verdict|last-verdict> | facts <dir> <facts.md> | record <dir> | post <dir>"
 cmd="${1:-}"; [ $# -eq 0 ] || shift
 case "$cmd" in
+  dir)     [ $# -le 1 ] || die 2 "$usage"; cmd_dir "$@" ;;
+  resume)  [ $# -eq 1 ] || die 2 "$usage"; cmd_resume "$@" ;;
   brief)   [ $# -eq 3 ] || [ $# -eq 4 ] || die 2 "$usage"; cmd_brief "$@" ;;
   prepare) [ $# -eq 2 ] || die 2 "$usage"; cmd_prepare "$@" ;;
   accept)  [ $# -ge 2 ] || die 2 "$usage"; cmd_accept "$@" ;;

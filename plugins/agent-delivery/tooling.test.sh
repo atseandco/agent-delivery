@@ -66,6 +66,10 @@ front() { [ -f "$1" ] && awk '/^---$/ { n++; next } n == 1' "$1"; }
 ok "skill: design's frontmatter names it" 'front "$DS" | grep -qx "name: design"'
 ok "skill: design runs only when a person asks" 'front "$DS" | grep -qx "disable-model-invocation: true"'
 ok "design: scripts through \${CLAUDE_PLUGIN_ROOT}" '[ -f "$DS" ] && ! grep -nE "(^|[^}])/?\.claude/(skills|hooks|agents|identity)/" "$DS"'
+between() { sed -n "/^## $1\$/,/^## $2\$/p" "$DS" | tr '\n' ' '; }
+ok "design: on hold, the session neither asks again nor takes it up" 'between "On hold" "Take up a design" | grep -F "Never make the call again yourself" | grep -qF "never run \`resume\` yourself"'
+ok "design: taken up by the maintainer, with its directory" 'front "$DS" | grep -qF "directory of a design on hold" && between "Take up a design" "Exit codes" | grep -F "Only when the maintainer typed" | grep -qF "design.sh resume <dir>"'
+ok "design: kept outside the scratchpad, removed by the maintainer alone" 'tr "\n" " " < "$DS" | grep -F "never in the session'"'"'s scratchpad" | grep -qF "Remove no design'"'"'s directory"'
 ok "agent: designer's frontmatter names it" 'front "$DA" | grep -qx "name: designer"'
 ok "agent: designer is read-only" 'front "$DA" | grep -qx "tools: Read, Glob, Grep"'
 ok "agent: designer is not told of a second answer" '[ -f "$DA" ] && ! grep -qiE "codex|second model|other (designer|answer)|co-design" "$DA"'
@@ -201,7 +205,7 @@ ok "reviewer: knows the added text" 'flat < "$PLUG/agents/reviewer.md" | grep -q
 ok "design-bp and design: nothing of it" '! grep -rqE "diff-focus|review_topics|topics/" "$PLUG/skills/design-bp" "$PLUG/skills/design"'
 ok "topics: no name of a product, and what blocks is not redefined" '! grep -rniE "saas|btp|supabase|postgres|\.net|next\.js|react" "$PLUG/skills/fix-issue/topics" && ! grep -nE "P0|P1|blocking" "$PLUG"/skills/fix-issue/topics/{silent-failures,tests,database,accessibility}.md'
 ok "README: 1.16.0, the key and its example" 'grep -qF "| 1.16.0 |" "$ROOT/README.md" && grep -qF "\"review_topics\"" "$ROOT/README.md" && grep -qF "diff-focus.sh" "$ROOT/README.md"'
-ok "plugin.json: 1.18.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.18.0 ]'
+ok "plugin.json: 1.19.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.19.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
