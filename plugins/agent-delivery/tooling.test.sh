@@ -153,7 +153,18 @@ ok "the scripts that post are those known" '[ "$posts" = "hooks/run-record.sh sk
 ok "each checks what is withheld" '(for f in $posts; do grep -qE "withheld.sh\" check|WITHHELD\" check|unwithheld \"" "$PLUG/$f" || exit 1; done)'
 ok "README: 1.12.0, the profile's key and its example" 'grep -qF "| 1.12.0 |" "$ROOT/README.md" && grep -qF "\"sensitive_areas\"" "$ROOT/README.md" && grep -qF "agent-delivery-withheld" "$ROOT/README.md"'
 
-ok "plugin.json: 1.12.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.12.0 ]'
+# The software contract (issue #19)
+BC="$PLUG/skills/design-bp/software-contract.md"; bc() { flat < "$BC" 2>/dev/null; }
+ok "design-bp: done goes on to the contract, whose steps are read then" 'grep -F "\`done\`" "$BS" | grep -qF "software-contract.md"'
+ok "contract: each state has its step" '(for s in write waiting revise validated; do grep -qE "^- \`$s\`" "$BC" || exit 1; done)'
+ok "contract: the design skill's sections and script, not a second mechanism" 'bc | grep -F "skills/design/SKILL.md" | grep -F "sections 1 to 7" | grep -qF "one design"'
+ok "contract: a choice of technique is never asked" 'bc | grep -F "ADR-ORG-017 section 6" | grep -qF "never put to the maintainer"'
+ok "contract: changed, never written anew; the business documents untouched" 'bc | grep -F "never write it anew" | grep -qF "business documents are not changed"'
+ok "contract: applies the agreement review, never a copy, and not section 4" 'bc | grep -F "Agreement review" | grep -F "ADR-ORG-017 section 4" | grep -qF "does not apply" && ! grep -qF "sandbox" "$BC"'
+ok "contract: declares no stop" '! grep -qF "declare-stop.sh" "$BC"'
+ok "reviewer: knows the input of a contract" 'flat < "$PLUG/agents/reviewer.md" | grep -qF "software contract"'
+ok "README: 1.13.0, and how the contract is written" 'grep -qF "| 1.13.0 |" "$ROOT/README.md" && grep -qF "BP contract" "$ROOT/README.md"'
+ok "plugin.json: 1.13.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.13.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

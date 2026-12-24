@@ -21,7 +21,7 @@ In `plugins/agent-delivery/`:
 | --- | --- |
 | `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`; an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). `security-pass.sh`, with `security-output.schema.json`, bounds the security pass, and `withheld.sh`, with `withheld.jq`, keeps a weakness out of public texts: see [Security in a delivery](#security-in-a-delivery). |
 | `skills/design/` | The skill `/agent-delivery:design <issue or brief file> [local\|structural]`: Claude and Codex design one decision together, before any plan. See [Design a decision](#design-a-decision). Its script, `design.sh`, builds what each designer is given, refuses what they may not answer, computes the version they sign, the outcome of each choice and the record; its three `*.schema.json` are the forms of an answer, a proposal and a verdict. |
-| `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `split.sh`, with `split.jq` and the three `split*.schema.json`, holds the split of a feature by two models, its record and its issues; `check.sh` checks the documents and their trace without a model; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
+| `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process, then to its software contract. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `split.sh`, with `split.jq` and the three `split*.schema.json`, holds the split of a feature by two models, its record and its issues; `check.sh` checks the documents and their trace without a model; `contract.sh` holds the states and the request of the software contract, `check-contract.sh` checks it, `software-contract.md` gives its steps, and `check-common.sh` is what both checks share; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
 | `agents/security.md` | The security pass, the subagent `agent-delivery:security`, read-only. |
 | `agents/designer.md` | The Claude designer, the subagent `agent-delivery:designer`, read-only. The other is Codex, run by `review.sh ask`. |
@@ -155,7 +155,7 @@ answer: a script reads GitHub and `main`, and prints the mode.
 | `waiting` | A question has no answer, a proposed choice is refused or questioned without other words, or the pull request waits to be read | Names it, and ends |
 | `write` | Every question of the series is answered, no pull request is open | Ends at once if a question left is still unanswered (below). Otherwise the documents and their trace, a check without a model, at most two review cycles, one pull request |
 | `revise` | The maintainer asked for a change on the pull request | Those changes, one review cycle, one commit |
-| `done` | Both documents are validated on `main` | Names the next step |
+| `done` | Both documents are validated on `main` | Goes on to the software contract (below) |
 
 Whether a feature is one process or several is never asked. Claude and Codex each propose a split without knowing of the
 other. When both see one process, that is the split. Otherwise Claude writes a common version and Codex gives one verdict on it; a defect,
@@ -202,6 +202,39 @@ and names it. An example, with invented values:
 `situations` are examined by both explorations of every feature, besides five misuses: acting for somebody else, outside one's right, after
 a right was withdrawn, on another company's data, by repetition. A misuse that is kept is a situation like the others, whose scenario says what
 is refused and what stays unchanged; one that brings no new behaviour is out, with its reason. `forbidden_terms` may not appear in the business documents, whatever their case.
+
+### The software contract
+
+Once both documents are validated on `main`, the same command writes `contract.md`, in one pull request of its own. `mode` adds a line, `contract:`,
+read from GitHub and `main` alone:
+
+| State | When | What the run does |
+| --- | --- | --- |
+| `write` | Nothing is asked, or all of it is answered and approved | Settles each technical question, designs the structural choices, posts one request, writes, checks and reviews the contract, opens the pull request |
+| `waiting` | A question has no answer, a file is not approved, a report is not settled, or the pull request waits to be read | Names it, and ends |
+| `revise` | The maintainer asked for a change on the pull request | Those changes, one review cycle, one commit |
+| `validated` | The contract is validated on `main` | Names the next step, the breakdown into issues |
+
+Each technical question that the decision file left to the contract, and each that the documents raise, is settled once: by an active decision, by the
+existing code, by an ordinary choice that the review judges, or by a structural choice that Claude and Codex design first, all in one design made by the
+scripts of `/agent-delivery:design`. The comment `BP contract: ...` on the issue records it. It asks the maintainer only what is theirs: a rule, two decisions that
+contradict each other, an irreversible or serious security consequence, spending, a protected path. A choice of technique is refused there.
+
+For a new process, the decision file asks for `contract.md` with the two documents: one `Paths: yes` approves all three. A decision file
+posted by an earlier version did not name it, and stays readable: the request then asks for it.
+
+A process validated before this version, or whose issue holds no decision file, gets its contract the same way: from the issue that the header of its documents
+names (`issue: 7`), or from an issue that asks for it. A contract that exists is changed, never written anew. A process whose contract cannot meet a scenario, or whose documents
+contradict each other, is reported in `BP blocked: ...`, which the maintainer settles in their own words there, or by a change to the documents.
+
+`check-contract.sh` checks, without a model: the header and each reference of `applies`; one guarantor and one proof, once, for each scenario and each invariant;
+the identifiers cited; each technical question; the numbered sections, none of which an existing contract may lose; the client's marks; the paths. It does not check what one
+product alone decides: the titles of the sections, the names of the proof levels and of the clients, whom `validated_by` names. From a product's work tree, it reads a
+contract as it stands and writes nothing:
+
+```bash
+<plugin>/skills/design-bp/check-contract.sh --read BP-001
+```
 
 ## Security in a delivery
 
@@ -331,6 +364,7 @@ fixes the repository.
 | Nothing new, and `AGENTS.md` does not change: the reviewers learn the place and the quote of a blocking finding from the schema and from the plugin. A skill of the product that applies the "Agreement review" section starts both reviewers together with it | 1.10.0 |
 | Nothing new, and `AGENTS.md` does not change: the input of a targeted check says what that call is. The pull request template does not change either. A skill of the product that applies the "Agreement review" section keeps its decisions: `settle` is given at the plan review only. A reader of the run records may meet a call whose `step` is `plan-targeted` and whose `cycle` is `null` | 1.11.0 |
 | Nothing: `sensitive_areas` is optional, and without it no security pass runs. **An earlier version refuses a profile that has it**: add the key in the pull request that moves the pin to 1.12.0 or later, never before, and take it out in one that moves the pin back. A `SECURITY.md` that says how to report a weakness in private is advised. A skill of the product that posts by itself checks its text with `agent-delivery-withheld` | 1.12.0 |
+| Nothing new: the profile, the template and the App's permissions stay as they are. For `design-bp`: a product whose contracts are numbered `## 1. Title`, with one table row for each scenario and invariant, begun by its identifier, passes the check as it is; `check-contract.sh --read` says so beforehand | 1.13.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`
