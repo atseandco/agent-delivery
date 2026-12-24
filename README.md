@@ -208,7 +208,7 @@ since then, by the maintainer for instance, is read as the run's.
 ## Design a decision
 
 ```
-/agent-delivery:design <issue number | brief file> [local | structural]
+/agent-delivery:design <issue number | brief file | directory of a design on hold> [local | structural]
 ```
 
 Only a person starts it: a design costs 200,000 to 400,000 Codex tokens. It changes no file of the
@@ -226,6 +226,38 @@ issue as two comments, or printed when there is none. The first begins with
 `Design record: <signed|partial|open>` and holds the decisions and the checks; the second, `Design record
 details`, holds the rejected options, the evidence, the assumptions and what would reopen it. If either
 is too long for a comment, nothing is posted.
+
+### A design on hold
+
+When Codex is unavailable, at its usage limit for instance, and gave no answer, the design is not lost: it is on hold. The session
+stops, and gives what Codex reported, with the time of the reset when there is one, the calls already done, and the
+line to type once Codex is back:
+
+```
+/agent-delivery:design <the design's directory>
+```
+
+It works in a new session, or in the same one while its `minutes_per_run` allows. The design goes on from the call that got no answer,
+which is not counted; no accepted call is made again. Only the maintainer takes a design up: the session never asks Codex
+again by itself. When it is the last verdict that is missing, the maintainer may also have the record at once, on the first version.
+A call that Codex answered before its error, or that exceeded its bound, still ends the design as before.
+
+The brief, the facts and the outputs must be those that were accepted, and the clone must be on the design's commit. When
+`main` has moved, the command changes nothing and says how to go back: `git switch --detach <SHA>`, in a clean clone.
+
+A design is kept in `~/.local/state/agent-delivery/designs/<owner>__<name>/<issue or brief>-<date>-<random>/design`
+(`AGENT_DESIGNS_DIR` or `XDG_STATE_HOME` moves it): a scratchpad and `/tmp` may be emptied while it waits, and the repository
+must not change during a design. The directory above `design` belongs to that design alone, with the inputs of the Claude
+designer. Nothing removes it. Once the record is posted, or the design given up, look at it, then remove it:
+
+```bash
+rm -r ~/.local/state/agent-delivery/designs/<owner>__<name>/<issue or brief>-<date>-<random>
+```
+
+Claude Code asks before it reads or writes there, since it is outside the working directory. To read without
+being asked, add the path to [`permissions.additionalDirectories`](https://code.claude.com/docs/en/permissions).
+
+### Implement its checks
 
 An issue that implements some of these checks says so on a line of its body, and `fix-issue` then
 verifies them on the diff like its other obligations:
@@ -561,6 +593,7 @@ fixes the repository.
 | Nothing: `review_topics` is optional. Without it, the suppressions and the deleted tests are still listed, no file is one of rules, and no topic is picked. **An earlier version refuses a profile that has it**: add the key in the pull request that moves the pin to 1.16.0 or later, never before, and take it out in one that moves the pin back. `AGENTS.md` and the template do not change | 1.16.0 |
 | Nothing in the repository, and no new permission of the App: the check reads the issue and its comments through GraphQL. **Approvals are now read by a script**: a comment that approves a protected path begins with `Approved`, `Approval` or `Maintainer approval`, and names each path in backticks, complete from the root. An approval in other words, or a file named without its directory, no longer opens anything: see [What opens a protected path](#what-opens-a-protected-path) | 1.17.0 |
 | Nothing. The clones are updated by `identity/claude-agent-update.sh`: see [Update it in a product](#update-it-in-a-product) | 1.18.0 |
+| Nothing. A design of `/agent-delivery:design` is now kept under `~/.local/state/agent-delivery/designs/`, and one whose Codex call got no answer can be taken up: see [A design on hold](#a-design-on-hold) | 1.19.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`
@@ -636,7 +669,7 @@ Two properties of Claude Code to know:
 ## Tests
 
 From the repository root; nothing reaches GitHub, Doppler or Codex, which the tests replace with
-stubs. `review.test.sh`, `settle.test.sh`, `diff-focus.test.sh`, `design.test.sh` and `bp.test.sh` need `pnpm` and download `ajv-cli` from the npm registry.
+stubs. `review.test.sh`, `settle.test.sh`, `diff-focus.test.sh`, `design.test.sh`, `hold.test.sh` and `bp.test.sh` need `pnpm` and download `ajv-cli` from the npm registry.
 
 ```bash
 for t in $(git ls-files '*.test.sh'); do echo "## $t"; bash "$t" | tail -n 1; done

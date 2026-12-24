@@ -59,7 +59,8 @@ ${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh design <issue> <dir> <brief.md>
 Then follow sections 2 to 7 of that file, with these differences to its sections 1 to 7 and no other: the design's directory is `<dir>/design`; this
 command replaces its `brief` command; nobody is asked to launch it. A choice that comes out `maintainer` is a question of the request, `from` that choice, when it is
 one of the list at the top; one that comes out `open` is an open point, or a report when the contract needs it. Never write its result otherwise than the
-record gives it. When the design ends without a record, say so and end: its choices are not settled.
+record gives it. When the design ends without a record, say so and end: its choices are not settled. When it is on hold, do what the section "On hold" of that
+file says, and end: once the maintainer has taken it up and its record is posted, this command, started again, finds it.
 
 A decision record is written with the contract only when the product's convention asks for one for that choice: name its file and the decisions index in
 `paths`.

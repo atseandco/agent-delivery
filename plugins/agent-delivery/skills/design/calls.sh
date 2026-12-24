@@ -9,12 +9,16 @@
 #
 # Optional: STATE, the name of the state's file, state.json by default, for a caller that keeps two
 # series of calls in one directory; CALLS_MUST_END=1, for a caller whose series always reaches an end: a
-# call that could not be sent is then a failed one, instead of one that was never made (issue #21).
+# call that could not be sent is then a failed one, instead of one that was never made (issue #21);
+# ON_HOLD, the name of a function <name>, for a caller whose series can wait (issue #39): a call that ends
+# in 6 without any answer of Codex is then unavailable, not failed, the limit does not count it, and the
+# function says what comes next.
 #
 # <D>/state.json holds .calls, one entry per call: {n, name, by, attempt, status: started | accepted |
-# refused | failed, file, sha256, model, effort, tokens, seconds, exit}.
+# refused | failed | unavailable, file, sha256, model, effort, tokens, seconds, exit}; an unavailable one
+# holds ended, reported and reset too: when it ended, what Codex said, and the time it gave for the reset.
 
-STATE="${STATE:-state.json}"; CALLS_MUST_END="${CALLS_MUST_END:-}"
+STATE="${STATE:-state.json}"; CALLS_MUST_END="${CALLS_MUST_END:-}"; ON_HOLD="${ON_HOLD:-}"
 
 sha() { sha256sum -- "$1" | cut -d' ' -f1; }
 part() { printf '\n===== %s =====\n' "$1"; cat -- "$2"; printf '\n===== END OF %s =====\n' "$1"; }
@@ -22,8 +26,8 @@ part() { printf '\n===== %s =====\n' "$1"; cat -- "$2"; printf '\n===== END OF %
 update() { # jq arguments: rewrites the state, one writer at a time
   ( flock 9; jq "$@" "$D/$STATE" > "$D/$STATE.tmp" && mv "$D/$STATE.tmp" "$D/$STATE" ) 9> "$D/state.lock"
 }
-count() { jq '[.calls[] | select(.status != "refused")] | length' "$D/$STATE"; } # what the limit counts
-made() { jq --arg by "$1" '[.calls[] | select(.by == $by and .status != "refused")] | length' "$D/$STATE"; } # <claude|codex>
+count() { jq '[.calls[] | select(.status != "refused" and .status != "unavailable")] | length' "$D/$STATE"; } # what the limit counts
+made() { jq --arg by "$1" '[.calls[] | select(.by == $by and .status != "refused" and .status != "unavailable")] | length' "$D/$STATE"; } # <claude|codex>
 last() { # <name> <field>: of the last call of that name, empty when none
   jq -r --arg n "$1" --arg f "$2" '[.calls[] | select(.name == $n)] | last // {} | .[$f] // empty' "$D/$STATE"
 }
@@ -129,15 +133,39 @@ settle() { # <name> <output> <json to add> <waits|failed>: takes an output in; t
     *) [ "$4" = waits ] || end "$name" failed "$more"; exit "$rc" ;;
   esac
 }
+# After an exit 6, did Codex answer all the same? Its error may come after its answer, which is then in the
+# output's file or on stdout, or only on stderr, as a message under the line "codex" that is a document and
+# not a sentence. An empty output's file is no answer: Codex opens it before it starts.
+answered() {
+  ! grep -qs '[^[:space:]]' "$D/$CALL.json" "$D/$CALL.json.partial" "$D/$CALL.stdout" || return 0
+  [ -f "$D/$CALL.stderr" ] || return 1
+  awk 'before == "codex" && /^[[:space:]]*([{]|```)/ { found = 1 } { before = $0 } END { exit !found }' "$D/$CALL.stderr"
+}
+codex_said() { # on one line: why the call was not made, or Codex's last error, or its last line
+  local said
+  said="$(sed -n 's/^codex: UNAVAILABLE, not called: //p' "$D/$CALL.asked" | tail -1)"
+  [ -n "$said" ] || [ ! -f "$D/$CALL.stderr" ] || said="$(sed -n 's/^ERROR: //p' "$D/$CALL.stderr" | tail -1)"
+  [ -n "$said" ] || [ ! -f "$D/$CALL.stderr" ] || said="$(grep -vxE '[[:space:]]*|tokens used|[0-9,.]+' "$D/$CALL.stderr" | tail -1 || true)"
+  printf '%s' "${said:-nothing}" | tr -s '[:space:]' ' ' | cut -c1-1000
+}
+hold() { # <name> <json to add>
+  local said reset
+  said="$(codex_said)"; reset="$(sed -nE 's/.*[Tt]ry again at (.*[0-9] ?[AP]M).*/\1/p' <<< "$said")"
+  end "$1" unavailable "$(jq --arg s "$said" --arg r "$reset" --argjson at "$(date +%s)" \
+    '. + {ended: $at, reported: $s, reset: (if $r == "" then null else $r end)}' <<< "$2")"
+  "$ON_HOLD" "$1"; exit 6
+}
 ask_codex() { # <name> <schema>: sends <D>/<CALL>.in through review.sh ask, then takes the output in
   local name="$1" rc=0 more='{}'
-  bash "$REVIEW" ask "$D/$CALL.in" "$D/$CALL.json" "$D/$CALL" "$2" "$EFFORT" || rc=$?
+  if [ -n "$ON_HOLD" ]; then bash "$REVIEW" ask "$D/$CALL.in" "$D/$CALL.json" "$D/$CALL" "$2" "$EFFORT" | tee "$D/$CALL.asked" || rc=$?
+  else bash "$REVIEW" ask "$D/$CALL.in" "$D/$CALL.json" "$D/$CALL" "$2" "$EFFORT" || rc=$?; fi
   [ ! -f "$D/$CALL.call.json" ] || more="$(jq '{model, effort, tokens, seconds, exit}' "$D/$CALL.call.json")"
   case "$rc" in
     0) ;;
     2|3|9) # nothing reached Codex: not a call
       if [ -n "$CALLS_MUST_END" ]; then end "$name" failed "$more"; else unsent "$name"; fi; exit "$rc" ;;
-    *) end "$name" failed "$more"; exit "$rc" ;;
+    *) if [ "$rc" -eq 6 ] && [ -n "$ON_HOLD" ] && ! answered; then hold "$name" "$more"; fi
+      end "$name" failed "$more"; exit "$rc" ;;
   esac
   settle "$name" "$D/$CALL.json" "$more" failed
 }

@@ -1,13 +1,14 @@
 ---
 name: design
 description: Design one decision with two designers, Claude and Codex, who sign the same proposal or say what stays open - brief, two independent answers, checks, one proposal, a verdict per choice, a record. Changes nothing in the repository.
-argument-hint: <issue number | brief file> [local | structural]
+argument-hint: <issue number | brief file | directory of a design on hold> [local | structural]
 disable-model-invocation: true
 ---
 
 # Design one decision
 
-Design the subject `$0`, at level `$1` (`structural` when none is given).
+Design the subject `$0`, at level `$1` (`structural` when none is given). When `$0` is a directory, it is
+a design to take up: read what comes before section 1, then go to [Take up a design](#take-up-a-design) instead of section 1.
 
 Two architects who must agree to move on, not two debaters: each answers alone, one proposal takes the
 best of both, and both sign the same version of it. You, the session, are neither: you write the brief,
@@ -26,8 +27,20 @@ path, no variable, no `cd`, no operator. Run it from the repository root as it i
 alone in its Bash call; only fill in each `<...>`, and keep or leave out each `[...]`. Never put the path
 in a variable, chain two commands, pipe or redirect: the run guards refuse what they cannot read.
 
-`<dir>` is the design's directory, outside the repository: a new directory in the session's scratchpad
-if one is given, otherwise under `mktemp -d`. Name it in the conversation. `design.sh`'s header describes every
+`<dir>` is the design's directory, one per design. For a new design, this makes its place and prints it:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/design/design.sh dir [<issue number>]
+```
+
+It is under `~/.local/state/agent-delivery/designs/` (`AGENT_DESIGNS_DIR` or `XDG_STATE_HOME` moves it):
+outside the repository, whose work tree a design leaves as it is, and never in the session's scratchpad
+or in `/tmp`, which a cleanup or a restart may empty while a design is on hold. Name it in the
+conversation. Remove no design's directory, this one or another: when one is no longer needed, the maintainer removes the
+directory that holds it, `<dir>` without its last part, `/design`.
+
+The scratch directory, for `brief.md`, `facts.md` and experiments, is another one: the session's
+scratchpad, or one of `mktemp -d`. `design.sh`'s header describes every
 command and exit code; `design.test.sh` tests them.
 
 ## 1. Brief
@@ -35,7 +48,7 @@ command and exit code; `design.test.sh` tests them.
 Read the subject: the issue (`gh issue view <n>`) or the file. Read what it relies on in the
 repository, and the decisions index if there is one (`${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh get decisions_index`).
 Write
-`brief.md` in the scratch directory, outside `<dir>`, with exactly these sections:
+`brief.md` in the scratch directory, with exactly these sections:
 
 - `## Need`: the problem and who has it, from the sources.
 - `## What must be true at the end`: observable facts, one per line.
@@ -86,7 +99,7 @@ A call to Codex is one command, run in the background (it can outlast the Bash t
 ${CLAUDE_PLUGIN_ROOT}/skills/design/design.sh codex <dir> answer
 ```
 
-While it runs, the plugin's run guards refuse edits of the work tree and most commands: wait for it.
+While it runs, the plugin's run guards refuse edits of the work tree and most commands: wait for it. Exit `6`: see [On hold](#on-hold).
 
 ## 3. Check
 
@@ -156,6 +169,31 @@ say:
 An outcome is what the script computed. An open choice is a result: never start again, reword a brief
 or an output, or ask a designer once more to obtain a signature.
 
+## On hold
+
+A call to Codex that ended in `6` without any answer is not counted, and the design waits: the script
+printed `ON HOLD, not ended`. Never make the call again yourself, never run `resume` yourself, and wait
+for nothing. Show the maintainer, word for word, what the script printed from that line on: what Codex reported, with the
+time of the reset when it gives one, the calls done, and the line to type. Then end.
+
+On the last verdict, the script gives a second way, `record` on the first version. The maintainer
+chooses: run it only when they ask for it, then go on with section 7. A design that is recorded is not taken up.
+
+## Take up a design
+
+Only when the maintainer typed this skill's command with the directory, which is `<dir>`:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/design/design.sh resume <dir>
+```
+
+- Exit `0`: its last line, `design: next, ...`, names the one step that is next, and its section above. Go on from
+  that step, in order, to the end. Make no other call, and write no file that `<dir>` already holds: what was accepted
+  is kept. Read the brief, and the facts when the step needs them, in `<dir>`.
+- Exit `4`: the work tree is not the one the design rests on. When it is on another commit, show the lines the script
+  printed, which the maintainer types: run none of them yourself. Then end.
+- `11`, `12` or `2`: say why, as the script does, and end. Never repair the directory.
+
 ## Exit codes
 
 - `5`, an output is refused: the script says why. Make the same call once more, with a new subagent for
@@ -173,7 +211,9 @@ or an output, or ask a designer once more to obtain a signature.
 - `15`, from `post`: the record holds a weakness that is withheld, and nothing was posted. The section "What is never published" of
   `${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/SKILL.md` applies to every text of this skill. Never edit the record: give it to the maintainer
   in the conversation.
-- `4` (the work tree changed), `6` (Codex unavailable), `7` (the validator could not run), `8` (the call
+- `6`, Codex is unavailable: [on hold](#on-hold) when the script says so. Otherwise Codex answered before its
+  error, the call failed and it is not made again: stop and say so.
+- `4` (the work tree changed), `7` (the validator could not run), `8` (the call
   exceeded its minutes), `11` (the brief, the facts or an accepted output changed: the signature is void), `2`: stop and say so.
   After `6` or `8` on the last verdict, `record` still works, on the first version. Never retry with
   another tool or model.
