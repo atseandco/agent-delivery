@@ -40,6 +40,7 @@ STATE="${RUN_LOG_DIR:-$ROOT/.claude/logs/runs}"
 REVIEWER="agent-delivery:reviewer"
 BOUNDS="${AGENT_PROFILE:-$ROOT/.claude/agent-profile.json}"
 ATTEMPTS="$(dirname "$(realpath "$0")")/../skills/fix-issue/attempts.sh"
+WITHHELD="$(dirname "$(realpath "$0")")/../skills/fix-issue/withheld.sh"
 
 command -v jq >/dev/null 2>&1 || { echo "run-record: jq is required" >&2; exit 1; }
 mkdir -p "$STATE" 2>/dev/null || { echo "run-record: cannot create $STATE" >&2; exit 1; }
@@ -162,6 +163,10 @@ publish() {
     if [ "$existing" -eq 0 ]; then
       body="$(jq -r '"Run record: \(.outcome)\(if .pull_request then " #\(.pull_request)" elif .stop_reason then " (\(.stop_reason))" else "" end) on #\(.issue), \(.duration_seconds / 60 | floor) min, run \(.run_id)"' "$tmp.json")"
       { printf '%s\n\n```json\n' "$body"; jq . "$tmp.json"; printf '```\n'; } > "$tmp"
+      if ! (cd "$ROOT" && bash "$WITHHELD" check "$tmp") 2>>"$LOG" >/dev/null; then
+        log "the record of run $id is not posted: withheld.sh check refused it"
+        failed=$((failed+1)); rm -f "$tmp" "$tmp.json"; continue
+      fi
       if ! gh api "repos/$repo/issues/$issue/comments" -F "body=@$tmp" >/dev/null 2>>"$LOG"; then
         log "cannot post the record of run $id on #$issue"
         failed=$((failed+1)); rm -f "$tmp" "$tmp.json"; continue

@@ -79,18 +79,20 @@
 # Exit: 0 done; 2 usage, or GitHub or git failed; 3 the profile lacks something, or a secret-shaped
 # value; 4 the work tree changed; 5 refused, with the reason; 6 Codex unavailable; 7 the validator
 # failed; 8 the call exceeded its bound; 9 a path of this machine in a text; 10 the brief lacks
-# something; 12 not allowed now, with the reason; 13 a text is too long for a comment.
+# something; 12 not allowed now, with the reason; 13 a text is too long for a comment;
+# 15 a text holds a point that is withheld (withheld.sh of fix-issue).
 
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
 FIX="$HERE/../fix-issue"
 REVIEW="$FIX/review.sh"
+WITHHELD="$FIX/withheld.sh"
 GUARDS="$HERE/../../hooks/run-guards.sh"
 EFFORT=high
 COMMENT_MAX=65536 # characters GitHub accepts in one comment
 SERIES_MAX=2; QUESTIONS_MAX=8
-MISUSE=("someone without the right" "someone from another company" "a repeated action")
+MISUSE=("acting for somebody else" "acting outside one's right" "acting after a right was withdrawn" "acting on another company's data" "acting by repetition")
 
 die() { echo "bp: $2" >&2; exit "$1"; }
 command -v jq > /dev/null 2>&1 || die 2 "jq is required"
@@ -342,6 +344,11 @@ TASK. Say what this feature will make people live. Return:
   and what must never happen, in words that somebody could observe. No technology, no mechanism.
 - examined: one entry for each line of SITUATIONS below, its text copied, no other. Say where your
   situations treat it, or why it does not apply.
+  The lines that begin with "acting" are misuses. When the feature touches an identity, a right, personal
+  data, money, files or another company's data, look for who could misuse it in each of these ways, and how.
+  Each misuse that you keep is a situation like the others: what must happen says what is refused, and
+  what must never happen says what stays unchanged. One that brings no behaviour that another situation does
+  not already show is out: it does not apply, and why names that situation.
 - rules: the business rules that an active source already gives, each with its source.
 - questions: what no active source answers, when the answers lead to different behaviour that a person
   would notice, and the choice is one of business or product. Give the situation in which it arises,
@@ -583,9 +590,14 @@ cmd_open() { # <issue> <dir> <question.md>
 }
 
 # ---- what is posted ----------------------------------------------------------------------------------
+unwithheld() { # <file>: nothing that is withheld is posted (issue #13)
+  local rc=0
+  bash "$WITHHELD" check "$1" || { rc=$?; echo "bp: not posted (withheld.sh check exit $rc)" >&2; exit "$rc"; }
+}
 send() { # <issue or pull request> <file>
   local size rc=0 url
   bash "$REVIEW" scan "$2" || { rc=$?; echo "bp: not posted (review.sh scan exit $rc)" >&2; exit "$rc"; }
+  unwithheld "$2"
   size="$(jq -Rs length "$2")"
   [ "$size" -le "$COMMENT_MAX" ] || die 13 "nothing posted: $2 is $size characters long, and a comment holds $COMMENT_MAX at most"
   url="$(gh api "repos/$REPOSITORY/issues/$1/comments" -F "body=@$2" --jq '.html_url')" || die 2 "could not post on #$1. Look at it before posting again: a request that fails may still have arrived"
@@ -674,6 +686,7 @@ rules, acceptance.md how one sees it. No code exists for it yet, and none is exp
 - a technology, a mechanism or a plan; and any breach of the rules of derivation below.
 A point that only the maintainer can settle carries its escalation, product_choice or
 requirement_meaning: neither you nor the author chooses for them. Write no verification obligation.
+Name in non_blocking_findings each scenario of a misuse that does not say both what is refused and what stays unchanged.
 Name in non_blocking_findings each redundant scenario: the same outcome as another with other inputs, what
 another process already guarantees, a detail of implementation, or what is out of the scope. A missing
 scenario is a finding as before: refusals, misuse and security keep theirs.

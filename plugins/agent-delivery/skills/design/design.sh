@@ -39,7 +39,8 @@
 # an input; 10 the brief lacks something, to ask the maintainer before any call; 11 the brief, the
 # facts or an accepted output changed, the signature is void; 12 the call is not allowed now (order,
 # limit or second refusal), the record is not due yet, or it is already posted; 13 a part of the
-# record is too long for a comment, nothing was posted; 14 the record is posted, its details are not.
+# record is too long for a comment, nothing was posted; 14 the record is posted, its details are not;
+# 15 the record holds a point that is withheld (withheld.sh of fix-issue), nothing was posted.
 
 set -euo pipefail
 
@@ -565,6 +566,8 @@ cmd_post() { # <dir>
   cmd_record "$1" > /dev/null
   bash "$REVIEW" scan "$D/record.md" || { local rc=$?; echo "design: not posted (review.sh scan exit $rc)" >&2; exit "$rc"; }
   issue="$(jq -r '.issue // empty' "$D/state.json")"
+  # Printed, it stays in the conversation; posted, it says nothing that is withheld (issue #13)
+  [ -z "$issue" ] || bash "$(dirname "$REVIEW")/withheld.sh" check "$D/record.md" || { local held=$?; echo "design: not posted (withheld.sh check exit $held)" >&2; exit "$held"; }
   if [ -z "$issue" ]; then cat "$D/record.md"; return; fi
   [ -z "$(posted details)" ] || die 12 "already posted: $(posted record) and $(posted details)"
   [ "$(size 1)" -le "$COMMENT_MAX" ] || long="the record (record-1.md) is $(size 1) characters long"

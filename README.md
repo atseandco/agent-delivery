@@ -19,12 +19,13 @@ In `plugins/agent-delivery/`:
 
 | Path | Content |
 | --- | --- |
-| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`; an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). |
+| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`; an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). `security-pass.sh`, with `security-output.schema.json`, bounds the security pass, and `withheld.sh`, with `withheld.jq`, keeps a weakness out of public texts: see [Security in a delivery](#security-in-a-delivery). |
 | `skills/design/` | The skill `/agent-delivery:design <issue or brief file> [local\|structural]`: Claude and Codex design one decision together, before any plan. See [Design a decision](#design-a-decision). Its script, `design.sh`, builds what each designer is given, refuses what they may not answer, computes the version they sign, the outcome of each choice and the record; its three `*.schema.json` are the forms of an answer, a proposal and a verdict. |
 | `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `split.sh`, with `split.jq` and the three `split*.schema.json`, holds the split of a feature by two models, its record and its issues; `check.sh` checks the documents and their trace without a model; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
+| `agents/security.md` | The security pass, the subagent `agent-delivery:security`, read-only. |
 | `agents/designer.md` | The Claude designer, the subagent `agent-delivery:designer`, read-only. The other is Codex, run by `review.sh ask`. |
-| `hooks/` | `run-bounds.sh` stops a run that exceeds its duration, and refuses every tool call while the profile's bounds cannot be read, except the declared stop `setup`; `run-guards.sh` refuses an edit of the work tree while a reviewer runs, a push of a commit that does not contain a freshly fetched `origin/main`, and a bypass of Git hooks (its header says what each guard recognises; a [PreToolUse](https://code.claude.com/docs/en/hooks) hook with `"onFailure": "block"`, which needs Claude Code 2.1.295 or later); `run-record.sh` publishes a record of each run on its issue. It is published at session end (`run-record.sh session-end`) only in a session launched by `identity/claude-agent.sh`, which raises Claude Code's 1.5-second SessionEnd budget to the hook's `timeout`: a plugin hook's `timeout` does not raise it ([SessionEnd](https://code.claude.com/docs/en/hooks-reference#sessionend)). In any other session, it is published at the next session start in the workspace (`run-record.sh session-start`). |
+| `hooks/` | `run-bounds.sh` stops a run that exceeds its duration, and refuses every tool call while the profile's bounds cannot be read, except the declared stop `setup`; `run-guards.sh` refuses an edit of the work tree while a reviewer runs, a push of a commit that does not contain a freshly fetched `origin/main`, a bypass of Git hooks, and a commit, a push or a `gh` command that publishes a withheld point (its header says what each guard recognises; a [PreToolUse](https://code.claude.com/docs/en/hooks) hook with `"onFailure": "block"`, which needs Claude Code 2.1.295 or later); `run-record.sh` publishes a record of each run on its issue. It is published at session end (`run-record.sh session-end`) only in a session launched by `identity/claude-agent.sh`, which raises Claude Code's 1.5-second SessionEnd budget to the hook's `timeout`: a plugin hook's `timeout` does not raise it ([SessionEnd](https://code.claude.com/docs/en/hooks-reference#sessionend)). In any other session, it is published at the next session start in the workspace (`run-record.sh session-start`). |
 | `templates/` | `pull_request_template.md`, the reference pull request template: see [What a product must hold](#what-a-product-must-hold). |
 | `bin/` | The commands a product's own skills call: see [Commands on the Bash tool's PATH](#commands-on-the-bash-tools-path). |
 | `identity/` | The GitHub App identity of an agent workspace, for git and `gh`, and `claude-agent.sh`, the launcher of agent sessions, run from a stable copy of this repository: see [its README](plugins/agent-delivery/identity/README.md). |
@@ -35,13 +36,14 @@ CLI, and the identity needs `curl`, `openssl`, `flock` and the Doppler CLI.
 ## Commands on the Bash tool's PATH
 
 Claude Code puts a plugin's top-level `bin/` on the Bash tool's `PATH` while the plugin is enabled
-([Executables](https://code.claude.com/docs/en/plugins/components#executables)). This plugin has two
+([Executables](https://code.claude.com/docs/en/plugins/components#executables)). This plugin has three
 commands there:
 
 | Command | Runs |
 | --- | --- |
 | `agent-delivery-review` | `skills/fix-issue/review.sh` |
 | `agent-delivery-profile` | `skills/fix-issue/profile.sh` |
+| `agent-delivery-withheld` | `skills/fix-issue/withheld.sh` |
 
 A product's own skill calls them by name, with the script's arguments, never through a path to the
 plugin:
@@ -197,8 +199,38 @@ and names it. An example, with invented values:
 }
 ```
 
-`situations` are examined by both explorations of every feature, besides someone without the right, someone from
-another company and a repeated action. `forbidden_terms` may not appear in the business documents, whatever their case.
+`situations` are examined by both explorations of every feature, besides five misuses: acting for somebody else, outside one's right, after
+a right was withdrawn, on another company's data, by repetition. A misuse that is kept is a situation like the others, whose scenario says what
+is refused and what stays unchanged; one that brings no new behaviour is out, with its reason. `forbidden_terms` may not appear in the business documents, whatever their case.
+
+## Security in a delivery
+
+A product may name its sensitive areas in its profile. An example, with invented values:
+
+```json
+"sensitive_areas": [
+  { "paths": ["src/auth/**", "db/policies/**"], "stake": "who may read and change what" },
+  { "paths": ["src/billing/**"], "stake": "what a customer pays" }
+]
+```
+
+When the diff of a `fix-issue` run touches one, a file moved out of it included, one subagent, `agent-delivery:security`, reads that diff after
+`/code-review` and before the agreement review, and looks for paths from something an attacker controls to a harm. What the change introduces is fixed
+in the run, then read once more, never twice. When the diff touches none, or the profile has no such key, `security-pass.sh` says so and no
+model is called. Codex is not called for it. It is no audit, and no penetration test: finding nothing proves nothing.
+
+Whoever finds it, a weakness that `main` holds, or that a change leaves open, is not published. It is written outside git, in
+`~/.local/state/agent-delivery/withheld/<owner>__<name>/` (`AGENT_WITHHELD_DIR` or `XDG_STATE_HOME` moves it), one file a point, and the maintainer reads it in
+the conversation. In public the run says only "A point of this run waits for the maintainer." `withheld.sh` checks each text before it is posted,
+and the run guards check commits, pushes and `gh` commands. **Delete the file once the weakness is fixed or refuted**: until then its title, quotes and
+line are refused in every run of that repository on the machine. A private repository is not concerned: GitHub is asked, and no answer means public.
+
+What the check does not do: recognise the same point in other words; read a quote in the lines that a push adds, which `main` may hold; see what a
+script of the product posts by itself, or a program other than `gh`; look at the output of the CI. A skill of the product that posts checks its text with
+`agent-delivery-withheld check <file>`: exit `15` is a refusal, `2` a text that could not be checked.
+
+The check takes about 3 seconds for 1 MB. After 25 seconds (`AGENT_WITHHELD_SECONDS`) it gives up and refuses, and says so: a text is then made
+shorter, and a push is left to the maintainer.
 
 ## Enable it in a product
 
@@ -228,7 +260,7 @@ One pull request in the product's repository.
 
 2. `.claude/agent-profile.json`, the product's profile, format `agent-profile/1`: the repository, the
    agent's and the maintainer's logins, the decisions index, the issues convention, the protected
-   paths, the verification rules and the run bounds; `business_process`, for `design-bp`, is optional. The header of
+   paths, the verification rules and the run bounds; `business_process`, for `design-bp`, and `sensitive_areas`, for the [security pass](#security-in-a-delivery), are optional. The header of
    [`profile.sh`](plugins/agent-delivery/skills/fix-issue/profile.sh) describes every key;
    `profile.sh check`, run in the product's work tree, names each key at fault. A run stops at
    step 1 when the profile is missing or invalid.
@@ -298,6 +330,7 @@ fixes the repository.
 | Nothing new. For `design-bp`, the agent's token also comments on an issue that existed before the split, with the permission it already uses to comment | 1.9.0 |
 | Nothing new, and `AGENTS.md` does not change: the reviewers learn the place and the quote of a blocking finding from the schema and from the plugin. A skill of the product that applies the "Agreement review" section starts both reviewers together with it | 1.10.0 |
 | Nothing new, and `AGENTS.md` does not change: the input of a targeted check says what that call is. The pull request template does not change either. A skill of the product that applies the "Agreement review" section keeps its decisions: `settle` is given at the plan review only. A reader of the run records may meet a call whose `step` is `plan-targeted` and whose `cycle` is `null` | 1.11.0 |
+| Nothing: `sensitive_areas` is optional, and without it no security pass runs. **An earlier version refuses a profile that has it**: add the key in the pull request that moves the pin to 1.12.0 or later, never before, and take it out in one that moves the pin back. A `SECURITY.md` that says how to report a weakness in private is advised. A skill of the product that posts by itself checks its text with `agent-delivery-withheld` | 1.12.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`

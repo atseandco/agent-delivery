@@ -4,13 +4,15 @@
 #
 #   run-guards.sh pre-tool-use     PreToolUse: refuses, with its reason,
 #       - a file edit in the work tree while a review runs (review locks, below) and, then, any
-#         Bash command but the declared stop, review.sh and a few read-only commands;
+#         Bash command but the declared stop, review.sh, withheld.sh and a few read-only commands;
 #       - a git push of a commit that does not contain origin/main, which the hook fetches itself
 #         just before deciding;
 #       - a bypass of Git hooks: --no-verify, git commit -n, a core.hooksPath override, an include
-#         of other configuration, a GIT_CONFIG_* variable, a change under .git/.
-#   run-guards.sh subagent-start   SubagentStart of agent-delivery:reviewer: takes its review lock
-#   run-guards.sh subagent-stop    SubagentStop of agent-delivery:reviewer: releases it
+#         of other configuration, a GIT_CONFIG_* variable, a change under .git/;
+#       - once a point is withheld for the repository (skills/fix-issue/withheld.sh, issue #13), a gh
+#         command that writes, a commit message or a push that says it, or that cannot be read.
+#   run-guards.sh subagent-start   SubagentStart of agent-delivery:reviewer or :security: takes its review lock
+#   run-guards.sh subagent-stop    SubagentStop of either: releases it
 #   run-guards.sh words            for tests: the words of tool_input.command as the guards read
 #                                  them, one JSON array per simple command, markers left out
 #   run-guards.sh session-start    SessionStart: on resume, releases the session's own reviewer
@@ -44,7 +46,9 @@ LOCKS="$ROOT/.claude/logs/runs/reviews"
 PLUGIN="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$(realpath "$0")")/.." && pwd)}"
 STOP_SCRIPT="$PLUGIN/skills/fix-issue/declare-stop.sh"
 REVIEW_SCRIPT="$PLUGIN/skills/fix-issue/review.sh"
+WITHHELD="$PLUGIN/skills/fix-issue/withheld.sh"
 REVIEWER="agent-delivery:reviewer"
+SECURITY="agent-delivery:security"   # the security pass: it reads the work tree, and takes a lock like the reviewer
 SEP=$'\x1e'   # separates simple commands in WORDS
 TGT=$'\x1f'   # marks a redirection's target in WORDS
 DAT=$'\x1c'   # marks a word that holds the text of a quoted here-document, below
@@ -54,6 +58,7 @@ deny() {
   jq -n --arg r "Run guard: $1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
   exit 0
 }
+is_reader() { case "$(field agent_type)" in "$REVIEWER"|"$SECURITY") return 0 ;; *) return 1 ;; esac; }
 safe_name() { [ -n "$1" ] && [[ "$1" != *[!A-Za-z0-9._-]* ]]; }
 
 command -v jq >/dev/null 2>&1 || fail "jq is required by the run guards; install it or stop the run"
@@ -479,10 +484,96 @@ guard_push() {
     || deny "push. The guard could not fetch main from origin to check $what against it: $(head -n 1 <<<"$out"). Nothing is pushed while origin/main cannot be read."
   local rc=0; git -C "$dir" merge-base --is-ancestor refs/remotes/origin/main "$commit" 2>/dev/null || rc=$?
   case "$rc" in
-    0) return 0 ;;
+    0) guard_withheld_push "$dir" "$commit" "$what"; return 0 ;;
     1) deny "push. $what does not contain origin/main ($(git -C "$dir" rev-parse --short refs/remotes/origin/main), fetched just now). Rebase the branch onto origin/main, run the verification again, then push; on a conflict, abort the rebase and stop for the maintainer (fix-issue step 9)." ;;
     *) push_undecided "\`git merge-base\` could not compare $what with origin/main" ;;
   esac
+}
+
+# ---------------------------------------------------------------------------------------------
+# Guard: nothing that is withheld is published (issue #13)
+# ---------------------------------------------------------------------------------------------
+WITHHELD_FILE="Write the text to a file in the scratch directory, then run the command alone with it (gh pr create --body-file <file>, gh api ... -F body=@<file>, git commit -F <file>)."
+withheld() { CLAUDE_CODE_SESSION_ID="$session" bash "$WITHHELD" "$@"; }
+withheld_verdict() { # <what> <withheld.sh arguments>...: refuses unless the script lets it pass
+  local what="$1" out rc=0; shift
+  out="$(cd "$ROOT" && withheld "$@" 2>&1)" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    15) deny "withheld. $what: ${out#withheld: }" ;;
+    *) deny "withheld. $what could not be checked against what is withheld ($out). Nothing is published until it can: say so to the maintainer." ;;
+  esac
+}
+guard_withheld_push() { # <directory> <commit> <what>
+  (cd "$ROOT" && withheld any) || return 0
+  local out rc=0
+  out="$(cd "$1" && withheld commits refs/remotes/origin/main "$2" 2>&1)" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    15) deny "withheld. The push of $3: ${out#withheld: } Rewrite the commit without it, then push." ;;
+    *) deny "withheld. The push of $3: ${out#withheld: } Nothing is pushed until it is checked: say so to the maintainer." ;;
+  esac
+}
+
+# Does the text hold a gh command that writes? For text this guard does not split.
+GH_WRITES='(^|[^[:alnum:]_.-])gh[[:space:]](.*[[:space:]])?(create|new|edit|comment|review|close|merge|upload|-X|--method|-f|-F|--field|--raw-field|--input)'
+FIELD_FILE='^(-F|--field=)?[]A-Za-z0-9_.[-]+=@(.+)$'
+gh_writes() { # SEG, a gh command: does it send anything?
+  local w
+  for w in "${SEG[@]}"; do
+    case "$w" in create|new|edit|comment|review|close|reopen|merge|upload|-X*|--method*|-f*|-F*|--field*|--raw-field*|--input*) return 0 ;; esac
+  done
+  return 1
+}
+guard_withheld() {
+  [[ "$CMD" =~ (^|[^[:alnum:]_-])(gh|git)([^[:alnum:]_-]|$) ]] || return 0
+  (cd "$ROOT" && withheld any) || return 0
+  local k i w prev file base own args text
+  if { [ "$RUNS_TEXT" -eq 1 ] || [ "$OPAQUE" -eq 1 ]; } && [[ "$CMD"$'\n'"$HEREDOCS" =~ $GH_WRITES ]]; then
+    deny "withheld. A point is withheld, and this gh command holds a substitution, a shell or a wrapper, so what it publishes cannot be read. $WITHHELD_FILE"
+  fi
+  own="$(jq -r '.repository // empty' "$BOUNDS" 2>/dev/null)"
+  for ((k = 0; k < NSEG; k++)); do
+    seg "$k"; parse_git; args=(check)
+    if [ "$GIT_AT" -ge 0 ]; then
+      case "$GIT_SUB" in commit|tag|merge|notes) SEG=("${GIT_ARGS[@]}") ;; *) continue ;; esac
+    elif [ "$PROG" = gh ]; then
+      gh_writes || continue
+      [[ " ${ENVS[*]}" != *" GH_REPO="* ]] || args=(check --public)
+    else continue; fi
+    text=""; prev=""
+    base="$(git_dir)"
+    for ((i = 0; i < ${#SEG[@]}; i++)); do
+      w="${SEG[i]}"; file=""
+      case "$prev" in
+        --body-file|--input|--file|--notes-file) file="$w" ;;
+        -F) if [ "$GIT_AT" -ge 0 ] || [[ "$w" != *=* ]]; then file="$w"; fi ;;
+      esac
+      case "$w" in
+        --body-file=*|--input=*|--file=*|--notes-file=*) file="${w#*=}" ;;
+        -F?*) if [[ "$w" != *=* ]]; then file="${w#-F}"; fi ;;
+        -R*|--repo|--repo=*) [ "$PROG" != gh ] || args=(check --public) ;;
+      esac
+      [ -n "$file" ] || [[ ! "$w" =~ $FIELD_FILE ]] || file="${BASH_REMATCH[2]}"
+      if [ "$PROG" = gh ] && [[ "$w" =~ repos/([^/{]+/[^/]+) ]] && [ "${BASH_REMATCH[1]}" != "$own" ]; then args=(check --public); fi
+      if [ -n "$file" ]; then
+        [ "$NSEG" -eq 1 ] || deny "withheld. A point is withheld, and \`$file\` may change before this command reads it. Run the command that publishes alone."
+        case "$file" in /*) ;; *) file="$base/$file" ;; esac
+        if [ "$file" != /dev/null ]; then
+          [ -f "$file" ] && [ -r "$file" ] || deny "withheld. A point is withheld, and the text at \`${file##*/}\` cannot be read before it is published. $WITHHELD_FILE"
+          text+="$(cat -- "$file")"$'\n'
+        fi
+      elif [[ "$w" != "$DAT"* ]] && [[ "$prev" != --jq && "$prev" != -q ]] && [[ "$w" =~ \$[A-Za-z_{] ]]; then
+        deny "withheld. A point is withheld, and this command publishes a variable, which cannot be read. $WITHHELD_FILE"
+      fi
+      text+="${w#"$DAT"}"$'\n'; prev="$w"
+    done
+    PUBLISHED="$(mktemp)" || deny "withheld. No temporary file: the text cannot be checked."
+    trap 'rm -f -- "$PUBLISHED"' EXIT
+    printf '%s%s\n' "$text" "$HEREDOCS" > "$PUBLISHED"
+    withheld_verdict "This text is not published" "${args[@]}" "$PUBLISHED"
+    rm -f -- "$PUBLISHED"
+  done
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -505,17 +596,17 @@ review_reason() {
 }
 
 # A Bash command allowed while a review runs: one simple command, no operator, that is the
-# declared stop, review.sh, or a read-only command.
+# declared stop, review.sh, withheld.sh, which writes outside the work tree, or a read-only command.
 review_bash_ok() {
   [[ "$CMD" != *[\;\&\|\`\<\>$'\n']* && "$CMD" != *'$('* ]] || return 1
   [ "$OPAQUE" -eq 0 ] && [ "$NSEG" -eq 1 ] || return 1
   seg 0
   local first="${SEG[0]}" w
   if [ "$first" = bash ] && [ "${#SEG[@]}" -gt 1 ]; then first="${SEG[1]}"
-    case "$first" in "$STOP_SCRIPT"|"$REVIEW_SCRIPT") return 0 ;; *) return 1 ;; esac
+    case "$first" in "$STOP_SCRIPT"|"$REVIEW_SCRIPT"|"$WITHHELD") return 0 ;; *) return 1 ;; esac
   fi
   case "$first" in
-    "$STOP_SCRIPT"|"$REVIEW_SCRIPT"|agent-delivery-review) return 0 ;;
+    "$STOP_SCRIPT"|"$REVIEW_SCRIPT"|"$WITHHELD"|agent-delivery-review|agent-delivery-withheld) return 0 ;;
     cat|head|tail|wc|ls|grep|sleep|pwd|date) return 0 ;;
     git)
       case "${SEG[1]:-}" in
@@ -533,13 +624,13 @@ case "${1:-}" in
     if [ "$(field source)" = resume ]; then rm -f -- "$LOCKS/agent.$session."*; fi
     exit 0 ;;
   subagent-start)
-    [ "$(field agent_type)" = "$REVIEWER" ] || exit 0
+    is_reader || exit 0
     lock="$(agent_lock "$(field agent_id)")" || exit 2
     mkdir -p "$LOCKS" || fail "cannot create $LOCKS"
     : > "$lock" || fail "cannot write $lock"
     exit 0 ;;
   subagent-stop)
-    [ "$(field agent_type)" = "$REVIEWER" ] || exit 0
+    is_reader || exit 0
     lock="$(agent_lock "$(field agent_id)")" || exit 2
     rm -f -- "$lock"
     exit 0 ;;
@@ -558,7 +649,7 @@ esac
 
 tool="$(field tool_name)"
 # The reviewer's own tool calls are its sign of life.
-if [ "$(field agent_type)" = "$REVIEWER" ]; then
+if is_reader; then
   lock="$(agent_lock "$(field agent_id)")" || exit 2
   [ -f "$lock" ] && touch -- "$lock"
 fi
@@ -603,10 +694,10 @@ if [ "$IS_EDIT" -eq 1 ] || [ "$tool" = Bash ]; then
   elif [ -n "$LIVE" ]; then
     if [ "$IS_EDIT" -eq 1 ] && { [ -z "$EDIT_PATH" ] || in_tree "$EDIT_PATH"; }; then deny "$(review_reason)"; fi
     if [ "$tool" = Bash ] && ! review_bash_ok; then
-      deny "$(review_reason) Meanwhile only the declared stop, review.sh and read-only commands run (git status, diff, log, show; cat, head, tail, grep, ls, wc, sleep), alone, with no shell operator."
+      deny "$(review_reason) Meanwhile only the declared stop, review.sh, withheld.sh and read-only commands run (git status, diff, log, show; cat, head, tail, grep, ls, wc, sleep), alone, with no shell operator."
     fi
   fi
 fi
 
-[ "$tool" = Bash ] && guard_push
+[ "$tool" = Bash ] && guard_push && guard_withheld
 exit 0

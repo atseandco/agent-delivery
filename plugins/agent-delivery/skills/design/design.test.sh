@@ -10,6 +10,7 @@ set -u
 HERE="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
 S="$HERE/design.sh"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+export AGENT_WITHHELD_DIR="$W/withheld"
 export TMPDIR="$W/tmp"; mkdir -p "$TMPDIR"   # Codex's copies too: review.test.sh counts those in /tmp
 pass=0; fail=0
 expect() { if [ "$2" = "$3" ]; then echo "PASS $1 (exit $3)"; pass=$((pass+1)); else echo "FAIL $1 (expected $2, got $3)"; fail=$((fail+1)); [ -f "$W/log" ] && tail -3 "$W/log" | sed 's/^/    /'; fi; }
@@ -307,6 +308,9 @@ ok "structural: signed, the first verdict's check kept" 'head -1 "$W/s/record.md
 ok "structural: the last version's sha256" 'grep -qF "$(sha256sum "$W/s/proposal-2.json" | cut -d" " -f1)" "$W/s/record.md"'
 # the record is posted as two comments, measured before either is posted
 cp -r "$W/s" "$W/p1"; cp -r "$W/s" "$W/p2"; cp -r "$W/s" "$W/p3"; noposts
+mkdir -p "$AGENT_WITHHELD_DIR/o__r"; echo '{"id": "W1", "session": "", "titles": ["check of D1 and more"], "quotes": ["V1 (D1): check of D1"], "places": [], "words": []}' > "$AGENT_WITHHELD_DIR/o__r/W1.json"
+D post "$W/s"; expect "a withheld point is not posted" 15 $?
+ok "neither comment is" '[ "$(posts)" = 0 ]'; rm -r "$AGENT_WITHHELD_DIR"
 D post "$W/s"; expect "post on the issue" 0 $?
 ok "two comments on its issue" '[ "$(posts)" = 2 ] && grep -qF "issues/7/comments" "$W/gh-args"'
 ok "their first lines" '[ "$(head -1 "$W/posted-1")" = "Design record: signed" ] && [ "$(head -1 "$W/posted-2")" = "Design record details" ]'

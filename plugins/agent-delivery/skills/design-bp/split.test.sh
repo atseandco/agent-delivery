@@ -212,6 +212,9 @@ bad_issue "an issue to open, without what was searched" '.issues[0].searched = "
 bad_issue "an issue to open, without saying that none carries it" 'del(.issues[0].not_carried)' "process 2: it does not say why no open issue carries it"
 bad_issue "an issue for the process that this one keeps" '.issues += [.issues[0] | .process = 1]' "process 1"
 cp "$W/recorded.json" "$GH_STUB"; issue_ '.issues[0].labels += ["kind:none"]'; db '.refuse = ["POST issues/7/sub_issues"]'
+mkdir -p "$AGENT_WITHHELD_DIR/o__r"; jq '{id: "W1", session: "", titles: ["a title of ten letters"], quotes: [], places: [], words: []} + {titles: [.issues[0].title + "\n" + (.issues[0].body | split("\n")[0])]}' "$W/issues.json" > "$AGENT_WITHHELD_DIR/o__r/W1.json"
+cp "$GH_STUB" "$W/before.json"; B issues 7 "$W/i" "$W/issues.json"; expect "an issue that says a withheld point is not opened" 15 $?
+ok "nothing is" 'cmp -s "$GH_STUB" "$W/before.json"'; rm -r "$AGENT_WITHHELD_DIR"
 B issues 7 "$W/i" "$W/issues.json"; expect "a refused label and a refused link do not end the run" 0 $?
 ok "both named" 'says "refused: label \"kind:none\"" && says "refused: parent #7"'
 NEW="$(jq -r '[.issues[].number] | max' "$GH_STUB")"

@@ -36,7 +36,10 @@
 # Its first line alone identifies it; every stop except "attempts",
 # "reviewer-unavailable" and "setup" counts as an attempt, and "main-moved" only beyond
 # main_moved_free_stops_per_issue (attempts.sh).
-# Exit 0 posted, 2 usage error or the post failed.
+# Exit 0 posted, 2 usage error or the post failed, 3 a secret-shaped value or 9 a path of the repository in
+# the text (review.sh scan, as in run-plan.sh): nothing is posted, and the same stop is declared again without
+# the value, or with the repository root replaced by "."; 15 the text holds a point that is withheld
+# (withheld.sh, issue #13): the same stop, declared again without it, is posted.
 
 set -euo pipefail
 
@@ -66,6 +69,11 @@ if [ "$reason" = reviewer-unavailable ]; then
   LINE="- To go on: ${go}" awk '/^- Stopped at: / { print ENVIRON["LINE"] } { print }' "$body" > "$body.new" && mv "$body.new" "$body"
 fi
 
+HERE="$(dirname "$(realpath "$0")")"
+rc=0; bash "$HERE/review.sh" scan "$body" || rc=$?
+[ "$rc" -eq 0 ] || { echo "declare-stop: not posted (review.sh scan exit $rc). Declare the same stop again without the value; for a path (9), with the repository root replaced by ." >&2; exit "$rc"; }
+bash "$HERE/withheld.sh" check "$body" || rc=$?
+[ "$rc" -eq 0 ] || { echo "declare-stop: not posted (withheld.sh check exit $rc). Declare it again without the point" >&2; exit "$rc"; }
 url="$(gh api "repos/{owner}/{repo}/issues/$issue/comments" -F "body=@$body" --jq '.html_url')" \
   || die "could not post the stop on issue #$issue"
 echo "declared: $url"

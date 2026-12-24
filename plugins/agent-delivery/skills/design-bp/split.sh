@@ -497,6 +497,7 @@ cmd_issues() { # <issue> <dir> <issues.json>
   while IFS= read -r k; do
     jq -r --argjson k "$k" '.issues[] | select(.process == $k) | .title, "", .body' "$3" > "$D/issue-$k.scan"
     bash "$REVIEW" scan "$D/issue-$k.scan" > /dev/null || { e=$?; echo "bp: the issue of process $k is not opened, and nothing is" >&2; exit "$e"; }
+    unwithheld "$D/issue-$k.scan"
   done < <(jq -r '.issues[] | select(.issue == null) | .process' "$3")
   repo_labels="$(list "repos/$REPOSITORY/labels?per_page=100" | jq -c 'map(.name)')" || exit $?
 
@@ -569,6 +570,7 @@ cmd_issues() { # <issue> <dir> <issues.json>
       | if test("^\\| [0-9]+ \\| .* \\| to open \\|$") then (capture("^\\| (?<k>[0-9]+) ").k | tonumber) as $k | sub("to open \\|$"; "#\($d.processes[$k - 1].issue) |") else . end)
     | join("\n") | sub("\n+$"; "") | ., "", (if $notes == "" then empty else "## Issues", "", ($notes | split("\n")[] | "- \(.)"), "" end), ($d | hidden)' > "$D/split-record.md"
   bash "$REVIEW" scan "$D/split-record.md" > /dev/null || exit $?
+  unwithheld "$D/split-record.md"
   gh api -X PATCH "repos/$REPOSITORY/issues/comments/$(v .split.id)" -F "body=@$D/split-record.md" > /dev/null \
     || die 2 "the issues are opened, and the record could not name them. Run the same command again: it uses them"
   echo "bp: the record names every issue, $(v .split.url)"
