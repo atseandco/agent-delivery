@@ -61,11 +61,15 @@ ok "approval missing, nothing technical left" 'has "^approval: missing" && ! has
 say maint "Split: two processes" 40; ok "unless he asks for a split there" '[ -z "$(state 40)" ] && has "^mode: explore"'
 db '.comments["40"] = []'
 
+sed -i 's/^applies: \[\]/issue: 40\napplies: []/' "$P/$F3/process.md"; G commit -qam two; G push -q origin main
+ok "two processes name the issue: none is chosen, and it says so" '[ "$(state 40)" != write ] && has "^mode: explore" && has "^contract: .*BP-001, BP-003"'
+G reset -q --hard "$MAIN0"; G push -qf origin main
+
 # ---- 2. the request -------------------------------------------------------------------------------------
 settled() { jq -n '[{id: "T1", by: "choice", how: "computed when it is read", why_ordinary: "one place, easy to undo"}, {id: "T2", by: "open", how: "no process erases anything yet"}]'; }
 req() { # [<jq filter>]
   jq -n --argjson s "$(settled)" --arg k "$K" '{branch: "docs/bp-003-contract", paths: [$k], raised: [], settled: $s, design: null, questions: []}' | jq "${1:-.}" > "$W/req.json"; B contract 7 "$W/m" "$W/req.json"; }
-kq='{title: "who reads it", situation: "an invitation holds a phone number", question: "who may read it?", options: [{option: "the owner", consequence: "c1"}, {option: "everyone", consequence: "c2"}], recommended: "a", reason: "r", kind: "security", no_source: "docs/domain says nothing"}'
+kq='{title: "who reads it", situation: "an invitation holds a phone number", question: "who may read it?", options: [{option: "the owner.", consequence: "c1"}, {option: "everyone", consequence: "c2"}], recommended: "a", reason: "r", kind: "security", no_source: "docs/domain says nothing"}'
 start 1; state > /dev/null
 no() { req "$2"; expect "refused: $1" 5 $?; ok "  named" 'grep -qF -- "'"$3"'" "$W/log"'; }
 no "a technical question lost" '.settled |= .[:1]' "T2"
@@ -88,7 +92,7 @@ no "the branch of the documents" '.branch = "docs/bp-003-invite"' "docs/bp-003-i
 no "main as the branch" '.branch = "main"' "branch"
 req; expect "a request that asks nothing" 0 $?
 R="$W/m/contract-request-1.md"
-ok "it says that nothing is asked, and how each question is settled" 'head -1 "$R" | grep -qE "^BP contract: 0 questions asked, 2 technical questions" && grep -qi "nothing is asked" "$R" && grep -qF "one place, easy to undo" "$R" && grep -qF "no process erases anything yet" "$R"'
+ok "it says that nothing is asked, and how each question is settled" 'head -1 "$R" | grep -qE "^BP contract: 0 questions asked, 2 technical questions" && grep -qi "nothing is asked" "$R" && grep -qF "one place, easy to undo" "$R" && grep -qF "no process erases anything yet" "$R" && ! grep -qF "Paths: yes" "$R"'
 sed -i '1s/0/1/' "$R"; B post 7 "$W/m" contract; expect "changed since it was rendered" 5 $?
 req; B post 7 "$W/m" contract; expect "posted" 0 $?
 ok "resumed after it: to write, on its branch, without another word of his" '[ "$(state)" = write ] && has "^request: https" && has "^approval: https" && has "^branch: docs/bp-003-contract, not on origin"'
@@ -113,6 +117,10 @@ B post 7 "$W/m" contract; ok "waiting again, its question numbered after the oth
 ok "the branch stays the first one's" 'has "^branch: docs/bp-003-contract,"'
 say maint "Q3 a"; state > /dev/null; req ".settled = [] | .questions = [$kq | .opened_by = \"Q3\"]"; expect "never a third" 12 $?
 export AGENT_PROFILE="$W/profile.json"
+
+# files alone to approve: no word of a question
+start ""; state > /dev/null; req; expect "a request that only asks to approve" 0 $?
+ok "it says so once, and speaks of no question to answer" '[ "$(grep -cF "Paths: yes" "$R")" = 1 ] && ! grep -qF "A question that you leave out" "$R"'
 
 # without a decision file: the request names the process
 start 1; db '.comments["7"] = []'; state > /dev/null

@@ -62,7 +62,7 @@
 # then says where the software contract stands, as contract.sh's header explains.
 #
 # Bounds: a split, three calls to each model, plus one repeat of a refused output for each call; explore, two calls, plus one repeat of a refused output for each; write, two review cycles;
-# revise, one; a cycle, one call to each reviewer, plus one repeat of a refused output for each (review.sh repeat). Two series of at most eight questions each.
+# revise, one; the contract has the same two cycles, or one, and one design of six calls at most; a cycle, one call to each reviewer, plus one repeat of a refused output for each (review.sh repeat). Two series of at most eight questions each.
 #
 # <dir> is outside the repository and belongs to one run: nothing in it is a state that the next run
 # needs. issues.json: {issues: [{process: <n>, title, body, labels: [...], type: null|text, parent:
@@ -267,7 +267,7 @@ cmd_mode() { # <issue> <dir>
      else "pull request: \(.pull.url), closed without merge: read why before writing again" end),
     (.requests[] | "request: \(.url): \(.body | one)"),
     empty'
-  if [ "$(v .mode)" = done ]; then contract_lines; fi
+  contract_lines
 }
 in_mode() { # <mode>...: the mode the last look gave
   local m; m="$(v .mode)"

@@ -97,7 +97,11 @@ in_state() { # <state>...: of the contract
   [ -n "$s" ] || die 12 "no contract is due: the mode is $(v .mode), and no process whose two documents are validated on main is known for this issue"
   case " $* " in *" $s "*) ;; *) die 12 "the contract is \"$s\", and this runs in: $*" ;; esac
 }
-contract_lines() { # what `mode` prints of it
+contract_lines() { # what `mode` prints of it, or why it cannot tell which process the issue is about
+  if [ "$(v .contract)" = null ]; then
+    v 'if (.processes | length) > 1 then "contract: \(.processes | join(", ")) name this issue in their headers: for the contract of one of them, the request says which (bp)" else empty end'
+    return
+  fi
   v 'def one: gsub("[[:space:]]+"; " "); .work as $w | .contract
     | "contract: \(.state)",
       "contract of: \(.id), \(.path), \(if .state == "validated" then "validated on main" elif .on_main then "on main: change it, never write it anew" else "new" end)",
@@ -231,10 +235,11 @@ cmd_contract() { # <issue> <dir> <request.json>
       (if $n == 0 then "The two documents of \($bp) are validated. This is what its software contract, `\($file)`, is written on." else "Second and last request for the contract of \($bp)." end),
       (if ($q | length) + ($ask | length) == 0 then "Nothing is asked of you here: the next thing to read is the pull request." else empty end), "",
       (if ($q | length) + ($ask | length) > 0 then "## How to answer", "",
-        "In one comment: `\([$q[0:2][] | "\(.id) a"] + (if ($ask | length) > 0 and ($q | length) == 0 then ["Paths: yes"] else [] end) | join(", "))`\(if ($q | length) > 0 then ", or `\($q[0].id): ` and your own words" else "" end).\(if ($ask | length) > 0 then " To approve the files below, a line `Paths: yes`." else "" end) A question that you leave out stays open, and nothing is written before it is answered.", "" else empty end),
+        (if ($q | length) == 0 then "To approve the files below, one comment with the line `Paths: yes`. Nothing is written before it." else
+        "In one comment: `\([$q[0:2][] | "\(.id) a"] | join(", "))`, or `\($q[0].id): ` and your own words.\(if ($ask | length) > 0 then " To approve the files below, a line `Paths: yes`." else "" end) A question that you leave out stays open, and nothing is written before it is answered." end), "" else empty end),
       (if ($q | length) > 0 then "## Questions", "",
         ($q[] | "**\(.id)** \(.title | one)", "", "\(.situation | one) \(.question | one)", "",
-          (.options | to_entries[] | "- \(.key | letter). \(.value.option | one): \(.value.consequence | one)"), "",
+          (.options | to_entries[] | "- \(.key | letter). \(.value.option | one | rtrimstr(".")): \(.value.consequence | one)"), "",
           "Recommended: \(.recommended). \(.reason | one)", "",
           "Why it is yours: \(.kind | gsub("_"; " ")). Looked for in: \(.no_source | one)\(if .opened_by then " Opened by: \(.opened_by)." else "" end)\(if (.from // [] | length) > 0 then " (\(.from | join(", ")))" else "" end)", "") else empty end),
       "## Files", "",
