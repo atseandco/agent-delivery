@@ -19,7 +19,7 @@ In `plugins/agent-delivery/`:
 
 | Path | Content |
 | --- | --- |
-| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths (`protected-paths.sh`), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`; an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). `security-pass.sh`, with `security-output.schema.json`, bounds the security pass, and `withheld.sh`, with `withheld.jq`, keeps a weakness out of public texts: see [Security in a delivery](#security-in-a-delivery). `run-report.sh`, with `run-report.jq`, measures how runs follow the skill: see [Measure how runs follow the skill](#measure-how-runs-follow-the-skill). `diff-focus.sh`, with the texts of `topics/`, lists the quality rules that a diff touches and picks what its reviewers look at: see [The quality rules a diff touches](#the-quality-rules-a-diff-touches). `issue-areas.sh`, with `issue-areas.jq`, reads where an issue is expected to work, and names the pairs that overlap: see [The code areas of an issue](#the-code-areas-of-an-issue). |
+| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths, and check that the maintainer has approved them (`protected-paths.sh`, with `protected-paths.jq`: see [What opens a protected path](#what-opens-a-protected-path)), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`; an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). `security-pass.sh`, with `security-output.schema.json`, bounds the security pass, and `withheld.sh`, with `withheld.jq`, keeps a weakness out of public texts: see [Security in a delivery](#security-in-a-delivery). `run-report.sh`, with `run-report.jq`, measures how runs follow the skill: see [Measure how runs follow the skill](#measure-how-runs-follow-the-skill). `diff-focus.sh`, with the texts of `topics/`, lists the quality rules that a diff touches and picks what its reviewers look at: see [The quality rules a diff touches](#the-quality-rules-a-diff-touches). `issue-areas.sh`, with `issue-areas.jq`, reads where an issue is expected to work, and names the pairs that overlap: see [The code areas of an issue](#the-code-areas-of-an-issue). |
 | `skills/design/` | The skill `/agent-delivery:design <issue or brief file> [local\|structural]`: Claude and Codex design one decision together, before any plan. See [Design a decision](#design-a-decision). Its script, `design.sh`, builds what each designer is given, refuses what they may not answer, computes the version they sign, the outcome of each choice and the record; its three `*.schema.json` are the forms of an answer, a proposal and a verdict. |
 | `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process, then to its software contract. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `split.sh`, with `split.jq` and the three `split*.schema.json`, holds the split of a feature by two models, its record and its issues; `check.sh` checks the documents and their trace without a model; `contract.sh` holds the states and the request of the software contract, `check-contract.sh` checks it, `software-contract.md` gives its steps, and `check-common.sh` is what both checks share; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
@@ -108,6 +108,43 @@ where GitHub refuses, the run says so in one line. Commit statuses are not read.
 A stop `reviewer-unavailable` leaves the change uncommitted in the work tree. Its comment says what to repair, and until when
 the same session can go on from the refused call: `minutes_per_run` after that session started.
 
+## What opens a protected path
+
+A `fix-issue` run changes a path of the profile's `protected_paths` only once the maintainer has approved it on the issue. `protected-paths.sh
+approved` checks it, without a model: on the files of the plan before its review, on the work tree before the reviews of the diff, and on the
+branch before the push. A path that is not open stops the run with reason `decision`, before any reviewer is called, and the run gives the comment to post.
+Once it is posted, ask the same session to go on, until its duration bound, or start a new run, which begins from the posted plan. That stop
+counts as an attempt.
+
+Two texts open a path, both from the login `logins.maintainer` alone:
+
+- a comment on the issue whose first line begins with `Approved`, `Approval` or `Maintainer approval`;
+- the text under `## Scope` of an issue whose author is that login, up to the next heading of that level, its two forecast lines left out.
+
+Each opens the paths that it names in backticks, complete from the root:
+
+| Written | Opens |
+| --- | --- |
+| `` `docs/orders/process.md` `` | that file |
+| `` `docs/orders/` `` or `` `docs/orders/**` `` | all that the directory holds |
+| `` `docs/decisions/012-<slug>.md` `` | a file whose name is not known yet: a `<placeholder>` stands for characters of one name, never for a `/` |
+| `` `process.md` `` | a file of the root, and no other |
+
+Anything else is taken as it is written: `*` is no pattern, and `**` or `/` alone opens nothing. A quoted line, a code block and a hidden comment open nothing either.
+An example, ready to copy:
+
+```
+Approved (ADR-ORG-009 §4). This issue may change these protected paths:
+- `docs/orders/process.md`
+- `docs/decisions/012-<slug>.md`
+```
+
+An agent whose token can write may edit a text of the maintainer. GitHub's GraphQL API
+[says who edited an issue or a comment last](https://docs.github.com/en/graphql/reference/issues): one last edited by anyone else opens nothing, and the
+check names it. Post a new comment then. What the check cannot see: an earlier edit that the maintainer's own later one covers, and what the words around a path
+say. "Approved, except" followed by a path opens that path, and an approval of one section opens the whole file for the check; the reviewers judge the rest.
+`design-bp` keeps its own approval, `Paths: yes`.
+
 ## See a run while it runs
 
 In a `fix-issue` run, the status line begins with the issue, the step, its review cycle when there is one, the minutes since that step
@@ -125,14 +162,14 @@ subagent's calls move nothing. A step that nothing shows is not guessed: the lin
 | Step | Shown as | What shows it |
 | --- | --- | --- |
 | 1 | read | `/fix-issue` was typed |
-| 2 | plan | `run-plan.sh`, `design-checks.sh`, `review.sh` on a plan, whose files give the cycle; `plan-targeted` for a targeted check |
+| 2 | plan | `run-plan.sh`, `design-checks.sh`, `protected-paths.sh` on the files of the plan, `review.sh` on a plan, whose files give the cycle; `plan-targeted` for a targeted check |
 | 3 | branch | `git switch` or `git checkout` to a branch other than `main` |
 | 4 | change | the first edit in the work tree on that branch, or a work tree that a command has left changed |
 | 5 | tests | nothing: writing a test and writing the change are the same event, so the line stays at step 4 |
 | 6 | verify | `profile.sh verify`, `verified-diff.sh record` |
-| 7 | review | `/code-review`, `security-pass.sh`, `review.sh` on a diff, whose files give the cycle |
+| 7 | review | `protected-paths.sh` on the work tree, `/code-review`, `security-pass.sh`, `review.sh` on a diff, whose files give the cycle |
 | 8 | commit | `git commit` |
-| 9 | push | `git push`, `git rebase`, `protected-paths.sh`, `gh pr create` |
+| 9 | push | `git push`, `git rebase`, `protected-paths.sh` on the branch, `gh pr create` |
 | 10 | checks | `pr-checks.sh`; `stopped (<reason>)` once `declare-stop.sh` has posted a stop |
 
 `LOOP` warns the maintainer, and nobody else: it refuses no call and stops no run. It says what repeats and how many times, and goes away when the
@@ -522,6 +559,7 @@ fixes the repository.
 | Nothing: `shared_resources` is optional, and issues without the two lines are worked on as before. **An earlier version refuses a profile that has the key**: add it in the pull request that moves the pin to 1.14.0 or later, never before, and take it out in one that moves the pin back. The product's own skill writes the lines: see [The code areas of an issue](#the-code-areas-of-an-issue) | 1.14.0 |
 | Nothing. In the status line, `"refreshInterval": 30` is advised: see [Enable it in a product](#enable-it-in-a-product). The run record has two more keys, `steps` and `alerts`: a product that documents its format may add them | 1.15.0 |
 | Nothing: `review_topics` is optional. Without it, the suppressions and the deleted tests are still listed, no file is one of rules, and no topic is picked. **An earlier version refuses a profile that has it**: add the key in the pull request that moves the pin to 1.16.0 or later, never before, and take it out in one that moves the pin back. `AGENTS.md` and the template do not change | 1.16.0 |
+| Nothing in the repository, and no new permission of the App: the check reads the issue and its comments through GraphQL. **Approvals are now read by a script**: a comment that approves a protected path begins with `Approved`, `Approval` or `Maintainer approval`, and names each path in backticks, complete from the root. An approval in other words, or a file named without its directory, no longer opens anything: see [What opens a protected path](#what-opens-a-protected-path) | 1.17.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`

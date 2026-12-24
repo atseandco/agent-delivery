@@ -74,6 +74,18 @@ run "$F/declare-stop.sh 289 review - - \"x\"" $'Exit code 3\nnot posted'; step "
 run "$F/declare-stop.sh 289 reviewer-unavailable - - \"step 7; git push later\"" "declared: https://example.invalid/1"; step "a declared stop, with its reason" "10 stopped (reviewer-unavailable)"
 run "$F/review.sh codex $S/diff-c2-codex.in $S/diff-c2-codex.json $S/diff-c2-codex"; step "a run that goes on after its stop" "7 review c2"
 
+# 1b. The check of the protected paths (issue #35): each form belongs to its own step, and a run stopped on it goes on
+fresh; PP="$F/protected-paths.sh approved 289"; DECLARED="declared: https://example.invalid/1"
+run "$PP --file $S/plan-files.txt" "not open: infra/a.tf"; step "the check on the plan's files: step 2" "2 plan"
+run "$F/declare-stop.sh 289 decision - - \"step 2\"" "$DECLARED"; step "  its stop" "10 stopped (decision)"
+run "$PP --file $S/plan-files.txt" "open: infra/a.tf u"; step "  the same session goes on from the check" "2 plan"
+run "git switch -c feat/w"; step "  then to the branch, without a review of the plan" "3 branch"
+run "$PP --work-tree"; step "the check on the work tree: step 7" "7 review"
+run "$PP --file $S/plan-files.txt"; step "  the plan's files checked again there are no step back" "7 review"
+run "$F/declare-stop.sh 289 decision - - \"step 7\"" "$DECLARED"; run "$PP --work-tree"; step "  after its stop, step 7 again" "7 review"
+run "$PP --base origin/main"; step "the check on the branch: step 9" "9 push"
+run "$F/declare-stop.sh 289 decision - - \"step 9\"" "$DECLARED"; run "$PP --base origin/main"; step "  after its stop, step 9 again" "9 push"
+
 # 2. What is no step
 fresh; git -C "$P" switch -q feat/x
 run "$F/run-plan.sh latest 289"

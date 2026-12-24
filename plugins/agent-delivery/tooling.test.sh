@@ -147,9 +147,13 @@ ok "SKILL.md: the maintainer reads the points in the conversation" 'secret | gre
 ok "SKILL.md: steps 2, 9 and 10, and a declared stop, follow it" '(for s in "2 3" "9 10" "10 11"; do section $s | sed "/^## Bounds/,\$d" | grep -qF "What is never published" || exit 1; done) && sed -n "/^## Bounds/,/^## Guards/p" "$FS" | grep -qF "What is never published"'
 ok "design-bp and design: follow it too" 'grep -qF "What is never published" "$BS" && grep -qF "What is never published" "$DS"'
 ok "design-bp: a misuse says what is refused and what stays unchanged, or is out with its reason" 'part "## 4" "## 5" | flat | grep -F "what is refused" | grep -F "what stays unchanged" | grep -qF "is out"'
-# Every script of the plugin that posts checks its text first. A new one is added here, with its check
-posts="$(cd "$PLUG" && git ls-files -co --exclude-standard . | grep -E '\.sh$' | grep -v -E '(\.test|gh-stub|run-guards)\.sh$' | while IFS= read -r f; do grep -lE '^[^#]*gh api .*(-F|-f|-X) ' "$f"; done | sort | paste -sd' ' -)"
+# Every script of the plugin that posts checks its text first. A new one is added here, with its check. A GraphQL call that
+# only reads takes the same options as a post: it counts as one when its script holds a mutation
+posting() { local l; l="$(grep -E '^[^#]*gh api .*(-F|-f|-X) ' "$1")" || return 1; grep -qv 'gh api graphql ' <<<"$l" || grep -qw mutation "$1"; }
+posts="$(cd "$PLUG" && git ls-files -co --exclude-standard . | grep -E '\.sh$' | grep -v -E '(\.test|gh-stub|run-guards)\.sh$' | while IFS= read -r f; do if posting "$f"; then echo "$f"; fi; done | sort | paste -sd' ' -)"
 ok "the scripts that post are those known" '[ "$posts" = "hooks/run-record.sh skills/design-bp/bp.sh skills/design-bp/split.sh skills/design/design.sh skills/fix-issue/declare-stop.sh skills/fix-issue/run-plan.sh" ]'
+M="$(mktemp)"; echo 'gh api graphql -f query="mutation { x }"' > "$M"
+ok "  a mutation is a post, a query is not" 'posting "$M" && ! posting "$PLUG/skills/fix-issue/protected-paths.sh"'; rm -f "$M"
 ok "each checks what is withheld" '(for f in $posts; do grep -qE "withheld.sh\" check|WITHHELD\" check|unwithheld \"" "$PLUG/$f" || exit 1; done)'
 ok "README: 1.12.0, the profile's key and its example" 'grep -qF "| 1.12.0 |" "$ROOT/README.md" && grep -qF "\"sensitive_areas\"" "$ROOT/README.md" && grep -qF "agent-delivery-withheld" "$ROOT/README.md"'
 
@@ -183,11 +187,21 @@ ok "SKILL.md: it stops nothing, and is run again for the second cycle" 'section 
 ok "SKILL.md: both inputs get the same text, in step 7 only" 'cycle | grep -F "in step 7, the content of \`<dir>/diff-focus.md\`" | grep -F "the same in both inputs" | grep -qF "nothing when it is empty"'
 ok "SKILL.md: the maintainer sees it under what to weigh" 'section 9 10 | flat | grep -qE "To weigh before merging.*\`pull request:\` line that \`diff-focus.sh\` printed"'
 ok "SKILL.md: step 10 reports what each reviewer said of each entry" 'section 10 11 | flat | grep -qF "each entry of the quality rules"'
+
+# The protected paths that the maintainer has approved (issue #35)
+PC='protected-paths.sh approved \$ARGUMENTS'
+ok "SKILL.md: step 2 checks the plan's files before its review, a change of one sentence included" 'section 2 3 | flat | grep -E "one sentence.{0,200}these files" | grep -qE "$PC --file <dir>/plan-files.txt.*Then run the agreement review"'
+ok "SKILL.md: a path that is not open: the plan is posted, the stop declared, no reviewer called" 'section 2 3 | flat | grep -E "Exit .13.*run-plan.sh post \\\$ARGUMENTS stop.*declare-stop.sh \\\$ARGUMENTS decision" | grep -F "Call no reviewer" | grep -qF "the comment to post"'
+ok "SKILL.md: the stop says how to go on" 'section 2 3 | flat | grep -F "the same session" | grep -F "a new run" | grep -qF "duration bound"'
+ok "SKILL.md: step 7 checks the work tree before any model" 'section 7 8 | flat | grep -qE "$PC --work-tree.*run the built-in ./code-review.*security-pass.sh prepare.*diff-focus.sh"'
+ok "SKILL.md: step 9 checks the branch after the rebase and before the push" 'section 9 10 | flat | grep -qE "git rebase --abort.*$PC --base origin/main.*Push the branch alone"'
+ok "README: 1.17.0, what opens a protected path" 'grep -qF "| 1.17.0 |" "$ROOT/README.md" && grep -qF "## What opens a protected path" "$ROOT/README.md"'
+ok "SKILL.md: the first line of the pull request takes its words from the check" 'section 9 10 | flat | grep -F "Opened by #\$ARGUMENTS, <how>" | grep -qF "\`how:\` line"'
 ok "reviewer: knows the added text" 'flat < "$PLUG/agents/reviewer.md" | grep -qF "the quality rules that the diff touches"'
 ok "design-bp and design: nothing of it" '! grep -rqE "diff-focus|review_topics|topics/" "$PLUG/skills/design-bp" "$PLUG/skills/design"'
 ok "topics: no name of a product, and what blocks is not redefined" '! grep -rniE "saas|btp|supabase|postgres|\.net|next\.js|react" "$PLUG/skills/fix-issue/topics" && ! grep -nE "P0|P1|blocking" "$PLUG"/skills/fix-issue/topics/{silent-failures,tests,database,accessibility}.md'
 ok "README: 1.16.0, the key and its example" 'grep -qF "| 1.16.0 |" "$ROOT/README.md" && grep -qF "\"review_topics\"" "$ROOT/README.md" && grep -qF "diff-focus.sh" "$ROOT/README.md"'
-ok "plugin.json: 1.16.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.16.0 ]'
+ok "plugin.json: 1.17.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.17.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

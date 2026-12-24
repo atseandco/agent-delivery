@@ -2,13 +2,16 @@
 
 def form: "written \"- Code areas (forecast): `path`, `glob/**`, `path` (new)\" and \"- Shared resources (forecast): name, name\", each on one line, or \"none\"";
 
+# Does this line begin as one of the two does, well written or not? The match, or null (protected-paths.jq reads it too)
+def forecast: [match("^[ \t]*([-*+][ \t]+)?[*_]*(code areas?|shared resources?)[*_ ]*([(]forecast[)])?[*_ ]*:"; "i")] | first;
+
 # The lines that begin as one of the two does, well written or not, outside code blocks: [{key, text, section}]
 def stated:
   reduce (split("\n")[] | rtrimstr("\r")) as $l ({code: false, section: "", out: []};
     if $l | startswith("```") then .code |= not
     elif .code then .
     elif $l | test("^## ") then .section = ($l | sub("^## +"; "") | sub("[ \t]+$"; ""))
-    else ($l | [match("^[ \t]*([-*+][ \t]+)?[*_]*(code areas?|shared resources?)[*_ ]*([(]forecast[)])?[*_ ]*:"; "i")] | first) as $m
+    else ($l | forecast) as $m
       | if $m == null then . else .section as $s
           | .out += [{key: ($m.captures[1].string | if test("^code"; "i") then "areas" else "resources" end), text: $l, section: $s}] end
     end) | .out;
