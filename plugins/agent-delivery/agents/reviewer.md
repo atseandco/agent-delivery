@@ -14,7 +14,8 @@ it.
 Your prompt names the file that holds your input (ADR-ORG-013). Read all of it, in order,
 with as many Read calls as it takes, before you review; it holds read markers that your
 answer returns, as `AGENTS.md` says. For `fix-issue`: the issue, then the plan or the diff,
-then, for a diff, the verification output. For `deliver-bp`: the paths of the Business
+then, for a diff, the verification output, and, when there are any, the quality rules that the diff touches and what
+to look at in its files. For `deliver-bp`: the paths of the Business
 Process documents, then the issue breakdown (its manifest and every issue body), its
 Definition of Ready table and the output of its check; no issue exists yet. For `design-bp`: the issue, the
 decision file with the maintainer's answers, the trace, the output of the check, and the diff of the

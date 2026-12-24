@@ -125,6 +125,8 @@ Otherwise - the approach is uncertain, the change spans several files, or the co
 unfamiliar - write a short plan in the conversation, never in a repository file: the
 files to touch, the order of work, the tests, and the decisions in the decisions index
 (`${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh get decisions_index`) that bear on the change.
+A change that needs to loosen a quality rule (a severity lowered, a warning ignored, a test skipped or deleted)
+says so in the plan, with why the code cannot avoid it, so that this step judges it first.
 
 Then run the agreement review (below) on the plan, against the issue and the decisions
 index. The plan reaches the reviewers through a scratch file outside the repository.
@@ -245,7 +247,18 @@ ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/security-pass.sh prepare <dir>
 `security-pass.test.sh` tests the script.
 
 Against the issue: mark every new file with `git add -N <file>`, so that `git diff main`
-contains it. Then run the agreement review (below) on `git diff main` with the latest
+contains it. Then list the quality rules that the diff touches, and the topics that its files call for:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/diff-focus.sh <dir>
+```
+
+It calls no model, refuses nothing and stops nothing. It writes `<dir>/diff-focus.md`, which both reviewers get (One
+cycle, item 1). Run it again on the revised diff before the inputs of the second cycle are built. An exit code other than
+`0`: go on without it, and say in the conversation and under "To weigh before merging" that the quality rules were not listed, with the
+error. `diff-focus.test.sh` tests the script.
+
+Then run the agreement review (below) on `git diff main` with the latest
 output of step 6, the repository root replaced by `.` (One cycle, item 1), focused on
 the issue's "Done when": every item addressed, each change in behaviour covered by a
 test, nothing changed outside the issue's scope, and each verification obligation of step
@@ -316,7 +329,9 @@ tick once they have read the full diff; "Closing" ends with `Closes #$ARGUMENTS`
 - the findings left unresolved and the trade-offs accepted;
 - the impact: who or what behaves differently once it is merged;
 - how to go back, when reverting the commit is not enough (data, a published version, a setting);
-- what only the maintainer can do or observe.
+- what only the maintainer can do or observe;
+- the `pull request:` line that `diff-focus.sh` printed at its last run, when it printed one, without that prefix, ended by what the
+  reviewers judged, in a few words.
 
 It repeats none of the lines on disagreements at the top of the body. Leave out a point that has nothing to say, and write `Nothing.` when none has. Details stay in
 "Verification". When the product's template has no `## To weigh before merging`, write it all the
@@ -366,6 +381,7 @@ never published, below):
   and the `decide` line of each cycle;
 - when step 2 settled a point: each targeted check and its answer, and what `review.sh settle` printed;
 - the verification obligations of step 2, and the evidence step 7 found for each;
+- each entry of the quality rules that `diff-focus.sh` listed, with what each reviewer said of it, and the topics it picked;
 - the `Run plan:` comment step 2 started from, if any, and the one it posted;
 - whether the security pass ran, how many times, with its model, tokens and seconds, and each weakness that the change
   introduced and that the run fixed;
@@ -541,7 +557,8 @@ A cycle is one evaluation by each reviewer. A step has at most two cycles.
    printf '%s\n' "${out//"$root"/.}"
    ```
 
-   then, in step 7, the verification obligations of step 2, each under its identifier
+   then, in step 7, the content of `<dir>/diff-focus.md`, as the script wrote it and the same in both inputs, or nothing when it is
+   empty; then, in step 7, the verification obligations of step 2, each under its identifier
    (`O1`, `O2` ...: `<dir>/obligations.json`), with its criterion: all of them in the first
    cycle; in the second, only those that reviewer did not resolve in the first, as this
    command lists them (`invalid` in place of an output that `check` refused twice):
