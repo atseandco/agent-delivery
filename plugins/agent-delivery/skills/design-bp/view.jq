@@ -25,6 +25,13 @@
 # the issues whose split was said, here, to hold the process that this issue carries (issue #26), the last
 # one first: a comment of a trusted login, on an issue that existed before the split.
 #
+# "contract" is what was posted for the software contract (issue #19), once the documents are validated: the
+# requests, each with its questions, numbered after those of the decision file; the technical questions, T1, T2
+# ..., those listed under "Left to the contract" first, then those that a request raised; the last word on the
+# paths, which covers the paths named before it, by the decision file, contract.md included when it names it, or
+# by a request; the last report that the contract cannot be written, with the comment that settles it; the
+# last design record posted after the decision file, with the outcome of each of its choices; the last trace.
+#
 # "words" are what the maintainer wrote on the issue after the first decision file, one entry for each
 # comment, a quoted line replaced by U+0001 so that nothing reads across it: a source, word for word.
 # "open" is the last question left once both series were used, and the first comment that settles it:
@@ -120,7 +127,7 @@ def own: "^[[:space:]:=.)–—-]*" as $start | "[[:space:].,;!]*" as $stop
         else {text: $text} end end;
 
 [to_entries[] | {i: .key, id: .value.id, url: .value.html_url, login: (.value.user.login // ""), body: (.value.body // "")}
-  | .ours = (.body | lines[0] | test("^BP (decisions|split|open|trace|revision|origin): "))] as $c
+  | .ours = (.body | lines[0] | test("^(?:BP (?:decisions|split|open|trace|revision|origin|contract|contract trace|blocked): |Design record(?:: | details$))"))] as $c
 | [$c[] | select(.ours and (.login == $agent or .login == $maintainer))] as $posts
 | [$c[] | select(.login == $maintainer and (.ours | not))] as $said
 | def posted($kind): [$posts[] | select(.body | startswith("BP \($kind): ")) | . + {data: (.body | data)}];
@@ -157,4 +164,25 @@ def own: "^[[:space:]:=.)–—-]*" as $start | "[[:space:].,;!]*" as $stop
           yes: ($a.rest | lines[0] | gsub("^[[:space:]:=]+|[[:space:].!]+$"; "") | ascii_downcase | IN("yes", "ok", "oui", "approved")),
           paths: [$series[] | select(.i < $a.i) | .data.paths[]] | unique} end),
     trace: (if ($traces | length) == 0 then null else $traces[-1] | {url, files: .data.files} end)
+  }
+| posted("contract") as $asks | posted("blocked") as $blocks
+| ([$asks[] | .url as $u | .i as $i | .data.questions[] | . + {url: $u, i: $i}]) as $asked
+| .answers += ([$asked[] | {key: .id, value: answer(.id; .options; .i)} | select(.value != null)] | from_entries)
+| .contract = {
+    named: ([$series[] | .data.contract // empty] | last),
+    requests: [$asks[] | {url, body, data}],
+    questions: $asked,
+    technical: ([$series[] | .body | lines | . as $l | (index("## Left to the contract")) as $at | select($at != null)
+        | $l[$at + 1:] | .[:(map(startswith("## ") or startswith("<!-- ")) | index(true)) // length] | .[] | select(startswith("- ")) | .[2:]]
+      + [$asks[].data.raised[]] | to_entries | map({id: "T\(.key + 1)", text: .value})),
+    settled: ([$asks[].data.settled[]] | reduce .[] as $s ([]; map(select(.id != $s.id)) + [$s])),
+    approval: (([$spoken[] | select(.key == "Paths" and .i > ($series[0].i // $asks[0].i // infinite))] | last) as $a
+      | if $a == null then null else {url: $a.url,
+          yes: ($a.rest | lines[0] | gsub("^[[:space:]:=]+|[[:space:].!]+$"; "") | ascii_downcase | IN("yes", "ok", "oui", "approved")),
+          paths: ([$series[] | select(.i < $a.i) | .data.paths[], (.data.contract // empty)] + [$asks[] | select(.i < $a.i) | .data.paths[]] | unique)} end),
+    blocked: (if ($blocks | length) == 0 then null else $blocks[-1] as $b
+      | {url: $b.url, body: $b.body, documents: $b.data.documents, settled: ([$said[] | select(.i > $b.i and (.body | words | settles))][0].url // null)} end),
+    design: ([$posts[] | select((.body | startswith("Design record: ")) and .i > ($series[-1].i // -1))] | last // null
+      | if . == null then . else {url, body, choices: [.body | lines[] | capture("^### (?<id>D[0-9]+)[.] (?<title>.*): (?<outcome>signed|open|maintainer(?: [(][a-z_]+[)])?)$")]} end),
+    trace: (posted("contract trace") | last // null | if . == null then . else {url, files: .data.files} end)
   }
