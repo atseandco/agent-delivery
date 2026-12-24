@@ -12,8 +12,10 @@ repository where agent sessions run.
 - `bin/gh`: runs `gh` with a fresh token at each call.
 - `claude-agent.sh`: launches a session in an agent workspace with that workspace's identity, from
   the stable copy, reading the workspaces table; `workspaces.example` is that table's format.
-- `github-app-token.test.sh` and `claude-agent.test.sh`: their tests, against a fake Doppler, a fake
-  GitHub and a fake `claude`.
+- `claude-agent-update.sh`: brings every clone of a product, and the stable copy, to the version that the
+  product pins; `workspaces.sh` reads the table for it and for the launcher.
+- `github-app-token.test.sh`, `claude-agent.test.sh` and `claude-agent-update.test.sh`: their tests,
+  against a fake Doppler, a fake GitHub and a fake `claude`.
 
 In the commands below:
 
@@ -45,7 +47,8 @@ git clone https://github.com/<owner>/<this repository>.git <agent-delivery> \
   && git -C <agent-delivery> status
 ```
 
-`status` shows `HEAD detached at <SHA>` and nothing to commit. To move it later:
+`status` shows `HEAD detached at <SHA>` and nothing to commit. Later,
+[`claude-agent-update.sh`](#update-the-clones-of-a-product) moves it with the clones of a product. By hand:
 `git -C <agent-delivery> fetch origin && git -C <agent-delivery> checkout -q --detach <SHA of a commit of origin/main>`;
 never a tracked branch, never a change by hand. The launcher refuses to start while the copy has a
 local change (`git status --porcelain` not empty) or is one of the table's workspaces. After moving
@@ -111,6 +114,42 @@ never runs then.
 
 Snapshots written before: `doppler run clean --all --dry-run` lists them, `doppler run clean --all`
 deletes them, then `ls -A ~/.doppler/fallback` prints nothing.
+
+## Update the clones of a product
+
+Once the pull request that moves the product's pin is merged, from the stable copy:
+
+```bash
+<agent-delivery>/plugins/agent-delivery/identity/claude-agent-update.sh <name>   # a name of the table, without a number
+```
+
+The commit is the marketplace's `ref` in `.claude/settings.json` on the product's `main` on GitHub: it is
+never typed. For each clone that the table finds, the command stops at the first of these that fails, and
+goes on to the next clone:
+
+1. the clone is on `main`;
+2. no Claude Code session is open in it: no process of Claude Code has its working directory there, and
+   `claude agents --json` lists none. It cannot tell a session of another user, container or computer, nor
+   one started in another directory that works in the clone;
+3. its work tree is clean. One case is repaired: `.claude/settings.json` is the only file changed, not
+   staged, and it says the same as the committed file but for the marketplace's `ref`, which is what
+   `claude plugin marketplace add` leaves when it is run before the merge. The difference is shown, then the
+   file restored. Any other change is left alone, and named;
+4. `git pull --ff-only`, then `claude plugin marketplace add` with that commit and `claude plugin update`;
+5. the commit installed for the clone is that one, and the work tree is still clean.
+
+When every clone is OK, the stable copy moves to the same commit, forward or back, if it is a commit of
+its origin's `main`. With a local change or a commit of its own, it stays, and the command says so. A commit
+older than 1.18.0 does not hold this command: it is said when the copy moves there.
+
+Exit 0: the clones and the stable copy are all up to date; 1: one of them is not; 2: bad usage. Running it
+again is safe: what is up to date is left as it is. It also names each other product of the table whose
+`main` pins another commit, since they share one marketplace record.
+
+It reads no secret and needs no login. git runs with `GIT_TERMINAL_PROMPT=0` and without `GH_TOKEN` or
+`GITHUB_TOKEN`: a private product is read through the credential helper that `setup` recorded in its clone,
+and one whose identity is `doppler-run` stops at the reading of its `main`, unless git's own
+configuration on the computer opens it.
 
 ## Rotate or revoke
 

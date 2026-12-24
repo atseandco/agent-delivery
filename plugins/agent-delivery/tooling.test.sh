@@ -201,7 +201,7 @@ ok "reviewer: knows the added text" 'flat < "$PLUG/agents/reviewer.md" | grep -q
 ok "design-bp and design: nothing of it" '! grep -rqE "diff-focus|review_topics|topics/" "$PLUG/skills/design-bp" "$PLUG/skills/design"'
 ok "topics: no name of a product, and what blocks is not redefined" '! grep -rniE "saas|btp|supabase|postgres|\.net|next\.js|react" "$PLUG/skills/fix-issue/topics" && ! grep -nE "P0|P1|blocking" "$PLUG"/skills/fix-issue/topics/{silent-failures,tests,database,accessibility}.md'
 ok "README: 1.16.0, the key and its example" 'grep -qF "| 1.16.0 |" "$ROOT/README.md" && grep -qF "\"review_topics\"" "$ROOT/README.md" && grep -qF "diff-focus.sh" "$ROOT/README.md"'
-ok "plugin.json: 1.17.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.17.0 ]'
+ok "plugin.json: 1.18.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.18.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

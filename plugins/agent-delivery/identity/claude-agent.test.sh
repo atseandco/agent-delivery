@@ -22,7 +22,7 @@ unset CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS   # claude must get it from the la
 # fails when asked to) and a fake gh, committed, so that its status is clean.
 S="$W/home/workspace/tools/agent-delivery"; SID="$S/plugins/agent-delivery/identity"
 mkdir -p "$SID/bin"; git init -q -b main "$S"
-cp "$LAUNCHER_SRC" "$SID/claude-agent.sh" 2> /dev/null
+cp "$LAUNCHER_SRC" "$ID_DIR/workspaces.sh" "$SID/" 2> /dev/null
 cat > "$SID/github-app-token.sh" <<EOF
 #!/usr/bin/env bash
 echo "\$1 \$(git rev-parse --show-toplevel)" >> "$W/helper.calls"

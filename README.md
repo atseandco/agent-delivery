@@ -28,7 +28,7 @@ In `plugins/agent-delivery/`:
 | `hooks/` | `run-bounds.sh` stops a run that exceeds its duration, and refuses every tool call while the profile's bounds cannot be read, except the declared stop `setup`; `run-guards.sh` refuses an edit of the work tree while a reviewer runs, a push of a commit that does not contain a freshly fetched `origin/main`, a bypass of Git hooks, and a commit, a push or a `gh` command that publishes a withheld point (its header says what each guard recognises; a [PreToolUse](https://code.claude.com/docs/en/hooks) hook with `"onFailure": "block"`, which needs Claude Code 2.1.295 or later); `run-watch.sh`, with `run-watch.jq`, observes the step of a run and its loops, which the status line shows: see [See a run while it runs](#see-a-run-while-it-runs); `run-record.sh` prints that line, and publishes a record of each run on its issue. It is published at session end (`run-record.sh session-end`) only in a session launched by `identity/claude-agent.sh`, which raises Claude Code's 1.5-second SessionEnd budget to the hook's `timeout`: a plugin hook's `timeout` does not raise it ([SessionEnd](https://code.claude.com/docs/en/hooks-reference#sessionend)). In any other session, it is published at the next session start in the workspace (`run-record.sh session-start`). |
 | `templates/` | `pull_request_template.md`, the reference pull request template: see [What a product must hold](#what-a-product-must-hold). |
 | `bin/` | The commands a product's own skills call: see [Commands on the Bash tool's PATH](#commands-on-the-bash-tools-path). |
-| `identity/` | The GitHub App identity of an agent workspace, for git and `gh`, and `claude-agent.sh`, the launcher of agent sessions, run from a stable copy of this repository: see [its README](plugins/agent-delivery/identity/README.md). |
+| `identity/` | The GitHub App identity of an agent workspace, for git and `gh`, `claude-agent.sh`, the launcher of agent sessions, and `claude-agent-update.sh`, which brings the clones of a product to the version it pins; both run from a stable copy of this repository: see [its README](plugins/agent-delivery/identity/README.md). |
 
 The scripts need `bash`, `git`, `gh` and `jq`; the agreement review and both designs also need `pnpm` and the Codex
 CLI, and the identity needs `curl`, `openssl`, `flock` and the Doppler CLI.
@@ -560,6 +560,7 @@ fixes the repository.
 | Nothing. In the status line, `"refreshInterval": 30` is advised: see [Enable it in a product](#enable-it-in-a-product). The run record has two more keys, `steps` and `alerts`: a product that documents its format may add them | 1.15.0 |
 | Nothing: `review_topics` is optional. Without it, the suppressions and the deleted tests are still listed, no file is one of rules, and no topic is picked. **An earlier version refuses a profile that has it**: add the key in the pull request that moves the pin to 1.16.0 or later, never before, and take it out in one that moves the pin back. `AGENTS.md` and the template do not change | 1.16.0 |
 | Nothing in the repository, and no new permission of the App: the check reads the issue and its comments through GraphQL. **Approvals are now read by a script**: a comment that approves a protected path begins with `Approved`, `Approval` or `Maintainer approval`, and names each path in backticks, complete from the root. An approval in other words, or a file named without its directory, no longer opens anything: see [What opens a protected path](#what-opens-a-protected-path) | 1.17.0 |
+| Nothing. The clones are updated by `identity/claude-agent-update.sh`: see [Update it in a product](#update-it-in-a-product) | 1.18.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`
@@ -591,15 +592,31 @@ what is missing (the reference template when the product has none), and [check t
 version](#check-a-product-against-a-version). Do it before opening the pull request.
 
 A pull request in the product changes `ref` to a later commit of `main` and, in the status line's
-command, `<version>` to the `version` of `plugin.json` at that commit. Once it is merged, in each
-clone, with the SHA its `.claude/settings.json` now holds:
+command, `<version>` to the `version` of `plugin.json` at that commit. Once it is merged, the
+maintainer runs one command, from the stable copy of this repository, with the product's name in the
+[workspaces table](plugins/agent-delivery/identity/README.md#the-workspaces-table):
+
+```bash
+<agent-delivery>/plugins/agent-delivery/identity/claude-agent-update.sh <name>
+```
+
+It reads the commit on the product's `main` on GitHub, brings each clone of the product to it, then the
+stable copy, and prints one line for each: `OK` with the commit and the version, or `STOP` with the
+reason and what to do. It exits 0 only when all are up to date. Before the merge it finds the former pin,
+and has nothing to do. [Its README](plugins/agent-delivery/identity/README.md#update-the-clones-of-a-product)
+says what it checks.
+
+Behind it are two commands of Claude Code, which can be typed in one clone, on an up-to-date `main`, with
+the SHA its `.claude/settings.json` now holds:
 
 ```bash
 claude plugin marketplace add "atseandco/agent-delivery#<SHA>" --scope project
 claude plugin update agent-delivery@atseandco-agents --scope project
 ```
 
-The first command fetches the marketplace at that commit and leaves `settings.json` as it is; without
+The first command fetches the marketplace at that commit and leaves `settings.json` as it is, when the
+file already holds that SHA. Before the pin is merged and pulled, it rewrites the file: the new `ref`, and
+`enabledPlugins` moved (Claude Code 2.1.358). Without
 it, the second reported "already at the latest version" on the former commit (Claude Code 2.1.353).
 `gitCommitSha` in `~/.claude/plugins/installed_plugins.json` is the commit installed. Start a new
 session to load it.

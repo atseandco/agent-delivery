@@ -58,6 +58,9 @@ jobs:
           - name: Session launcher
             run: bash plugins/agent-delivery/identity/claude-agent.test.sh
 
+          - name: Update of a product's clones
+            run: bash plugins/agent-delivery/identity/claude-agent-update.test.sh
+
           - name: Security pass
             run: bash plugins/agent-delivery/skills/fix-issue/security-pass.test.sh
 

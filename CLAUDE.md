@@ -49,6 +49,7 @@ bash plugins/agent-delivery/hooks/run-record.test.sh
 bash plugins/agent-delivery/hooks/run-watch.test.sh
 bash plugins/agent-delivery/identity/github-app-token.test.sh
 bash plugins/agent-delivery/identity/claude-agent.test.sh
+bash plugins/agent-delivery/identity/claude-agent-update.test.sh
 bash plugins/agent-delivery/skills/design/design.test.sh          # needs pnpm and the npm registry
 bash plugins/agent-delivery/skills/design-bp/bp.test.sh          # needs pnpm and the npm registry
 bash plugins/agent-delivery/skills/design-bp/split.test.sh       # needs pnpm and the npm registry
