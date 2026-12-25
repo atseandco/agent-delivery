@@ -93,9 +93,6 @@ jobs:
           - name: Level of a call to Codex
             run: bash plugins/agent-delivery/skills/fix-issue/codex-level.test.sh
 
-          - name: Input of the second cycle of the diff review
-            run: bash plugins/agent-delivery/skills/fix-issue/second-input.test.sh
-
           - name: Software contract of a Business Process
             run: bash plugins/agent-delivery/skills/design-bp/contract.test.sh
 
@@ -137,6 +134,11 @@ jobs:
 
           - name: Schema check's own tests
             run: bash ci/check-review-schema.test.sh
+
+      # Alone: it runs its own parts side by side, and beside the group above it kept Withheld points, which
+      # checks how long a scan takes, from ending in time.
+      - name: Input of the second cycle of the diff review
+        run: bash plugins/agent-delivery/skills/fix-issue/second-input.test.sh
 
       - name: Output schemas against the strict-mode rules
         run: bash ci/check-review-schema.sh
