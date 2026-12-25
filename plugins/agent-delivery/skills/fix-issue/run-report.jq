@@ -145,6 +145,15 @@ def by_level:
            second_cycles: ([ $r[] | . as $one | select(any($calls[]; .run == $one.run and .step == $one.step and .cycle == 2)) ] | length)}}) | from_entries),
      calls_without_level: ([ $calls[] | select(.level == null) ] | length)};
 
+# What the second cycles of the diff were given (issue #43): every call counts, and the findings are those of the last output of a cycle
+def by_input:
+  [ .[] | .run_id as $id | .calls[]? | of("diff") | select(.cycle == 2) | . + {run: $id} ] as $calls
+  | ([ $calls[] | select(.exit == 0) ] | group_by([.run, .step]) | map(last)) as $last
+  | {second_cycle_inputs: (["correction", "whole"] | map(. as $i | [ $calls[] | select(.input == $i) ] as $c
+       | {key: $i, value: {calls: ($c | length), tokens: ($c | map(.tokens) | measured),
+           blocking_findings: ([ $last[] | select(.input == $i) | .blocking // 0 ] | add // 0)}}) | from_entries),
+     second_cycles_without_input: ([ $calls[] | select(.input == null) ] | length)};
+
 def report:
   . as $f | runs as $runs
   | ({calls: null, plans: [], stops: []} | RULES) as $names
@@ -158,7 +167,7 @@ def report:
        cycles: ({plan: "plan", diff: "diff"} | map_values(. as $s | [ $runs[] | cycles($s) | length | select(. > 0) ] | tally)),
        minutes: ($runs | map(.duration_seconds // null | if . == null then null else . / 60 end) | measured),
        codex_tokens: ($runs | map(select((.calls // []) != []) | .codex.total_tokens) | measured),
-       estimated_usd: ($runs | map(select(.claude_cost.status == "estimated") | .claude_cost.estimated_usd) | measured)} + ($runs | by_level)),
+       estimated_usd: ($runs | map(select(.claude_cost.status == "estimated") | .claude_cost.estimated_usd) | measured)} + ($runs | by_level) + ($runs | by_input)),
      rules: [ $names | to_entries[] | .key as $n | .value | {id, section, rule} + (
        [ $judged[] | .run + {answer: .answers[$n].run} ] | {
          followed: (map(select(.answer == "yes")) | length),
@@ -182,7 +191,9 @@ def page:
     "median Codex tokens: \(.codex_tokens | value(""))",
     "median estimated cost: \(.estimated_usd | value(" USD"))",
     (.levels | to_entries[] | "level \(.key): " + (.value | "\(.calls) calls, \(.tokens.total) tokens (over \(.tokens.of)), \(.seconds.total) seconds (over \(.seconds.of)), \(.blocking_findings) blocking findings; \(.second_cycles) of its \(.reviews) reviews needed a second cycle")),
-    "calls without a level: \(.calls_without_level), made before 1.20.0"),
+    "calls without a level: \(.calls_without_level), made before 1.20.0",
+    (.second_cycle_inputs | to_entries[] | "second cycles of the diff given the \(.key): " + (.value | "\(.calls) calls, median \(.tokens.median // "unknown") tokens (over \(.tokens.of)), \(.blocking_findings) blocking findings")),
+    "second cycles of the diff that do not say what they were given: \(.second_cycles_without_input), made before 1.21.0"),
   "comments of other logins left out: \(.ignored)",
   "",
   "The rules are those of this version: a run made with an earlier version is judged by them too, and may have followed its own.",

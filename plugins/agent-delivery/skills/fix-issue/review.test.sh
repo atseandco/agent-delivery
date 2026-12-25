@@ -293,7 +293,7 @@ wt="$W/wt"
 if git -C "$REPO" worktree add -q --detach "$wt" HEAD >/dev/null 2>&1; then
   made_worktree=1
   wr="$wt/plugins/agent-delivery/skills/fix-issue"; mkdir -p "$wr"
-  cp "$R" "$HERE"/codex-level*.{sh,json} "$HERE/review-output.schema.json" "$wr/"; rm -f "$W/args"
+  cp "$R" "$HERE"/codex-level*.{sh,json} "$HERE/second-input.sh" "$HERE/review-output.schema.json" "$wr/"; rm -f "$W/args"
   # without AGENT_PROFILE, the bounds are read at the work tree's root
   wtcodex() { (cd "$wt" && env -u AGENT_PROFILE -u CLAUDE_PROJECT_DIR PATH="$W/bin:$PATH" bash "$wr/review.sh" codex "$W/clean.in" "$W/wt-out.json" "$W/wtp"); }
   wtcodex >"$W/24a.log" 2>&1; expect "codex without a profile in the work tree" 2 $?
@@ -400,7 +400,7 @@ bash "$R" scan "$W/both.in" >"$W/33.log" 2>&1; expect "scan secret and root" 3 $
 wt="$W/wt"   # the path the EXIT trap removes; test 24 removed its own worktree
 if git -C "$REPO" worktree add -q --detach "$wt" HEAD >/dev/null 2>&1; then
   made_worktree=1
-  wr="$wt/plugins/agent-delivery/skills/fix-issue"; mkdir -p "$wr"; cp "$R" "$HERE"/codex-level*.{sh,json} "$wr/"
+  wr="$wt/plugins/agent-delivery/skills/fix-issue"; mkdir -p "$wr"; cp "$R" "$HERE"/codex-level*.{sh,json} "$HERE/second-input.sh" "$wr/"
   printf 'at %s/apps\n' "$REPO" > "$W/main-from-wt.in"; printf 'at %s/apps\n' "$wt" > "$W/wt-own.in"
   (cd "$wt" && bash "$wr/review.sh" scan "$W/main-from-wt.in") >"$W/34.log" 2>&1; expect "scan main checkout from a linked worktree" 9 $?
   (cd "$wt" && bash "$wr/review.sh" scan "$W/wt-own.in") >"$W/34b.log" 2>&1; expect "scan linked worktree's own root" 9 $?

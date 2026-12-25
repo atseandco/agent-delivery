@@ -77,7 +77,7 @@ level() { # <name> <level> <first path that decided, or none>
   ok "$1: $2" "given $m $e && [ \"\$(grep -c '^codex: level ' '$W/log')\" = 1 ] && grep -qE '^codex: level $2, $m at $e; rule: .+; decided by: $3\$' '$W/log'"; }
 
 # ---- each line of the table --------------------------------------------------------------------------------------------
-second() { call "$1-c2-codex"; }
+second() { input "$1-c2-codex"; case "$1" in diff*) jq -n --arg s "$(sha256sum < "$D/$1-c2-codex.in" | cut -c1-64)" '{input: "whole", rule: "r", sha256: $s}' > "$D/$1-c2-codex.input.json" ;; esac; send "$1-c2-codex"; }
 touching() { back; for f in "$@"; do echo more >> "$P/$f"; done; }
 profile() { back; jq "$1" "$P/.claude/agent-profile.json" > "$W/p.json"; export AGENT_PROFILE="$W/p.json"; }
 if part table; then

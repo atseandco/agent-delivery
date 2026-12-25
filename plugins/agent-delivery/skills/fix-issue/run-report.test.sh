@@ -125,7 +125,6 @@ is "a level: its calls, tokens and seconds, every call; its findings, a refused 
 is "  a targeted check is a call and no review; a second cycle counts for the level that made the first" '{"calls":4,"tokens":{"total":71,"of":4},"seconds":{"total":9,"of":4},"blocking_findings":3,"reviews":1,"second_cycles":1}' "$(lv routine)"
 is "  a level that made second cycles only" '{"calls":1,"tokens":{"total":30,"of":1},"seconds":{"total":3,"of":1},"blocking_findings":0,"reviews":0,"second_cycles":0}' "$(lv careful)"
 is "  the calls of the records without a level are counted apart" "$(jq '[.comments[].body | select(startswith("Run record:")) | (try (capture("```json\n(?<j>[\\s\\S]*?)\n```").j | fromjson) catch {}) | .codex.calls[]? | select(.level == null)] | length' "$W/t.json")" "$(jq '.period.calls_without_level' "$W/r.json")"
-
 # ---- the same file, the same report; one form for a person ----------------------------------------------------------------
 "$R" report "$W/t.json" > "$W/a.txt"; sleep 1; (cd / && TZ=Asia/Tokyo LC_ALL=C "$R" report "$W/t.json") > "$W/b.txt"
 ok "the same file gives the same report, byte for byte" '[ -s "$W/a.txt" ] && cmp -s "$W/a.txt" "$W/b.txt"'
@@ -138,6 +137,17 @@ jq '.comments = [] | .pulls = []' "$W/t.json" > "$W/none.json"; "$R" report "$W/
 echo '{"schema":"other"}' > "$W/bad.json"; "$R" report "$W/bad.json" > /dev/null 2>&1; is "another file: exit 2" 2 $?
 "$R" report "$W/absent.json" > /dev/null 2>&1; is "no file: exit 2" 2 $?
 "$R" fetch --since yesterday --out "$W/x" > /dev/null 2>&1; is "a date in another form: exit 2" 2 $?
+
+# ---- what the second cycles of the diff were given (issue #43), in traces of their own --------------------------------------
+: > "$W/notes"; : > "$W/pulls"
+run 1 '.codex.calls += [{step: "diff", cycle: 2, exit: 5, tokens: 10, input: "correction", blocking: 7}, {step: "diff", cycle: 2, exit: 0, tokens: 30, input: "correction", blocking: 1}]'   # refused, then its repeat
+run 2 '.codex.calls += [{step: "plan", cycle: 2, exit: 0, tokens: 9999}, {step: "diff", cycle: 2, exit: 0, tokens: 50, input: "correction", blocking: 0}]'
+run 3 '.codex.calls += [{step: "diff", cycle: 2, exit: 6, tokens: null, input: "whole", blocking: null}, {step: "diff", cycle: 2, exit: 0, tokens: 700, input: "whole", blocking: 2}]'
+run 4 '.codex.calls += [{step: "diff", cycle: 2, exit: 0, tokens: 800, level: "routine", blocking: 1}]'                  # a former record
+traces > "$W/s.json"; "$R" report --json "$W/s.json" > "$W/s.out"; is "second cycles: exit 0" 0 $?; "$R" report "$W/s.json" > "$W/s.txt"
+is "the second cycles of the diff, by input: calls, median tokens, findings of the accepted outputs" '{"correction":{"calls":3,"tokens":{"median":30,"of":3},"blocking_findings":1},"whole":{"calls":2,"tokens":{"median":700,"of":1},"blocking_findings":2}}' "$(jq -c '.period.second_cycle_inputs' "$W/s.out")"
+is "  one of a former record is counted apart" 1 "$(jq '.period.second_cycles_without_input' "$W/s.out")"
+ok "  for a person, one line each" 'grep -qxF "second cycles of the diff given the correction: 3 calls, median 30 tokens (over 3), 1 blocking findings" "$W/s.txt" && grep -qxF "second cycles of the diff given the whole: 2 calls, median 700 tokens (over 1), 2 blocking findings" "$W/s.txt" && grep -qE "^second cycles of the diff that do not say what they were given: 1" "$W/s.txt"'
 
 # ---- fetch ----------------------------------------------------------------------------------------------------------------
 P="$W/product"; git init -q "$P"; mkdir -p "$P/.claude" "$W/bin" "$W/gh"

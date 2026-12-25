@@ -21,7 +21,8 @@
 #
 # --json: { schema: "run-report/1", repository, since, until, fetched_at,
 #   period: { runs, unreadable, outcomes, stop_reasons, cycles: {<step>: {<cycles>: runs}}, minutes, codex_tokens, estimated_usd: {median, of},
-#     levels: {critical, careful, routine: {calls, tokens: {total, of}, seconds: {total, of}, blocking_findings, reviews, second_cycles}}, calls_without_level },
+#     levels: {critical, careful, routine: {calls, tokens: {total, of}, seconds: {total, of}, blocking_findings, reviews, second_cycles}}, calls_without_level,
+#     second_cycle_inputs: {correction, whole: {calls, tokens: {median, of}, blocking_findings}}, second_cycles_without_input },
 #   rules: [ {id, section, rule, followed, not: [{issue, run_id, why}], not_measured: [{issue, run_id}], not_concerned} ],
 #   not_measurable: [ {section, rule, needed} ], ignored }
 #
