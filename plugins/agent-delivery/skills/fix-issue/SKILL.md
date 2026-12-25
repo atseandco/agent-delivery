@@ -430,7 +430,8 @@ never published, below):
   per cycle, and, when its quote was not found or proves nothing, what its `evidence:` line says;
 - each output that was refused and asked for once more: the reviewer, the cycle, the check's error, and
   what the repeat gave;
-- for each second-reviewer run, a repeat included, the Codex version, the model, the reasoning effort, the `tokens used` and the
+- for each second-reviewer run, a repeat included, the Codex version, the `codex: level` line, the model and the reasoning effort that Codex
+  printed, a difference with the model asked, the `tokens used` and the
   authentication it used, the copy (`copy:` lines), the permission profile and the
   denied paths (`permissions:` line), and the `workdir:` and `sandbox:` lines Codex
   printed, as `review.sh codex` printed them;
@@ -712,26 +713,29 @@ A cycle is one evaluation by each reviewer. A step has at most two cycles.
    repository and the scratch directory, and refuses (`2`) when that copy would hold a
    `.codex/` entry; records the authentication; guards the working tree around the run;
    runs `codex exec --ephemeral --ignore-user-config --skip-git-repo-check -C <copy>`
-   at the reasoning effort the script sets, never a default,
+   with the model and the reasoning effort of the level that the script finds, never a default,
    with a permission profile passed through `-c` (extends `:read-only`, denies every
    path that reaches the repository root, every other worktree of the repository and
    the common git directory, found from `/proc/self/mountinfo`, selected with
    `default_permissions`) and no `--sandbox`, which would drop the profile;
    `--output-schema <copy>/.fix-issue-review-output.schema.json
    -o <output> - < <input>` (the plugin's schema, copied into the copy); removes the copy; and checks the output against the
-   identifiers and the input's read markers. The repository path reaches Codex only through `-c`: never put it in an
+   identifiers and the input's read markers. The level comes from the call's name and from files, `<dir>/plan-files.txt` or
+   the diff, by the rules of `codex-level.sh`; the `codex: level` line gives it, with the rule and the path that decided it. Keep the usual
+   names, since a call that no rule knows costs the strongest level. Nobody gives a level, a model or an effort, you included. A line
+   `codex: MODEL DIFFERS` or `codex: MODEL NOT PRINTED` refuses nothing: report it. The repository path reaches Codex only through `-c`: never put it in an
    input. The scan also refuses (`9`), before anything reaches Codex, an input holding any
    path the profile denies, and names its lines.
 4. Read the exit codes:
    - `3` (a secret-shaped value in the input; it was not sent), `4` (the working tree
      changed during a review), `6` (the second reviewer is unavailable: non-zero exit
-     or no output, an exhausted usage limit or a default model the account rejects
+     or no output, an exhausted usage limit or a model the account refuses
      included), `7` (the validator itself could not run: `pnpm` or `ajv-cli` failed,
      which is not the reviewer's output), `8` (the call exceeded its minutes): stop for
      the maintainer. Declare a stop on `6` or `7` with reason `reviewer-unavailable`,
      which is not counted as an attempt (issue #445), and a stop on `8` with reason
-     `codex-review`. Never retry with another tool or model, never pass `-m`, and never
-     edit the input to get past the secret scan.
+     `codex-review`. Never retry with another tool or model, never pass `-m`, nor
+     a level, a model or an effort in any other form, and never edit the input to get past the secret scan.
      On `6`, `7` or `8`, `<what was done>` also says what the maintainer has to repair, as the output names it, with
      a folder of the work tree by its relative path. Leave the change uncommitted in the work tree. When the
      maintainer says in this same session that it is repaired, or to make the call again, go on from the refused

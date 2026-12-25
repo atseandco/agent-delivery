@@ -11,7 +11,8 @@
 #   run-report.sh report [--json] <file>
 #       reads that file alone, and says for each rule of SKILL.md that these traces can prove or refute how many runs
 #       followed it, how many did not, and which ones; then the rules that no trace shows, with what it would take; and the
-#       runs, outcomes, reasons, cycles, minutes, tokens and estimated cost of the period. The same file gives the same report.
+#       runs, outcomes, reasons, cycles, minutes, tokens and estimated cost of the period, and what each level of the calls to Codex
+#       cost and gave. The same file gives the same report.
 #
 # A run is one record, with the plans and the stops posted on its issue while it lasted. For a rule, it is one of: "followed"; "not
 # followed"; "not measured", when its record lacks what the rule needs, as one of an earlier version does; "not concerned".
@@ -19,7 +20,8 @@
 # shows that its version did not have the rule yet. A pull request is read as it is when it is fetched, not as it was opened.
 #
 # --json: { schema: "run-report/1", repository, since, until, fetched_at,
-#   period: { runs, unreadable, outcomes, stop_reasons, cycles: {<step>: {<cycles>: runs}}, minutes, codex_tokens, estimated_usd: {median, of} },
+#   period: { runs, unreadable, outcomes, stop_reasons, cycles: {<step>: {<cycles>: runs}}, minutes, codex_tokens, estimated_usd: {median, of},
+#     levels: {critical, careful, routine: {calls, tokens: {total, of}, seconds: {total, of}, blocking_findings, reviews, second_cycles}}, calls_without_level },
 #   rules: [ {id, section, rule, followed, not: [{issue, run_id, why}], not_measured: [{issue, run_id}], not_concerned} ],
 #   not_measurable: [ {section, rule, needed} ], ignored }
 #

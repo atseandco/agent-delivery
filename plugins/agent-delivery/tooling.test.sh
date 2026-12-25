@@ -205,7 +205,13 @@ ok "reviewer: knows the added text" 'flat < "$PLUG/agents/reviewer.md" | grep -q
 ok "design-bp and design: nothing of it" '! grep -rqE "diff-focus|review_topics|topics/" "$PLUG/skills/design-bp" "$PLUG/skills/design"'
 ok "topics: no name of a product, and what blocks is not redefined" '! grep -rniE "saas|btp|supabase|postgres|\.net|next\.js|react" "$PLUG/skills/fix-issue/topics" && ! grep -nE "P0|P1|blocking" "$PLUG"/skills/fix-issue/topics/{silent-failures,tests,database,accessibility}.md'
 ok "README: 1.16.0, the key and its example" 'grep -qF "| 1.16.0 |" "$ROOT/README.md" && grep -qF "\"review_topics\"" "$ROOT/README.md" && grep -qF "diff-focus.sh" "$ROOT/README.md"'
-ok "plugin.json: 1.19.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.19.0 ]'
+# The levels of the calls to Codex (issue #41)
+named="$(cd "$PLUG" && git ls-files -co --exclude-standard . | grep -v -E '(\.test\.sh|(^|/)fixtures\.sh)$' | while IFS= read -r f; do grep -lE 'gpt-[0-9]' "$f"; done | paste -sd' ' -)"
+ok "one file names the models" '[ "$named" = skills/fix-issue/codex-levels.json ]'
+ok "no script gives Codex an effort but by its level" '! (cd "$PLUG" && git ls-files -co --exclude-standard "*.sh" | grep -v "\.test\.sh$" | while IFS= read -r f; do grep -HnE "REVIEW_EFFORT|model_reasoning_effort|^EFFORT=" "$f"; done | grep .)'
+ok "SKILL.md: nobody gives a level, a model or an effort, and the line is reported" 'cycle | grep -F "never pass \`-m\`" | grep -F "a level, a model or an effort" | grep -qF "codex: level" && section 10 11 | flat | grep -qF "the \`codex: level\` line"'
+ok "README: 1.20.0, the levels, how to change them, the key and its example" 'grep -qF "| 1.20.0 |" "$ROOT/README.md" && grep -qF "## The levels of the calls to Codex" "$ROOT/README.md" && grep -qF "\"critical_areas\"" "$ROOT/README.md" && ! grep -qF "REVIEW_EFFORT" "$ROOT/README.md" && (for l in critical careful routine; do grep -qF "| \`$l\` | $(jq -r --arg l "$l" ".levels[\$l] | .model + \" | \" + .effort" "$PLUG/skills/fix-issue/codex-levels.json") |" "$ROOT/README.md" || exit 1; done)'
+ok "plugin.json: 1.20.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.20.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

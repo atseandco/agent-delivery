@@ -6,7 +6,9 @@
 # root of the work tree; its globs follow profile.sh.
 #
 #   protected-paths.sh <base>   the paths <base>...HEAD changes, renames as delete and add
-#   protected-paths.sh -        the paths read from standard input, one per line (tests)
+#   protected-paths.sh -        the paths read from standard input, one per line
+#   protected-paths.sh listed <list>   every path of a file, protected or not, once it is known to be the list that `approved --file`
+#                               takes: plain paths of files, one a line, at least one; 2 otherwise (codex-level.sh)
 #
 # Prints each protected path once, in input order. Exit 0 with or without protected paths,
 # 2 on usage, a failed git command, or a profile that cannot be read or holds no pattern. The
@@ -54,7 +56,7 @@ mapfile -t PATTERNS < <(jq -r '.protected_paths[]?.patterns[]?' "$PROFILE" 2>/de
 mapfile -t REGEXES < <(bash "$HERE/profile.sh" regex "${PATTERNS[@]}")
 [ "${#REGEXES[@]}" -eq "${#PATTERNS[@]}" ] || die "cannot read the patterns of the repository profile $PROFILE"
 
-USAGE="usage: protected-paths.sh <base> | protected-paths.sh - | protected-paths.sh approved <issue> --file <list> | --work-tree | --base <base>"
+USAGE="usage: protected-paths.sh <base> | protected-paths.sh - | protected-paths.sh listed <list> | protected-paths.sh approved <issue> --file <list> | --work-tree | --base <base>"
 
 protected() { # <path>...: those that are protected, once each, in order
   local path re; local -A seen=()
@@ -129,6 +131,7 @@ if [ "${1:-}" = approved ] && [ $# -gt 1 ]; then
   [ $# -ge 3 ] || die "$USAGE"
   shift; approved "$@"; exit 0
 fi
+if [ "${1:-}" = listed ] && [ $# -eq 2 ]; then PATHS=(); listed "$2"; printf '%s\n' "${PATHS[@]}"; exit 0; fi
 [ $# -eq 1 ] || die "$USAGE"
 if [ "$1" = "-" ]; then
   paths="$(cat)"

@@ -1,0 +1,8 @@
+{
+  "schema": "codex-levels/1",
+  "levels": {
+    "critical": { "model": "gpt-6.3-astra", "effort": "high" },
+    "careful": { "model": "gpt-6.2-sol", "effort": "high" },
+    "routine": { "model": "gpt-6.2-sol", "effort": "medium" }
+  }
+}

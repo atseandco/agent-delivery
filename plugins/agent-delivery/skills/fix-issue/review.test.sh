@@ -248,7 +248,8 @@ ok "copy holds a new untracked file" '[ -f "$W/seen/review-copy-fixture.tmp" ]'
 ok "copy holds no ignored file" '[ ! -e "$W/seen/.env.review-fixture" ]'
 # 20. the call: a permission profile denying every path of the repository root, no legacy sandbox
 ok "no --sandbox" '! grep -qxE -e "--sandbox(=.*)?|-s" "$W/args"'
-ok "no -m" '! grep -qxE -e "-m|--model(=.*)?" "$W/args"'
+# a model and an effort, once each, those of a level: which one is codex-level.test.sh's matter (issue #41)
+ok "a model and an effort, once each" '[ "$(grep -cxE -e "-m|--model(=.*)?|model *=.*" "$W/args")" = 1 ] && [ "$(grep -cxE -e "--effort(=.*)?|model_reasoning_effort *=.*" "$W/args")" = 1 ]'
 ok "skip git repo check" 'grep -qxF -e "--skip-git-repo-check" "$W/args"'
 ok "profile extends :read-only" 'grep -qxF "permissions.fix-issue-review.extends=\":read-only\"" "$W/args"'
 ok "profile selected" 'grep -qxF "default_permissions=\"fix-issue-review\"" "$W/args"'
@@ -292,7 +293,7 @@ wt="$W/wt"
 if git -C "$REPO" worktree add -q --detach "$wt" HEAD >/dev/null 2>&1; then
   made_worktree=1
   wr="$wt/plugins/agent-delivery/skills/fix-issue"; mkdir -p "$wr"
-  cp "$R" "$HERE/review-output.schema.json" "$wr/"; rm -f "$W/args"
+  cp "$R" "$HERE"/codex-level*.{sh,json} "$HERE/review-output.schema.json" "$wr/"; rm -f "$W/args"
   # without AGENT_PROFILE, the bounds are read at the work tree's root
   wtcodex() { (cd "$wt" && env -u AGENT_PROFILE -u CLAUDE_PROJECT_DIR PATH="$W/bin:$PATH" bash "$wr/review.sh" codex "$W/clean.in" "$W/wt-out.json" "$W/wtp"); }
   wtcodex >"$W/24a.log" 2>&1; expect "codex without a profile in the work tree" 2 $?
@@ -399,7 +400,7 @@ bash "$R" scan "$W/both.in" >"$W/33.log" 2>&1; expect "scan secret and root" 3 $
 wt="$W/wt"   # the path the EXIT trap removes; test 24 removed its own worktree
 if git -C "$REPO" worktree add -q --detach "$wt" HEAD >/dev/null 2>&1; then
   made_worktree=1
-  wr="$wt/plugins/agent-delivery/skills/fix-issue"; mkdir -p "$wr"; cp "$R" "$wr/review.sh"
+  wr="$wt/plugins/agent-delivery/skills/fix-issue"; mkdir -p "$wr"; cp "$R" "$HERE"/codex-level*.{sh,json} "$wr/"
   printf 'at %s/apps\n' "$REPO" > "$W/main-from-wt.in"; printf 'at %s/apps\n' "$wt" > "$W/wt-own.in"
   (cd "$wt" && bash "$wr/review.sh" scan "$W/main-from-wt.in") >"$W/34.log" 2>&1; expect "scan main checkout from a linked worktree" 9 $?
   (cd "$wt" && bash "$wr/review.sh" scan "$W/wt-own.in") >"$W/34b.log" 2>&1; expect "scan linked worktree's own root" 9 $?
@@ -861,7 +862,7 @@ bash "$R" codex "$W/secret.in" "$W/lock-out3.json" "$W/lock3" >"$W/109c.log" 2>&
 ok "codex: no lock left after a refusal" '[ -z "$(ls -A "$RUN_LOG_DIR/reviews" 2>/dev/null)" ]'
 
 # 98-103. ask: a call to Codex for another skill (the design, issue #11), through the same scan,
-# copy, denied paths, lock, guard and bound, with a schema and an effort of its own
+# copy, denied paths, lock, guard and bound, with a schema of its own
 cat > "$W/ask.schema.json" <<'EOF'
 {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "additionalProperties": false,
  "required": ["answer", "read_markers"], "properties": {"answer": {"type": "string"}, "read_markers": {"type": "array", "items": {"type": "string"}}}}
@@ -876,23 +877,20 @@ case "\$1" in --version) echo "codex-cli 0.0.0-stub";; login) echo "Logged in us
 STUB
 chmod +x "$W/bin/codex"; mkdir -p "$W/askdir"
 ask() { PATH="$W/bin:$PATH" bash "$R" ask "$@"; }
-ask "$W/clean.in" "$W/askdir/out.json" "$W/askdir/design-answer-c1-codex" "$W/ask.schema.json" high >"$W/98.log" 2>&1; expect "ask" 0 $?
-ok "ask: the effort given" 'grep -qxF "model_reasoning_effort=\"high\"" "$W/args"'
-ok "ask: no web search, no -m, no --sandbox" 'grep -qxF "web_search=\"disabled\"" "$W/args" && ! grep -qxE -e "-m|--model(=.*)?|-s|--sandbox(=.*)?" "$W/args"'
+ask "$W/clean.in" "$W/askdir/out.json" "$W/askdir/design-answer-c1-codex" "$W/ask.schema.json" >"$W/98.log" 2>&1; expect "ask" 0 $?
+ok "ask: the model and the effort of the critical level" '[ "$(grep -A1 -xF -e -m "$W/args" | tail -1) $(grep -A1 -xF -e --effort "$W/args" | tail -1)" = "$(jq -r ".levels.critical | .model + \" \" + .effort" "$HERE/codex-levels.json")" ]'
+ok "ask: no web search, no --sandbox" 'grep -qxF "web_search=\"disabled\"" "$W/args" && ! grep -qxE -e "-s|--sandbox(=.*)?" "$W/args"'
 ok "ask: the repository and the call's own directory denied" 'grep -qF "\"$REPO\"=\"deny\"" "$W/args" && grep -qF "\"$W/askdir\"=\"deny\"" "$W/args"'
 ok "ask: its own schema" 'cmp -s "$W/ask.schema.json" "$W/ask-schema-seen"'
 ok "ask: holds the review lock" 'grep -q "^codex\.[0-9]*$" "$W/ask-lock"'
 ok "ask: logged with model, effort, tokens and seconds" \
   'tail -1 "$RUN_LOG_DIR/codex-calls.jsonl" | jq -e ".step == \"design-answer\" and .cycle == 1 and .tokens == 1234 and .model == \"stub-model\" and .effort == \"high\" and (.seconds | type) == \"number\"" >/dev/null'
-ask "$W/secret.in" "$W/askdir/s.json" "$W/askdir/s" "$W/ask.schema.json" high >"$W/99.log" 2>&1; expect "ask: secret in the input" 3 $?
-ask "$W/root.in" "$W/askdir/r.json" "$W/askdir/r" "$W/ask.schema.json" high >"$W/99b.log" 2>&1; expect "ask: repository path in the input" 9 $?
-ask "$W/clean.in" "$W/askdir/n.json" "$W/askdir/n" "$W/none.schema.json" high >"$W/99c.log" 2>&1; expect "ask: no such schema" 2 $?
-ask "$W/clean.in" "$W/askdir/e.json" "$W/askdir/e" "$W/ask.schema.json" 'high"' >"$W/99d.log" 2>&1; expect "ask: unusable effort" 2 $?
-# the review's own call sets its effort too, by the same means, at the one level written in the script (issue #10)
+ask "$W/secret.in" "$W/askdir/s.json" "$W/askdir/s" "$W/ask.schema.json" >"$W/99.log" 2>&1; expect "ask: secret in the input" 3 $?
+ask "$W/root.in" "$W/askdir/r.json" "$W/askdir/r" "$W/ask.schema.json" >"$W/99b.log" 2>&1; expect "ask: repository path in the input" 9 $?
+ask "$W/clean.in" "$W/askdir/n.json" "$W/askdir/n" "$W/none.schema.json" >"$W/99c.log" 2>&1; expect "ask: no such schema" 2 $?
+ask "$W/clean.in" "$W/askdir/e.json" "$W/askdir/e" "$W/ask.schema.json" high >"$W/99d.log" 2>&1; expect "ask: an effort is not taken from the command line" 2 $?
 PATH="$W/bin:$PATH" bash "$R" codex "$W/clean.in" "$W/askdir/rev.json" "$W/askdir/plan-c1-codex" >"$W/100.log" 2>&1
-level="$(sed -n 's/^REVIEW_EFFORT="\([a-z]*\)".*/\1/p' "$R")"
-ok "codex: the effort is written once in the script" '[ -n "$level" ] && [ "$(grep -c "REVIEW_EFFORT=" "$R")" = 1 ]'
-ok "codex: that effort is given, once, and no web search setting" '[ -s "$W/args" ] && [ "$(grep "model_reasoning_effort" "$W/args")" = "model_reasoning_effort=\"$level\"" ] && ! grep -q "web_search" "$W/args"'
+ok "codex: no web search setting" '[ -s "$W/args" ] && ! grep -q "web_search" "$W/args"'
 ok "codex: the effort that Codex used is printed" 'grep -qx "codex: reasoning effort high" "$W/100.log"'
 # validate: a schema and the read markers, for the same skill
 bash "$R" validate "$W/askdir/out.json" "$W/ask.schema.json" >"$W/101.log" 2>&1; expect "validate" 0 $?

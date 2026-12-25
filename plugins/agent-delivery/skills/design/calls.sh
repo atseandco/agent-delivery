@@ -4,7 +4,7 @@
 # again, takes an output in and records what each call cost.
 #
 # The caller sets CALL_PREFIX (names the calls' files and begins each message), REVIEW (review.sh),
-# REPO, EFFORT, D (its directory, which holds state.json and guard.start), and defines die and
+# REPO, D (its directory, which holds state.json and guard.start), and defines die and
 # keep <name> <output> (0 kept in $D/$FILE, 5 refused).
 #
 # Optional: STATE, the name of the state's file, state.json by default, for a caller that keeps two
@@ -120,8 +120,9 @@ measured() { # <name> <output>: the same as JSON. Without a reported duration: f
   if [ -z "$s" ]; then
     s=null; [ ! -f "$2" ] || s=$(( $(stat -c %Y -- "$2") - $(last "$1" started) ))
   fi
-  jq -n --arg m "$MODEL" --argjson t "$TOKENS" --argjson s "$s" --arg e "$EFFORT" \
-    '{model: (if $m == "" then null else $m end), effort: $e, tokens: $t, seconds: $s}'
+  # The effort of the subagent is the one its own definition gives; that of Codex is review.sh's to choose
+  jq -n --arg m "$MODEL" --argjson t "$TOKENS" --argjson s "$s" --arg e "$(sed -n 's/^effort: *//p' "$(dirname "$REVIEW")/../../agents/designer.md")" \
+    '{model: (if $m == "" then null else $m end), effort: (if $e == "" then null else $e end), tokens: $t, seconds: $s}'
 }
 
 settle() { # <name> <output> <json to add> <waits|failed>: takes an output in; the last says what a failed validator leaves
@@ -157,8 +158,8 @@ hold() { # <name> <json to add>
 }
 ask_codex() { # <name> <schema>: sends <D>/<CALL>.in through review.sh ask, then takes the output in
   local name="$1" rc=0 more='{}'
-  if [ -n "$ON_HOLD" ]; then bash "$REVIEW" ask "$D/$CALL.in" "$D/$CALL.json" "$D/$CALL" "$2" "$EFFORT" | tee "$D/$CALL.asked" || rc=$?
-  else bash "$REVIEW" ask "$D/$CALL.in" "$D/$CALL.json" "$D/$CALL" "$2" "$EFFORT" || rc=$?; fi
+  if [ -n "$ON_HOLD" ]; then bash "$REVIEW" ask "$D/$CALL.in" "$D/$CALL.json" "$D/$CALL" "$2" | tee "$D/$CALL.asked" || rc=$?
+  else bash "$REVIEW" ask "$D/$CALL.in" "$D/$CALL.json" "$D/$CALL" "$2" || rc=$?; fi
   [ ! -f "$D/$CALL.call.json" ] || more="$(jq '{model, effort, tokens, seconds, exit}' "$D/$CALL.call.json")"
   case "$rc" in
     0) ;;

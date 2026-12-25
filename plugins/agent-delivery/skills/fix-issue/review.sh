@@ -98,8 +98,8 @@
 #       and was not asked for once more; 7 as check; 2 on usage or a check that was not made.
 #   review.sh codex   <input> <output.json> <prefix> [<ids>]
 #       scan, review lock, copy of the working tree, auth record, guard, codex exec on the copy
-#       under a permission profile that denies the repository and at the reasoning effort
-#       REVIEW_EFFORT, guard, lock released, check (with <ids>, and
+#       under a permission profile that denies the repository, with the model and the reasoning
+#       effort of the level that codex-level.sh finds, guard, lock released, check (with <ids>, and
 #       with --markers <input>.markers when `mark` marked the input).
 #       0 approve or block (read the verdict), 2 refused (a .codex/ entry, an unusable
 #       path, unreadable run bounds), 3 secret, 4 write, 5 invalid, 6 second reviewer
@@ -110,9 +110,13 @@
 #       6 too, before Codex is called, when a path to deny is a mount whose folder was deleted, which
 #       the sandbox cannot start over: it is named (issue #23). After 4, 6 or 8 an output, if any, is
 #       set aside as <output.json>.partial, so that the same call can be made again.
-#   review.sh ask     <input> <output.json> <prefix> <schema.json> <effort>
+#       The level, its model and its effort, the rule and the first path that decided it are on one
+#       line, "codex: level ...". 2 when the file of levels, codex-levels.json, cannot be read. After a
+#       call that answered, "codex: MODEL DIFFERS" or "codex: MODEL NOT PRINTED" says that the model
+#       Codex printed is not the one asked, or that it printed none; neither refuses the output.
+#   review.sh ask     <input> <output.json> <prefix> <schema.json>
 #       the same call to Codex for another skill (skills/design, issue #11), with that skill's
-#       output schema, a model_reasoning_effort, web search disabled, and the directory of
+#       output schema, at the level critical, web search disabled, and the directory of
 #       <prefix> denied too; the output is not checked here. Exit codes of codex, 5 and 12 excepted.
 #   review.sh validate <output.json> <schema.json> [--markers <input.markers>]
 #       the output against a schema, then against the input's read markers: 0, 5 or 7 as check.
@@ -137,6 +141,7 @@ BOUNDS="${AGENT_PROFILE:-$REPO/.claude/agent-profile.json}"
 RUN_LOG="${RUN_LOG_DIR:-$REPO/.claude/logs/runs}/codex-calls.jsonl"
 
 die() { echo "review.sh: $2" >&2; exit "$1"; }
+. "$HERE/codex-level.sh"
 
 # Resolve a path once, from the caller's directory; every later use is absolute.
 abs() { realpath -m -- "$1"; }
@@ -357,13 +362,18 @@ shown() { # <text>: on one line, or its shape in place of a secret-shaped value
 }
 squeeze() { LC_ALL=C tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'; }
 
-# The file a source names: a file that git does not ignore, as in the copy that Codex reads, and no
-# link, so that the search reaches nothing else. A reviewer may add ./, a line, or the root it read from.
-source_file() { # <source> -> its path from the root, or 1
+# A path as a reviewer gives it, from the root: it may add ./, or the root it read from
+from_root() {
   local f="$1" copy
   copy="$(realpath -m -- "${TMPDIR:-/tmp}")/fix-issue-review."
   case "$f" in "$REPO"/*) f="${f#"$REPO"/}" ;; "$copy"????????/*) f="${f#"$copy"????????/}" ;; esac
-  f="${f#./}"
+  printf '%s\n' "${f#./}"
+}
+
+# The file a source names: a file that git does not ignore, as in the copy that Codex reads, and no
+# link, so that the search reaches nothing else. A reviewer may add a line to it.
+source_file() { # <source> -> its path from the root, or 1
+  local f; f="$(from_root "$1")"
   [ -f "$REPO/$f" ] || { [[ "$f" =~ ^(.+):[0-9]+(-[0-9]+)?$ ]] && f="${BASH_REMATCH[1]}"; }
   [ -n "$f" ] && [ -f "$REPO/$f" ] && [ ! -L "$REPO/$f" ] || return 1
   git -C "$REPO" --literal-pathspecs ls-files --cached --others --exclude-standard -- "$f" 2>/dev/null | grep -qxF -e "$f" || return 1
@@ -950,19 +960,23 @@ make_copy() {
 # One line per Codex call for the run record (#371): when, which step and cycle the prefix
 # names (<step>-c<n>-codex), the exit code and the tokens Codex reported. A failure to log
 # never changes the review's result. <prefix>.call.json keeps the same line for the caller.
-log_call() { # prefix rc seconds
-  local base step="" cycle="null" tokens="null" t line model effort
+# model and effort are what Codex printed, null when it did not; model_asked is the level's. blocking counts the
+# findings of an output that has any, whether check accepts it or not.
+log_call() { # prefix rc seconds output
+  local base step="" cycle="null" tokens="null" t line model effort blocking="null"
   base="$(basename "$1")"
   if [[ "$base" =~ ^(.+)-c([0-9]+)-codex$ ]]; then step="${BASH_REMATCH[1]}"; cycle="${BASH_REMATCH[2]}"
   elif [ "$base" = plan-targeted-codex ]; then step="plan-targeted"; fi   # a check of its own, no cycle (issue #25)
   t="$(grep -A1 -m1 -E '^tokens used' "$1.stderr" 2>/dev/null | tail -1 | tr -cd '0-9' || true)"
   if [ -n "$t" ]; then tokens="$t"; fi
-  model="$(grep -m1 -E '^model:' "$1.stderr" 2>/dev/null | sed 's/^model:[[:space:]]*//' || true)"
-  effort="$(grep -m1 -E '^reasoning effort:' "$1.stderr" 2>/dev/null | sed 's/^reasoning effort:[[:space:]]*//' || true)"
+  model="$(printed_model "$1.stderr" || true)"; effort="$(printed "$1.stderr" "reasoning effort" || true)"
+  [ "$2" -ne 0 ] || blocking="$(jq -e '.blocking_findings | arrays | length' "$4" 2>/dev/null)" || blocking="null"
   line="$(jq -cn --argjson at "$(date +%s)" --arg step "$step" --argjson cycle "$cycle" --argjson exit "$2" --argjson tokens "$tokens" \
-       --arg model "$model" --arg effort "$effort" --argjson seconds "$3" 'def opt: if . == "" then null else . end;
+       --arg model "$model" --arg effort "$effort" --argjson seconds "$3" --argjson blocking "$blocking" --arg level "$LEVEL" \
+       --arg asked "$LEVEL_MODEL" --arg version "$CODEX_VERSION" --arg check "$MODEL_CHECK" 'def opt: if . == "" then null else . end;
        {at_epoch: $at, step: ($step | opt), cycle: $cycle, exit: $exit, tokens: $tokens,
-        model: ($model | opt), effort: ($effort | opt), seconds: $seconds}')" \
+        model: ($model | opt), effort: ($effort | opt), seconds: $seconds, level: $level, model_asked: $asked,
+        model_check: ($check | opt), codex_version: ($version | opt), blocking: $blocking}')" \
     && printf '%s\n' "$line" > "$1.call.json" && mkdir -p "$(dirname "$RUN_LOG")" 2>/dev/null \
     && printf '%s\n' "$line" >> "$RUN_LOG" 2>/dev/null || echo "codex: call not logged for the run record"
 }
@@ -970,9 +984,10 @@ log_call() { # prefix rc seconds
 # The one path to Codex, for the review (cmd_codex) and for another skill (cmd_ask): everything
 # but the check of the output. The arguments after the schema go to codex exec as they are.
 DENY_ALSO=""   # one more directory to deny, set by cmd_ask
-run_codex() { # input out prefix schema [codex argument...]
-  local input="$1" out="$2" prefix="$3" schema="$4" rc=0 wrc=0 p paths more fs="" denied="" dead began seconds
-  shift 4
+CODEX_VERSION=""; MODEL_CHECK=""   # for the call's record: the CLI's version; same, different or "not printed" after an answer
+run_codex() { # <codex|ask> input out prefix schema [codex argument...]
+  local how="$1" input="$2" out="$3" prefix="$4" schema="$5" rc=0 wrc=0 p paths more fs="" denied="" dead began seconds model
+  shift 5
   outside_repo "$input"; outside_repo "$out"; outside_repo "$prefix"
   case "$out" in *.json) ;; *) die 2 "output must end in .json: $out" ;; esac
   rm -f -- "$out"
@@ -984,6 +999,8 @@ run_codex() { # input out prefix schema [codex argument...]
   local minutes
   minutes="$(jq -er '.run_bounds.minutes_per_codex_review | select(type == "number" and . > 0)' "$BOUNDS" 2>/dev/null)" \
     || die 2 "cannot read a positive minutes_per_codex_review from $BOUNDS"
+
+  read_levels
 
   # The denied paths go to Codex as TOML keys, through -c only, never in the prompt. They
   # are collected first, so that a failure while finding them (a git call in repo_roots,
@@ -1008,13 +1025,16 @@ run_codex() { # input out prefix schema [codex argument...]
     return 6
   fi
 
-  echo "codex: $(codex --version 2>&1 | grep -m1 -E '^codex-cli' || echo 'version unknown')"
+  CODEX_VERSION="$(codex --version 2>&1 | sed -n 's/^codex-cli[[:space:]]*//p' | head -1 || true)"
+  echo "codex: $([ -n "$CODEX_VERSION" ] && echo "codex-cli $CODEX_VERSION" || echo 'version unknown')"
   auth_record
   echo "permissions: profile $PROFILE extends :read-only, no --sandbox; denied: $denied"
   # The lock, then the guard, come first, so that the run guards refuse an edit during the
   # review and the comparison after the run shows one made while the copy is taken.
   take_lock
   cmd_guard "$prefix.before"
+  find_level "$how" "$prefix"
+  echo "codex: level $LEVEL, $LEVEL_MODEL at $LEVEL_EFFORT; rule: $LEVEL_RULE; decided by: $LEVEL_BY"
   make_copy "$(dirname "$prefix")"
   # The schema goes with the copy Codex reads, whatever the plugin's own location.
   cp "$schema" "$COPY/.fix-issue-review-output.schema.json" || die 2 "cannot copy the output schema into the copy"
@@ -1024,7 +1044,7 @@ run_codex() { # input out prefix schema [codex argument...]
       codex exec --ephemeral --ignore-user-config --skip-git-repo-check -C "$COPY" \
       -c "permissions.$PROFILE.extends=\":read-only\"" \
       -c "permissions.$PROFILE.filesystem={$fs}" \
-      -c "default_permissions=\"$PROFILE\"" "$@" \
+      -c "default_permissions=\"$PROFILE\"" "$@" -m "$LEVEL_MODEL" --effort "$LEVEL_EFFORT" \
       --output-schema "$COPY/.fix-issue-review-output.schema.json" -o "$out" - < "$input") \
       > "$prefix.stdout" 2> "$prefix.stderr" || rc=$?
   seconds=$(( $(date +%s) - began ))
@@ -1039,10 +1059,16 @@ run_codex() { # input out prefix schema [codex argument...]
 
   echo "codex: $(grep -m1 -E '^workdir:' "$prefix.stderr" || echo 'workdir: not printed')"
   echo "codex: $(grep -m1 -E '^(sandbox|permissions):' "$prefix.stderr" || echo 'sandbox: not printed')"
-  echo "codex: model $(grep -m1 -E '^model:' "$prefix.stderr" | sed 's/^model:[[:space:]]*//' || true)"
-  echo "codex: reasoning effort $(grep -m1 -E '^reasoning effort:' "$prefix.stderr" | sed 's/^reasoning effort:[[:space:]]*//' || true)"
+  model="$(printed_model "$prefix.stderr" || true)"
+  echo "codex: model $model"
+  echo "codex: reasoning effort $(printed "$prefix.stderr" "reasoning effort" || true)"
   echo "codex: tokens used $(grep -A1 -m1 -E '^tokens used' "$prefix.stderr" | tail -1 | tr -d '[:space:]' || true)"
-  log_call "$prefix" "$rc" "$seconds"
+  if [ "$rc" -eq 0 ] && [ -s "$out" ]; then
+    if [ -z "$model" ]; then MODEL_CHECK="not printed"; echo "codex: MODEL NOT PRINTED, $LEVEL_MODEL was asked: which model answered is not known"
+    elif [ "$model" != "$LEVEL_MODEL" ]; then MODEL_CHECK="different"; echo "codex: MODEL DIFFERS, $LEVEL_MODEL was asked and Codex printed $model"
+    else MODEL_CHECK="same"; fi
+  fi
+  log_call "$prefix" "$rc" "$seconds" "$out"
 
   # an output that did not come from a completed call never has the usual name
   if [ -e "$out" ] && { [ "$wrc" -ne 0 ] || [ "$rc" -ne 0 ]; }; then mv -f -- "$out" "$out.partial"; fi
@@ -1052,24 +1078,18 @@ run_codex() { # input out prefix schema [codex argument...]
     return 8
   fi
   if [ "$rc" -ne 0 ] || [ ! -s "$out" ]; then
-    echo "codex: UNAVAILABLE (exit $rc, output $( [ -s "$out" ] || [ -s "$out.partial" ] && echo present || echo missing )), STOP, not retried"
+    echo "codex: UNAVAILABLE (exit $rc, output $( [ -s "$out" ] || [ -s "$out.partial" ] && echo present || echo missing ), model asked $LEVEL_MODEL), STOP, not retried"
     tail -5 "$prefix.stderr" | sed 's/^/codex stderr: /'
     return 6
   fi
 }
 
-# The reasoning effort of every review by Codex, never left to a default (issue #10). The levels depend on
-# the model: "low, medium, high, xhigh, max, or ultra" (Codex configuration reference, model_reasoning_effort,
-# https://learn.chatgpt.com/docs/config-file/config-reference). "high" was chosen by one trial, on the plan that
-# michaelatsey/saas-btp#276 stopped on (comment 7708051065): it found one accepted P1 more than "medium", in 176 s against
-# 80. One case shows a direction, it proves nothing: the run records now give what each level costs.
-REVIEW_EFFORT="high"
 cmd_codex() {
   local input="$1" out="$2" prefix="$3" ids="${4:-}"
   # one call, then at most one repeat: an output that is there is never asked for again by hand
   [ ! -s "$out" ] || die 12 "this call was made: $out is there. A refused output is asked for once more through: review.sh repeat <dir>/<step>-c<n>-codex, and only once"
   CALL_INPUT="$input"
-  run_codex "$input" "$out" "$prefix" "$SCHEMA" -c "model_reasoning_effort=\"$REVIEW_EFFORT\""   # on its own, so that set -e stays on inside it
+  run_codex codex "$input" "$out" "$prefix" "$SCHEMA"   # on its own, so that set -e stays on inside it
   if [ -f "$input.markers" ]; then
     cmd_check "$out" "$ids" "$input.markers" || return $?
   else
@@ -1081,11 +1101,10 @@ cmd_codex() {
 # Codex must not read; it answers from its input and the copy, never from the web, so that what it
 # relies on is in the input or in the repository.
 cmd_ask() {
-  local input="$1" out="$2" prefix="$3" schema="$4" effort="$5"
+  local input="$1" out="$2" prefix="$3" schema="$4"
   [ -f "$schema" ] || die 2 "no such schema: $schema"
-  case "$effort" in ''|*[!a-z]*) die 2 "unusable effort: $effort" ;; esac
   DENY_ALSO="$(dirname "$prefix")"
-  run_codex "$input" "$out" "$prefix" "$schema" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"'
+  run_codex ask "$input" "$out" "$prefix" "$schema" -c 'web_search="disabled"'
 }
 
 case "${1:-}" in
@@ -1131,8 +1150,8 @@ case "${1:-}" in
            shift; cmd_decide "$@" ;;
   codex)   [ $# -eq 4 ] || [ $# -eq 5 ] || die 2 "usage: codex <input> <output.json> <prefix> [<ids>]"
            cmd_codex "$(abs "$2")" "$(abs "$3")" "$(abs "$4")" "${5:+$(abs "$5")}" ;;
-  ask)     [ $# -eq 6 ] || die 2 "usage: ask <input> <output.json> <prefix> <schema.json> <effort>"
-           cmd_ask "$(abs "$2")" "$(abs "$3")" "$(abs "$4")" "$(abs "$5")" "$6" ;;
+  ask)     [ $# -eq 5 ] || die 2 "usage: ask <input> <output.json> <prefix> <schema.json>"
+           cmd_ask "$(abs "$2")" "$(abs "$3")" "$(abs "$4")" "$(abs "$5")" ;;
   validate) usage_validate="usage: validate <output.json> <schema.json> [--markers <input.markers>]"
            case $# in 3) validate_markers="" ;;
              5) [ "$4" = --markers ] || die 2 "$usage_validate"; validate_markers="$(abs "$5")" ;;
