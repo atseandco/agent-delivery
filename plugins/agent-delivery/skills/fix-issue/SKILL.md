@@ -430,6 +430,7 @@ never published, below):
   per cycle, and, when its quote was not found or proves nothing, what its `evidence:` line says;
 - each output that was refused and asked for once more: the reviewer, the cycle, the check's error, and
   what the repeat gave;
+- for the second cycle of step 7, the `second:` line, as `review.sh second` printed it: what the second reviewer was given, and the rule;
 - for each second-reviewer run, a repeat included, the Codex version, the `codex: level` line, the model and the reasoning effort that Codex
   printed, a difference with the model asked, the `tokens used` and the
   authentication it used, the copy (`copy:` lines), the permission profile and the
@@ -567,7 +568,7 @@ The reviewers:
   `Glob` and `Grep`);
 - the second reviewer, Codex, run only through `review.sh codex`.
 
-`review.sh` (next to this file) holds the mechanical checks, and `review.test.sh` and `settle.test.sh` test
+`review.sh` (next to this file) holds the mechanical checks, and `review.test.sh`, `settle.test.sh` and `second-input.test.sh` test
 them.
 
 ### Scratch directory
@@ -640,7 +641,31 @@ A cycle is one evaluation by each reviewer. A step has at most two cycles.
    again. In step 7, write none into the diff (a comment, a test name, a message); `noids` is not run on
    `git diff main`, whose code may hold such a word for its own reasons.
 
-   Once an input is complete, and before either reviewer runs, mark it, then change it no
+   In step 7, the second reviewer reads the whole diff once, then its correction (ADR-ORG-019). When the
+   inputs of the first cycle are built, and before either reviewer runs, keep the version that it reads:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh version <dir>/diff-c1
+   ```
+
+   Run it again when the diff changes before that review has started. An exit code other than `0`: go on, the second
+   cycle gets the whole diff. In the second cycle, a script builds the second reviewer's input, its identifiers file and its
+   markers, never you: for that input, it takes the place of what this item says, `idsfile` and `mark` included, and it runs
+   `scan` too. <issue file> holds the issue's body, and `<dir>/changes.json` one text for each identifier that it asks, `{"X1": "what
+   you changed for it"}`; without any, leave `--changes` out:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/review.sh second <dir>/diff-c2 $ARGUMENTS --issue <issue file> --output <latest output of step 6> [--changes <dir>/changes.json] [--direction <file of the maintainer's change of scope>]
+   ```
+
+   Its `second:` line gives one word, with the rule that decided it. `correction`: the input holds the difference with the version
+   it read, and the list of the files of the whole diff. `whole`: it holds the whole diff, as in the first cycle. `same`: nothing changed since
+   an approval that left nothing open, there is no input, and the second reviewer is not called (Deciding, below). Nobody chooses the word, you
+   included: never build or edit that input, which `review.sh codex` then refuses (`2`), and never give the whole diff in place of
+   a correction, nor the reverse. Exit `2` names what is missing in the files you gave, `10` an identifier to take out of what changed; `3`,
+   `7` and `9` are read in item 4. The `reviewer` subagent gets the whole `git diff main` in both cycles, in the input that you build as above.
+
+   Once an input that you built is complete, and before either reviewer runs, mark it, then change it no
    more (ADR-ORG-013):
 
    ```bash
@@ -824,6 +849,8 @@ without them, any unresolved identifier stops.
   (ADR-ORG-010 §4). An invalid output leaves nothing to revise: record the author's change
   as "none: invalid output", and give that reviewer the `check` error, without identifier,
   in the second cycle's input.
+- In the second cycle of step 7, after the word `same` (One cycle, item 1), give `decide` `<dir>/diff-c1-codex.json` in place of the second
+  reviewer's second output, with `<dir>/diff-c2-codex.ids`. It refuses that output (`2`) after any other word.
 - `draft` (step 7, second cycle only): a P1 is left open, new, earlier or an obligation,
   with no P0, regression or invalid output (ADR-ORG-011). Go on to step 8, and open the
   pull request as a draft listing the open findings (step 9).

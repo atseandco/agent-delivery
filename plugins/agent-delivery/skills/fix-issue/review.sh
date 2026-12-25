@@ -76,6 +76,7 @@
 #       At the plan review's second cycle, a new P1 that is neither a regression nor
 #       escalated is carried to step 7 as an obligation ("carried: " lines); an escalated
 #       finding stops the plan and the diff at either cycle (ADR-ORG-012).
+#       At the diff review's second cycle, <dir>/diff-c1-codex.json stands for the second reviewer's when `second` answered `same`; 2 otherwise.
 #       "settle", at the plan review's second cycle only: nothing stops but earlier P1s left unresolved,
 #       one "open: " line each (ADR-ORG-017 section 4, issue #25).
 #   review.sh targeted <dir> <claude|codex> <issue file> <plan file> <points.json>
@@ -96,6 +97,17 @@
 #       <dir>/plan-settled.json holds the obligations left, each with its origin, the criterion of a
 #       disagreement copied from the finding's own first-cycle output. 0; 5 when a targeted output is refused
 #       and was not asked for once more; 7 as check; 2 on usage or a check that was not made.
+#   review.sh version <dir>/diff-c1
+#       when the inputs of the diff review's first cycle are built: keeps the version that the second reviewer reads, in
+#       <dir>/diff-c1.version (second-input.sh, issue #43). 0; 12 once that reviewer has answered; 2 when it cannot be kept, and the
+#       second cycle then gets the whole diff. The work tree, the index and the repository are left as they were.
+#   review.sh second  <dir>/diff-c2 <issue number> --issue <file> --output <file> [--changes <changes.json>] [--direction <file>]
+#       the input of the second reviewer in the second cycle of the diff review. It compares that version with the work tree, prints
+#       "second: same|correction|whole; rule: ...; decided by: ..." (the rules are in second-input.sh), and builds
+#       <dir>/diff-c2-codex.in from that answer, scanned and marked, with its .ids and its .input.json; no input after `same`. <file>s: the
+#       issue's body, the latest output of step 6, what the maintainer directed. <changes.json>: {"X1": "what the author changed"}, one
+#       text for each identifier that is asked, and no other. 0; 2 on usage or a missing file; 3, 7 or 9 as scan and check; 10 when a
+#       change names an identifier that is not asked; 12 once the call was made. Anything but 0 leaves no input.
 #   review.sh codex   <input> <output.json> <prefix> [<ids>]
 #       scan, review lock, copy of the working tree, auth record, guard, codex exec on the copy
 #       under a permission profile that denies the repository, with the model and the reasoning
@@ -106,7 +118,8 @@
 #       unavailable, 7 validator failed, 8 the call exceeded minutes_per_codex_review
 #       (run_bounds of the repository profile, issues #370 and #460; AGENT_PROFILE overrides it, for tests),
 #       9 the input holds a path of the repository (issue #381), 12 the call was made already: its
-#       output is there, and a refused one is asked for through `repeat` (issue #23).
+#       output is there, and a refused one is asked for through `repeat` (issue #23). 2 for the second cycle of the diff
+#       review when `second` did not build its input, or when it changed since.
 #       6 too, before Codex is called, when a path to deny is a mount whose folder was deleted, which
 #       the sandbox cannot start over: it is named (issue #23). After 4, 6 or 8 an output, if any, is
 #       set aside as <output.json>.partial, so that the same call can be made again.
@@ -142,6 +155,7 @@ RUN_LOG="${RUN_LOG_DIR:-$REPO/.claude/logs/runs}/codex-calls.jsonl"
 
 die() { echo "review.sh: $2" >&2; exit "$1"; }
 . "$HERE/codex-level.sh"
+. "$HERE/second-input.sh"
 
 # Resolve a path once, from the caller's directory; every later use is absolute.
 abs() { realpath -m -- "$1"; }
@@ -425,9 +439,16 @@ report_evidence() { # <output.json> <input, or empty>
 
 # The repeat of a refused output (ADR-ORG-017 section 5). The reason is the check's own, without the
 # validator's preamble and without a path of this machine, since the next input may hold none.
+refusal() { # <call>, on stdin what check said: its reason
+  local log dir; dir="$(dirname "$1")"
+  # The schema's error is what the validator prints between its verdict on the file and pnpm's own last line
+  log="$(F="$1.json invalid" awk '$0 == ENVIRON["F"] { on = 1; next } /^Done in .* using pnpm / { next }
+    on || /^check: (INVALID|INCONSISTENT)/')"
+  log="${log//"$dir/"/}"; log="${log//"$HERE/"/}"; printf '%s\n' "${log//"$REPO"/.}"
+}
 cmd_repeat() {
-  local call="$1" dir name rc=0 log next f
-  dir="$(dirname "$call")"; name="$(basename "$call")"
+  local call="$1" name rc=0 log next f built=""
+  name="$(basename "$call")"
   outside_repo "$call"
   [[ "$name" =~ $CALL_NAME ]] || die 2 "not the name of a call, <step>-c<n>-<claude|codex> or plan-targeted-<claude|codex>: $name"
   [ ! -e "$call.refused.json" ] || die 12 "$name was asked for once more already, and there is no third call: its output, if refused, is invalid"
@@ -439,10 +460,8 @@ cmd_repeat() {
     0) die 2 "$name passes its checks: nothing to ask for once more" ;;
     *) printf '%s\n' "$log"; return "$rc" ;;
   esac
-  # The schema's error is what the validator prints between its verdict on the file and pnpm's own last line
-  log="$(F="$call.json invalid" awk '$0 == ENVIRON["F"] { on = 1; next } /^Done in .* using pnpm / { next }
-    on || /^check: (INVALID|INCONSISTENT)/' <<< "$log")"
-  log="${log//"$dir/"/}"; log="${log//"$HERE/"/}"; log="${log//"$REPO"/.}"
+  log="$(refusal "$call" <<< "$log")"
+  is_built "$call" "$call.in" correction whole && built=1
   next="$call.next.in"
   { grep -vxE -e "$MARKER_RE" -- "$call.in" || true
     printf '\nAn earlier answer to this input was refused by the script that checks it, for this reason. Do not repeat it.\n%s\n' "$log"
@@ -453,6 +472,9 @@ cmd_repeat() {
     [ ! -e "$call.$f" ] || mv -- "$call.$f" "$call.refused.$f"
   done
   mv -- "$next" "$call.in"; mv -- "$next.markers" "$call.in.markers"
+  if [ -n "$built" ]; then   # the same kind of input, for the same call
+    f="$(jq --arg s "$(sha_of "$call.in")" '.sha256 = $s' "$call.input.json")"; printf '%s\n' "$f" > "$call.input.json"
+  fi
   echo "repeat: $name is asked for once more, in the same cycle: $call.in, $(grep -c . "$call.in.markers") new read marker(s); the refused output is $call.refused.json"
 }
 
@@ -622,6 +644,7 @@ cmd_decide() {
     for f in "$5" "$6"; do [ -f "$f" ] || die 2 "no such identifiers file: $f"; done
     idsf=("$5" "$6")
   fi
+  [ "$cycle" != 2 ] || check_same "$4"
   all='[]'
   for n in claude codex; do
     f="$3"; shift
@@ -961,7 +984,8 @@ make_copy() {
 # names (<step>-c<n>-codex), the exit code and the tokens Codex reported. A failure to log
 # never changes the review's result. <prefix>.call.json keeps the same line for the caller.
 # model and effort are what Codex printed, null when it did not; model_asked is the level's. blocking counts the
-# findings of an output that has any, whether check accepts it or not.
+# findings of an output that has any, whether check accepts it or not. input and input_rule say what a second cycle of the diff review
+# was given (second-input.sh); null for any other call.
 log_call() { # prefix rc seconds output
   local base step="" cycle="null" tokens="null" t line model effort blocking="null"
   base="$(basename "$1")"
@@ -973,10 +997,11 @@ log_call() { # prefix rc seconds output
   [ "$2" -ne 0 ] || blocking="$(jq -e '.blocking_findings | arrays | length' "$4" 2>/dev/null)" || blocking="null"
   line="$(jq -cn --argjson at "$(date +%s)" --arg step "$step" --argjson cycle "$cycle" --argjson exit "$2" --argjson tokens "$tokens" \
        --arg model "$model" --arg effort "$effort" --argjson seconds "$3" --argjson blocking "$blocking" --arg level "$LEVEL" \
-       --arg asked "$LEVEL_MODEL" --arg version "$CODEX_VERSION" --arg check "$MODEL_CHECK" 'def opt: if . == "" then null else . end;
+       --arg asked "$LEVEL_MODEL" --arg version "$CODEX_VERSION" --arg check "$MODEL_CHECK" \
+       --argjson given "$(given_input "$1")" 'def opt: if . == "" then null else . end;
        {at_epoch: $at, step: ($step | opt), cycle: $cycle, exit: $exit, tokens: $tokens,
         model: ($model | opt), effort: ($effort | opt), seconds: $seconds, level: $level, model_asked: $asked,
-        model_check: ($check | opt), codex_version: ($version | opt), blocking: $blocking}')" \
+        model_check: ($check | opt), codex_version: ($version | opt), blocking: $blocking} + $given')" \
     && printf '%s\n' "$line" > "$1.call.json" && mkdir -p "$(dirname "$RUN_LOG")" 2>/dev/null \
     && printf '%s\n' "$line" >> "$RUN_LOG" 2>/dev/null || echo "codex: call not logged for the run record"
 }
@@ -1088,6 +1113,7 @@ cmd_codex() {
   local input="$1" out="$2" prefix="$3" ids="${4:-}"
   # one call, then at most one repeat: an output that is there is never asked for again by hand
   [ ! -s "$out" ] || die 12 "this call was made: $out is there. A refused output is asked for once more through: review.sh repeat <dir>/<step>-c<n>-codex, and only once"
+  check_given "$input" "$prefix"
   CALL_INPUT="$input"
   run_codex codex "$input" "$out" "$prefix" "$SCHEMA"   # on its own, so that set -e stays on inside it
   if [ -f "$input.markers" ]; then
@@ -1148,6 +1174,8 @@ case "${1:-}" in
            files=(); for f in "$@"; do files+=("$(abs "$f")"); done; cmd_noids "${files[@]}" ;;
   decide)  [ $# -eq 5 ] || [ $# -eq 7 ] || die 2 "usage: decide <plan|diff|breakdown> <1|2> <claude.json|invalid> <codex.json|invalid> [<claude.ids> <codex.ids>]"
            shift; cmd_decide "$@" ;;
+  version) [ $# -eq 2 ] || die 2 "usage: version <dir>/diff-c1";         cmd_version "$(abs "$2")" ;;
+  second)  [ $# -ge 3 ] || die 2 "$usage_second"; second_call="$(abs "$2")"; shift 2; cmd_second "$second_call" "$@" ;;
   codex)   [ $# -eq 4 ] || [ $# -eq 5 ] || die 2 "usage: codex <input> <output.json> <prefix> [<ids>]"
            cmd_codex "$(abs "$2")" "$(abs "$3")" "$(abs "$4")" "${5:+$(abs "$5")}" ;;
   ask)     [ $# -eq 5 ] || die 2 "usage: ask <input> <output.json> <prefix> <schema.json>"
@@ -1157,5 +1185,5 @@ case "${1:-}" in
              5) [ "$4" = --markers ] || die 2 "$usage_validate"; validate_markers="$(abs "$5")" ;;
              *) die 2 "$usage_validate" ;; esac
            cmd_validate "$(abs "$2")" "$(abs "$3")" "$validate_markers" ;;
-  *) die 2 "usage: review.sh scan|guard|compare|mark|check|repeat|ids|obligations|pending|idsfile|noids|decide|targeted|settle|codex|ask|validate ..." ;;
+  *) die 2 "usage: review.sh scan|guard|compare|mark|check|repeat|ids|obligations|pending|idsfile|noids|decide|targeted|settle|version|second|codex|ask|validate ..." ;;
 esac

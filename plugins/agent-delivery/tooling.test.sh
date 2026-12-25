@@ -211,7 +211,14 @@ ok "one file names the models" '[ "$named" = skills/fix-issue/codex-levels.json 
 ok "no script gives Codex an effort but by its level" '! (cd "$PLUG" && git ls-files -co --exclude-standard "*.sh" | grep -v "\.test\.sh$" | while IFS= read -r f; do grep -HnE "REVIEW_EFFORT|model_reasoning_effort|^EFFORT=" "$f"; done | grep .)'
 ok "SKILL.md: nobody gives a level, a model or an effort, and the line is reported" 'cycle | grep -F "never pass \`-m\`" | grep -F "a level, a model or an effort" | grep -qF "codex: level" && section 10 11 | flat | grep -qF "the \`codex: level\` line"'
 ok "README: 1.20.0, the levels, how to change them, the key and its example" 'grep -qF "| 1.20.0 |" "$ROOT/README.md" && grep -qF "## The levels of the calls to Codex" "$ROOT/README.md" && grep -qF "\"critical_areas\"" "$ROOT/README.md" && ! grep -qF "REVIEW_EFFORT" "$ROOT/README.md" && (for l in critical careful routine; do grep -qF "| \`$l\` | $(jq -r --arg l "$l" ".levels[\$l] | .model + \" | \" + .effort" "$PLUG/skills/fix-issue/codex-levels.json") |" "$ROOT/README.md" || exit 1; done)'
-ok "plugin.json: 1.20.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.20.0 ]'
+# What the second reviewer reads in the second cycle of the diff review (issue #43)
+ok "SKILL.md: the version is kept with the inputs of the first cycle, and a script builds the second reviewer's second input" 'cycle | grep -E "review.sh version <dir>/diff-c1.*review.sh second <dir>/diff-c2" | grep -F "\`same\`" | grep -F "\`correction\`" | grep -qF "\`whole\`"'
+ok "SKILL.md: nobody chooses the word, and the subagent reads the whole diff in both cycles" 'cycle | grep -F "Nobody chooses the word, you included" | grep -qF "The \`reviewer\` subagent gets the whole \`git diff main\` in both cycles"'
+ok "SKILL.md: same: decide takes the first output" 'deciding | grep -F "\`same\`" | grep -qF "<dir>/diff-c1-codex.json"'
+ok "SKILL.md: the pull request names the input given and the rule" 'section 10 11 | flat | grep -qF "the \`second:\` line"'
+ok "design-bp and design: nothing of it" '! grep -rqE "review.sh (version|second)|second-input" "$PLUG/skills/design-bp" "$PLUG/skills/design"'
+ok "README: 1.21.0, the three words and the rules" 'grep -qF "| 1.21.0 |" "$ROOT/README.md" && grep -qF "## The second cycle of the diff review" "$ROOT/README.md" && grep -qF "second-input.sh" "$ROOT/README.md"'
+ok "plugin.json: 1.21.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.21.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

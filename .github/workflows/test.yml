@@ -93,6 +93,9 @@ jobs:
           - name: Level of a call to Codex
             run: bash plugins/agent-delivery/skills/fix-issue/codex-level.test.sh
 
+          - name: Input of the second cycle of the diff review
+            run: bash plugins/agent-delivery/skills/fix-issue/second-input.test.sh
+
           - name: Software contract of a Business Process
             run: bash plugins/agent-delivery/skills/design-bp/contract.test.sh
 

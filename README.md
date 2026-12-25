@@ -19,7 +19,7 @@ In `plugins/agent-delivery/`:
 
 | Path | Content |
 | --- | --- |
-| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths, and check that the maintainer has approved them (`protected-paths.sh`, with `protected-paths.jq`: see [What opens a protected path](#what-opens-a-protected-path)), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`, and `codex-level.sh`, which finds the level of each call to Codex among those of `codex-levels.json`: see [The levels of the calls to Codex](#the-levels-of-the-calls-to-codex); an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). `security-pass.sh`, with `security-output.schema.json`, bounds the security pass, and `withheld.sh`, with `withheld.jq`, keeps a weakness out of public texts: see [Security in a delivery](#security-in-a-delivery). `run-report.sh`, with `run-report.jq`, measures how runs follow the skill: see [Measure how runs follow the skill](#measure-how-runs-follow-the-skill). `diff-focus.sh`, with the texts of `topics/`, lists the quality rules that a diff touches and picks what its reviewers look at: see [The quality rules a diff touches](#the-quality-rules-a-diff-touches). `issue-areas.sh`, with `issue-areas.jq`, reads where an issue is expected to work, and names the pairs that overlap: see [The code areas of an issue](#the-code-areas-of-an-issue). |
+| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths, and check that the maintainer has approved them (`protected-paths.sh`, with `protected-paths.jq`: see [What opens a protected path](#what-opens-a-protected-path)), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`, and `codex-level.sh`, which finds the level of each call to Codex among those of `codex-levels.json`: see [The levels of the calls to Codex](#the-levels-of-the-calls-to-codex); and `second-input.sh`, which builds what Codex reads in the second cycle of a diff: see [The second cycle of the diff review](#the-second-cycle-of-the-diff-review); an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). `security-pass.sh`, with `security-output.schema.json`, bounds the security pass, and `withheld.sh`, with `withheld.jq`, keeps a weakness out of public texts: see [Security in a delivery](#security-in-a-delivery). `run-report.sh`, with `run-report.jq`, measures how runs follow the skill: see [Measure how runs follow the skill](#measure-how-runs-follow-the-skill). `diff-focus.sh`, with the texts of `topics/`, lists the quality rules that a diff touches and picks what its reviewers look at: see [The quality rules a diff touches](#the-quality-rules-a-diff-touches). `issue-areas.sh`, with `issue-areas.jq`, reads where an issue is expected to work, and names the pairs that overlap: see [The code areas of an issue](#the-code-areas-of-an-issue). |
 | `skills/design/` | The skill `/agent-delivery:design <issue or brief file> [local\|structural]`: Claude and Codex design one decision together, before any plan. See [Design a decision](#design-a-decision). Its script, `design.sh`, builds what each designer is given, refuses what they may not answer, computes the version they sign, the outcome of each choice and the record; its three `*.schema.json` are the forms of an answer, a proposal and a verdict. |
 | `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process, then to its software contract. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `split.sh`, with `split.jq` and the three `split*.schema.json`, holds the split of a feature by two models, its record and its issues; `check.sh` checks the documents and their trace without a model; `contract.sh` holds the states and the request of the software contract, `check-contract.sh` checks it, `software-contract.md` gives its steps, and `check-common.sh` is what both checks share; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
@@ -85,7 +85,7 @@ Both reviewers of a cycle work at the same time, and the cycle waits for the las
 other is kept, and only the call that failed is made again.
 
 The run record gives, for each call to Codex, its step, cycle, exit code, tokens, seconds, level, the model asked (`model_asked`), the model
-and the reasoning effort that Codex printed (`model`, `effort`), the version of its CLI and the number of blocking findings (`codex.calls`), and for each review of the subagent its step, cycle and seconds (`claude_reviews`), a repeat being an entry
+and the reasoning effort that Codex printed (`model`, `effort`), the version of its CLI, the number of blocking findings, and what a second cycle of the diff review was given (`input`, `input_rule`) (`codex.calls`), and for each review of the subagent its step, cycle and seconds (`claude_reviews`), a repeat being an entry
 of its own. What could not be read is `null`. The format stays `run-record/1`: a version only adds keys, so
 that a reader of the earlier records reads these too, and the reverse.
 
@@ -142,6 +142,33 @@ the account refuses makes Codex unavailable (`6`): the call is not made again, a
 
 The calls need a Codex CLI whose `codex exec` has `--effort`; 0.180.0 has it, and says that the former setting, `-c model_reasoning_effort`, is deprecated.
 `agent-delivery-report` gives, for each level, its calls, tokens, seconds and blocking findings, and how many of its reviews needed a second cycle.
+
+## The second cycle of the diff review
+
+In the first cycle, both reviewers read the whole diff. In the second, which verifies, the subagent reads it whole again, and Codex reads the
+correction. `review.sh version` keeps the version that Codex reads in the first cycle, in the run's scratch directory; `review.sh second` compares it
+with the work tree, and builds Codex's input from its own answer (`second-input.sh`). It prints one line, `second: <word>; rule: <rule>; decided by: <what>`:
+
+| Word | What Codex gets |
+| --- | --- |
+| `same` | Nothing: the work tree has not changed since an approval that left nothing open. Codex is not called, and `decide` takes its first output |
+| `correction` | The issue, the maintainer's change of scope, what Codex left open with what the author changed for each point, the difference between the two versions, the list of the files of the whole diff, the output of the verification and the quality rules. It may read the whole change in its copy of the work tree, and still reports a material defect found anywhere |
+| `whole` | The same with the whole diff, as before |
+
+It is `whole` when one of these holds:
+
+- Codex's first output was refused, or either reviewer found a P0;
+- `main` is another commit;
+- the correction touches a file of a critical area, a sensitive area or a protected path that the first diff did not touch, or changes a binary file;
+- the diff touches a critical area, and the first call was not made at the level `critical`;
+- the correction has more changed lines than half of the first diff's;
+- nothing changed, but Codex's first output leaves something open;
+- the first version is missing, incomplete, altered or not the tree that Codex read; the versions cannot be compared; the profile or the
+  subagent's first output cannot be read.
+
+Nobody gives the word. `review.sh codex` refuses (`2`) a second-cycle input that the script did not build, or that changed since. The level of
+the call does not depend on it. The run record keeps the word and the rule of each call (`input`, `input_rule`); after `same` there is no call, so only
+the pull request says it. `agent-delivery-report` gives, for `correction` and `whole`, the calls, their median tokens and their blocking findings.
 
 ## What follows the pull request
 
@@ -641,6 +668,7 @@ fixes the repository.
 | Nothing. The clones are updated by `identity/claude-agent-update.sh`: see [Update it in a product](#update-it-in-a-product) | 1.18.0 |
 | Nothing. A design of `/agent-delivery:design` is now kept under `~/.local/state/agent-delivery/designs/`, and one whose Codex call got no answer can be taken up: see [A design on hold](#a-design-on-hold) | 1.19.0 |
 | Nothing: `critical_areas` is optional, and without it the sensitive areas are read as critical. **An earlier version refuses a profile that has it**: add the key in the pull request that moves the pin to 1.20.0 or later, never before, and take it out in one that moves the pin back. The Codex CLI of each computer needs `codex exec --effort`, and an account that may use the models of [the levels](#the-levels-of-the-calls-to-codex). In the run record, each entry of `codex.calls` has four more keys | 1.20.0 |
+| Nothing. In the second cycle of the diff review, Codex reads the correction, or the whole diff when a rule asks for it: see [The second cycle of the diff review](#the-second-cycle-of-the-diff-review). In the run record, each entry of `codex.calls` has two more keys | 1.21.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`
