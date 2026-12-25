@@ -130,12 +130,27 @@ def median: sort | if length == 0 then null elif length % 2 == 1 then .[length /
 def measured: map(select(. != null)) | {median: (median | if . == null then null else . * 100 | round / 100 end), of: length};
 def tally: group_by(.) | map({key: (.[0] | tostring), value: length}) | from_entries;
 
+# What each level of the calls to Codex cost and gave (issue #41). calls, tokens and seconds are those of every call, a failed one
+# and a refused one included. The findings are those of the last output of a cycle, since a refused output is asked for again. A
+# review is a plan's or a diff's first cycle that Codex answered, for the level that made it, whichever made its second cycle.
+def total: map(select(. != null)) | {total: (add // 0), of: length};
+def by_level:
+  [ .[] | .run_id as $id | .calls[]? | . + {run: $id} ] as $calls
+  | ([ $calls[] | select(.exit == 0) ] | group_by([.run, .step, .cycle]) | map(last)) as $last
+  | [ $last[] | select(.cycle == 1) | select(of("plan"), of("diff")) ] as $reviews
+  | {levels: (["critical", "careful", "routine"] | map(. as $l | [ $calls[] | select(.level == $l) ] as $c
+       | [ $reviews[] | select(.level == $l) ] as $r
+       | {key: $l, value: {calls: ($c | length), tokens: ($c | map(.tokens) | total), seconds: ($c | map(.seconds) | total),
+           blocking_findings: ([ $last[] | select(.level == $l) | .blocking // 0 ] | add // 0), reviews: ($r | length),
+           second_cycles: ([ $r[] | . as $one | select(any($calls[]; .run == $one.run and .step == $one.step and .cycle == 2)) ] | length)}}) | from_entries),
+     calls_without_level: ([ $calls[] | select(.level == null) ] | length)};
+
 def report:
   . as $f | runs as $runs
   | ({calls: null, plans: [], stops: []} | RULES) as $names
   | [ $runs[] | {run: {issue, run_id}, answers: RULES} ] as $judged
   | {schema: "run-report/1", repository, since, until, fetched_at, ignored,
-     period: {
+     period: ({
        runs: ($runs | length),
        unreadable: ([ $f.comments[] | posted($f.since; $f.until) | select(.body | startswith("Run record:")) | select([ record ] == []) ] | length),
        outcomes: ($runs | map(.outcome // "unknown") | tally),
@@ -143,7 +158,7 @@ def report:
        cycles: ({plan: "plan", diff: "diff"} | map_values(. as $s | [ $runs[] | cycles($s) | length | select(. > 0) ] | tally)),
        minutes: ($runs | map(.duration_seconds // null | if . == null then null else . / 60 end) | measured),
        codex_tokens: ($runs | map(select((.calls // []) != []) | .codex.total_tokens) | measured),
-       estimated_usd: ($runs | map(select(.claude_cost.status == "estimated") | .claude_cost.estimated_usd) | measured)},
+       estimated_usd: ($runs | map(select(.claude_cost.status == "estimated") | .claude_cost.estimated_usd) | measured)} + ($runs | by_level)),
      rules: [ $names | to_entries[] | .key as $n | .value | {id, section, rule} + (
        [ $judged[] | .run + {answer: .answers[$n].run} ] | {
          followed: (map(select(.answer == "yes")) | length),
@@ -165,7 +180,9 @@ def page:
     (.cycles | to_entries[] | "review cycles of the \(.key): \(.value | to_entries | map("\(.key) in \(.value) runs") | join(", ") | if . == "" then "none" else . end)"),
     "median minutes: \(.minutes | value(""))",
     "median Codex tokens: \(.codex_tokens | value(""))",
-    "median estimated cost: \(.estimated_usd | value(" USD"))"),
+    "median estimated cost: \(.estimated_usd | value(" USD"))",
+    (.levels | to_entries[] | "level \(.key): " + (.value | "\(.calls) calls, \(.tokens.total) tokens (over \(.tokens.of)), \(.seconds.total) seconds (over \(.seconds.of)), \(.blocking_findings) blocking findings; \(.second_cycles) of its \(.reviews) reviews needed a second cycle")),
+    "calls without a level: \(.calls_without_level), made before 1.20.0"),
   "comments of other logins left out: \(.ignored)",
   "",
   "The rules are those of this version: a run made with an earlier version is judged by them too, and may have followed its own.",

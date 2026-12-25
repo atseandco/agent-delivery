@@ -26,7 +26,7 @@
 # the run's issue: first line "Run record: <outcome> on #<N>, ...", then a JSON block in the
 # format "run-record/1" (issues-convention.md). A version only adds keys to it: one that a record
 # lacks is one that its version did not measure. codex.calls holds {step, cycle, exit, tokens, model,
-# effort, seconds} and claude_reviews {step, cycle, seconds}, one entry per call, a repeat included;
+# effort, seconds, level, model_asked, codex_version, blocking}, where model and effort are what Codex printed, and claude_reviews {step, cycle, seconds}, one entry per call, a repeat included;
 # what could not be read is null. The targeted check of the plan (issue #25) is the step "plan-targeted", with a
 # null cycle: it is no cycle, and review_cycles leaves it out. steps {step, name, cycle, began_at} are those that run-watch.sh
 # saw, in order, and alerts {kind, count, repeats} the loops it warned of: alerts raised, and the most repetitions; both are null
@@ -111,7 +111,7 @@ close_run() { # file end_epoch end_source
      --arg status "$status" --argjson calls "$calls" --argjson docker "$docker" --argjson reviews "$reviews" '
     .status = "closed" | .ended_epoch = $end | .ended_at = $endiso | .end_source = $src
     | .duration_seconds = ($end - .started_epoch)
-    | .codex = { calls: [ $calls[] | {step, cycle, exit, tokens, model, effort, seconds} ],
+    | .codex = { calls: [ $calls[] | {step, cycle, exit, tokens, model, effort, seconds, level, model_asked, codex_version, blocking} ],
                  total_tokens: ([ $calls[] | .tokens // 0 ] | add // 0) }
     | .review_cycles = ([ $calls[] | select(.step != null and .cycle != null) ] | group_by(.step)
                         | map({ key: .[0].step, value: (map(.cycle) | max) }) | from_entries)

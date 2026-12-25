@@ -65,7 +65,6 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
 REVIEW="$HERE/../fix-issue/review.sh"
-EFFORT=high
 COMMENT_MAX=65536 # characters GitHub accepts in one comment
 
 die() { echo "design: $2" >&2; exit "$1"; }

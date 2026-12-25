@@ -211,6 +211,15 @@ bad "sensitive_areas: stake missing"     "$SAK | del(.sensitive_areas[0].stake)"
 bad "sensitive_areas: a blank stake"     "$SAK | .sensitive_areas[0].stake = \" \""       'sensitive_areas[0].stake'
 bad "sensitive_areas: an unknown key"    "$SAK | .sensitive_areas[0].severity = \"high\"" 'sensitive_areas[0].severity'
 
+# 12b. critical_areas: optional, in the form of sensitive_areas (issue #41)
+CAK='.critical_areas = [{"paths": ["src/auth/**"], "stake": "who may do what", "$comment": "kept"}]'
+variant "$CAK"; expect "critical_areas: valid, without sensitive_areas" 0 "$(run check)"
+variant "$CAK | $SAK"; expect "critical_areas: valid beside sensitive_areas" 0 "$(run check)"
+bad "critical_areas: an empty list"     '.critical_areas = []'                       'critical_areas'
+bad "critical_areas: paths missing"     "$CAK | del(.critical_areas[0].paths)"       'critical_areas[0].paths'
+bad "critical_areas: a blank stake"     "$CAK | .critical_areas[0].stake = \" \""    'critical_areas[0].stake'
+bad "critical_areas: never a model"     "$CAK | .critical_areas[0].model = \"m\""    'critical_areas[0].model'
+
 # 13. shared_resources: optional, and checked when it is there (issue #19)
 SRK='.shared_resources = [{"name": "migration-number", "what": "the next script", "paths": ["db/**"], "$comment": "kept"}, {"name": "staging", "what": "one environment"}]'
 variant "$SRK"; expect "shared_resources: valid, with and without paths" 0 "$(run check)"

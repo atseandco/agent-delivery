@@ -96,7 +96,6 @@ FIX="$HERE/../fix-issue"
 REVIEW="$FIX/review.sh"
 WITHHELD="$FIX/withheld.sh"
 GUARDS="$HERE/../../hooks/run-guards.sh"
-EFFORT=high
 COMMENT_MAX=65536 # characters GitHub accepts in one comment
 SERIES_MAX=2; QUESTIONS_MAX=8
 MISUSE=("acting for somebody else" "acting outside one's right" "acting after a right was withdrawn" "acting on another company's data" "acting by repetition")

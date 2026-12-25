@@ -67,6 +67,14 @@ stopped 34 attempts '.attempts_before = 3 | .codex = {calls: [], total_tokens: 0
 run 35 '.codex.calls += [{step: "plan-targeted", cycle: null, exit: 5}, {step: "plan-targeted", cycle: null, exit: 0}] | .claude_reviews += [{step: "plan-targeted", cycle: null}]'; plan 35 continue
 run 36 '.codex.calls = [.codex.calls[0], {step: "diff", cycle: 1, exit: 1}, {step: "diff2", cycle: 1, exit: 0}, {step: "diff2", cycle: 2, exit: 0}] | .claude_reviews = [.codex.calls[] | {step, cycle}]'; plan 36 continue   # a call that failed evaluated nothing
 run 37 .; plan 37 continue; plan 37 stop 10:30:00                                       # stopped on a protected path after the plan's review, then gone on
+# The levels of the calls (issue #41): a refused output and its repeat, a call that failed then answered, a second cycle
+run 38 '.codex.calls = [
+  {step: "plan", cycle: 1, exit: 0, tokens: 10, seconds: 1, level: "routine", blocking: 5}, {step: "plan", cycle: 1, exit: 0, tokens: 20, seconds: 2, level: "routine", blocking: 2},
+  {step: "plan", cycle: 2, exit: 0, tokens: 30, seconds: 3, level: "careful", blocking: 0}, {step: "plan-targeted", cycle: null, exit: 0, tokens: 1, seconds: 1, level: "routine", blocking: 1},
+  {step: "diff", cycle: 1, exit: 1, tokens: null, seconds: 4, level: "critical", blocking: null}, {step: "diff", cycle: 1, exit: 0, tokens: 300, seconds: 40, level: "critical", blocking: 1},
+  {step: "diff", cycle: 2, exit: 0, tokens: 40, seconds: 5, level: "routine", blocking: 0}]
+  | .claude_reviews = [.codex.calls[] | {step, cycle}]'; plan 38 continue
+run 39 '.codex.calls[1] += {seconds: 30, level: "critical", blocking: 0}'; plan 39 continue   # its plan was reviewed before the levels
 # A record of an earlier version: what it did not measure, and what its skill did not ask yet
 run 40 'del(.steps, .alerts, .claude_reviews) | .claude_cost = {estimated_usd: null, status: "not-read"}' '.body |= sub("## To weigh before merging\n\nNothing.\n\n"; "") | .commits[0].date = "2026-12-18T00:00:00Z"'; plan 40 continue; stop 40 failure 10:55:00
 note 41 11:00:00 $'Run record: unreadable\n\n```json\n{"schema": \n```'
@@ -109,16 +117,22 @@ is "  the rules that its version did not measure, or may not have had" "both-rev
 ok "each rule comes with a section that SKILL.md has" '(while IFS= read -r s; do grep -qE "^#+ $s" "$HERE/SKILL.md" || { echo "  absent: $s"; exit 1; }; done < <(jq -r ".rules[].section, .not_measurable[].section" "$W/r.json" | sort -u)) && [ -n "$(jq -r ".rules[].section" "$W/r.json")" ]'
 ok "what no trace can show is said, with what it would take" 'jq -e ".not_measurable | length >= 5 and all(.[]; (.rule | length) > 0 and (.needed | length) > 0)" "$W/r.json" >/dev/null'
 is "a record that cannot be read, or of another format, is counted apart" "2" "$(jq .period.unreadable "$W/r.json")"
-is "the period: runs, outcomes, reasons" '[33,{"interrupted":1,"pr-opened":27,"stopped":5},{"attempts":1,"because":1,"failure":1,"review":1,"reviewer-unavailable":1}]' "$(jq -c '.period | [.runs, .outcomes, .stop_reasons]' "$W/r.json")"
-is "medians, over the runs that measured" '{"minutes":{"median":60,"of":33},"codex_tokens":{"median":300,"of":32},"estimated_usd":{"median":10,"of":32}}' "$(jq -c '.period | {minutes, codex_tokens, estimated_usd}' "$W/r.json")"
-is "the cycles of each step, a call that failed left out" '{"plan":{"1":30},"diff":{"1":27,"2":1,"3":1}}' "$(jq -c '.period.cycles' "$W/r.json")"
+is "the period: runs, outcomes, reasons" '[35,{"interrupted":1,"pr-opened":29,"stopped":5},{"attempts":1,"because":1,"failure":1,"review":1,"reviewer-unavailable":1}]' "$(jq -c '.period | [.runs, .outcomes, .stop_reasons]' "$W/r.json")"
+is "medians, over the runs that measured" '{"minutes":{"median":60,"of":35},"codex_tokens":{"median":300,"of":34},"estimated_usd":{"median":10,"of":34}}' "$(jq -c '.period | {minutes, codex_tokens, estimated_usd}' "$W/r.json")"
+is "the cycles of each step, a call that failed left out" '{"plan":{"1":31,"2":1},"diff":{"1":28,"2":2,"3":1}}' "$(jq -c '.period.cycles' "$W/r.json")"
+lv() { jq -c --arg l "$1" '.period.levels[$l]' "$W/r.json"; }
+is "a level: its calls, tokens and seconds, every call; its findings, a refused output left out" '{"calls":3,"tokens":{"total":500,"of":2},"seconds":{"total":74,"of":3},"blocking_findings":1,"reviews":2,"second_cycles":1}' "$(lv critical)"
+is "  a targeted check is a call and no review; a second cycle counts for the level that made the first" '{"calls":4,"tokens":{"total":71,"of":4},"seconds":{"total":9,"of":4},"blocking_findings":3,"reviews":1,"second_cycles":1}' "$(lv routine)"
+is "  a level that made second cycles only" '{"calls":1,"tokens":{"total":30,"of":1},"seconds":{"total":3,"of":1},"blocking_findings":0,"reviews":0,"second_cycles":0}' "$(lv careful)"
+is "  the calls of the records without a level are counted apart" "$(jq '[.comments[].body | select(startswith("Run record:")) | (try (capture("```json\n(?<j>[\\s\\S]*?)\n```").j | fromjson) catch {}) | .codex.calls[]? | select(.level == null)] | length' "$W/t.json")" "$(jq '.period.calls_without_level' "$W/r.json")"
 
 # ---- the same file, the same report; one form for a person ----------------------------------------------------------------
 "$R" report "$W/t.json" > "$W/a.txt"; sleep 1; (cd / && TZ=Asia/Tokyo LC_ALL=C "$R" report "$W/t.json") > "$W/b.txt"
 ok "the same file gives the same report, byte for byte" '[ -s "$W/a.txt" ] && cmp -s "$W/a.txt" "$W/b.txt"'
 "$R" report --json "$W/t.json" | cmp -s - "$W/r.json"; is "  so does --json" 0 $?
 jq '.comments |= reverse | .pulls |= reverse' "$W/t.json" > "$W/t2.json"; "$R" report "$W/t2.json" | cmp -s - "$W/a.txt"; is "  whatever the order of the traces" 0 $?
-ok "for a person: the rule, its section, the counts and the runs" 'grep -qE "^ +26 +1 +0 +6 +.*subject" "$W/a.txt" && grep -A2 "subject" "$W/a.txt" | grep -qF "#15" && grep -qF "Not measurable" "$W/a.txt" && grep -qF "33 runs" "$W/a.txt"'
+ok "for a person: the rule, its section, the counts and the runs" 'grep -qE "^ +28 +1 +0 +6 +.*subject" "$W/a.txt" && grep -A2 "subject" "$W/a.txt" | grep -qF "#15" && grep -qF "Not measurable" "$W/a.txt" && grep -qF "35 runs" "$W/a.txt"'
+ok "  the levels, one line each" 'grep -qE "^level critical: 3 calls, 500 tokens \(over 2\), 74 seconds \(over 3\), 1 blocking findings; 1 of its 2 reviews needed a second cycle$" "$W/a.txt" && grep -qE "^calls without a level: [0-9]+" "$W/a.txt"'
 ok "  and that the rules are those of this version" 'grep -qiF "earlier version" "$W/a.txt"'
 jq '.comments = [] | .pulls = []' "$W/t.json" > "$W/none.json"; "$R" report "$W/none.json" > "$W/none.txt"; is "no run at all: said, exit 0" "0 yes" "$? $(grep -qF '0 runs' "$W/none.txt" && echo yes)"
 echo '{"schema":"other"}' > "$W/bad.json"; "$R" report "$W/bad.json" > /dev/null 2>&1; is "another file: exit 2" 2 $?

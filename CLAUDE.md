@@ -57,6 +57,7 @@ bash plugins/agent-delivery/skills/design-bp/split.test.sh       # needs pnpm an
 bash plugins/agent-delivery/skills/design-bp/check.test.sh
 bash plugins/agent-delivery/skills/design-bp/check-contract.test.sh
 bash plugins/agent-delivery/skills/design-bp/contract.test.sh    # needs pnpm and the npm registry
+bash plugins/agent-delivery/skills/fix-issue/codex-level.test.sh # needs pnpm and the npm registry
 bash plugins/agent-delivery/skills/fix-issue/design-checks.test.sh
 bash plugins/agent-delivery/skills/fix-issue/diff-focus.test.sh  # needs pnpm and the npm registry
 bash plugins/agent-delivery/skills/fix-issue/issue-areas.test.sh
