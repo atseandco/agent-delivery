@@ -1,0 +1,51 @@
+{
+  "$comment": "What the tooling needs to know about its own repository (issue #64, ADR-ORG-016). Read by the version that .claude/settings.json pins, not by the one under change. Checked in the CI by ci/check-self.sh.",
+  "schema": "agent-profile/1",
+  "repository": "atseandco/agent-delivery",
+  "logins": { "agent": "tooling-agents[bot]", "maintainer": "michaelatsey" },
+  "decisions_index": "docs/decisions/decisions-index.md",
+  "issues": { "convention": "docs/issues-convention.md", "classification": "native-types", "labels": [] },
+  "protected_paths": [
+    { "class": 7, "patterns": ["docs/decisions/**"] },
+    { "class": 6, "patterns": [".claude/**", "CLAUDE.md", "**/CLAUDE.md", "AGENTS.md", ".mcp.json", ".github/**"] }
+  ],
+  "risk_classes": [
+    { "$comment": "The plugin is the rules of the agents of every product: its diff is read before a merge (ADR-ORG-020), though its paths need no approval of their own.", "class": 6, "patterns": ["plugins/**", ".claude-plugin/**", "ci/**"] },
+    { "class": 1, "patterns": ["README.md", "docs/issues-convention.md"] }
+  ],
+  "sensitive_areas": [
+    { "paths": ["plugins/agent-delivery/hooks/**", "plugins/agent-delivery/skills/fix-issue/*.sh", "plugins/agent-delivery/skills/fix-issue/*.jq", "plugins/agent-delivery/skills/fix-issue/*.json"], "stake": "what stops a run, what it may change alone, and whether a review took place" },
+    { "paths": ["plugins/agent-delivery/identity/**"], "stake": "the identity and the tokens that agents hold, and what may start without anyone watching" },
+    { "paths": [".github/workflows/**", ".claude/**"], "stake": "the checks that a change has to pass, and the permissions of the sessions" }
+  ],
+  "critical_areas": [
+    { "paths": ["plugins/agent-delivery/hooks/run-guards.sh", "plugins/agent-delivery/hooks/run-bounds.sh", "plugins/agent-delivery/hooks/hooks.json"], "stake": "the guards and the bounds of a run" },
+    { "paths": ["plugins/agent-delivery/skills/fix-issue/review.sh", "plugins/agent-delivery/skills/fix-issue/protected-paths.sh", "plugins/agent-delivery/skills/fix-issue/security-pass.sh", "plugins/agent-delivery/skills/fix-issue/withheld.sh"], "stake": "the decision of a review, the paths that only the maintainer opens, and what is never published" },
+    { "paths": ["plugins/agent-delivery/identity/github-app-token.sh", "plugins/agent-delivery/identity/claude-agent.sh", "plugins/agent-delivery/identity/dispatch.sh", "plugins/agent-delivery/identity/bin/**"], "stake": "the tokens of the agents, and the sessions that nobody watches" }
+  ],
+  "shared_resources": [
+    { "name": "plugin-version", "what": "the version of the plugin, which every change of it raises", "paths": ["plugins/agent-delivery/.claude-plugin/plugin.json"] },
+    { "name": "decision-record", "what": "the next number of a decision, and the index", "paths": ["docs/decisions/**"] },
+    { "name": "readme", "what": "the README, which most changes complete", "paths": ["README.md"] }
+  ],
+  "launch_limits": { "in_progress": 1 },
+  "verification": [ { "paths": ["**"], "instructions": "CLAUDE.md" } ],
+  "review_topics": {
+    "quality-rules": ["ci/**", "plugins/agent-delivery/tooling.test.sh", ".github/workflows/**"],
+    "silent-failures": ["**/*.sh", "**/*.jq"],
+    "tests": ["**/*.test.sh", "**/*fixtures.sh"]
+  },
+  "board": {
+    "feature": "Feature",
+    "priorities": ["Urgent", "High", "Medium", "Low"],
+    "by_hand": "by-hand",
+    "headings": ["Goal", "Context", "Scope", "Out of scope", "Done when", "Proof"]
+  },
+  "run_bounds": {
+    "$comment": "360 minutes, twice a product's: the suites alone take 10 to 20 minutes, and are run before each push.",
+    "attempts_per_issue": 3,
+    "main_moved_free_stops_per_issue": 2,
+    "minutes_per_run": 360,
+    "minutes_per_codex_review": 15
+  }
+}

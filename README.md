@@ -6,12 +6,12 @@ one GitHub issue to one reviewed pull request, and the marketplace that lists it
 this tooling at a commit.
 
 Imported from [michaelatsey/saas-btp at `c3d52a7`](https://github.com/michaelatsey/saas-btp/commit/c3d52a722ee055cb2e253a79cd5d6554a5f1f640)
-(michaelatsey/saas-btp#460). The decisions behind it stay there:
-[ADR-ORG-015](https://github.com/michaelatsey/saas-btp/blob/46e4ce7cb33a928ea352d2df719941264d3aa1f8/.claude-context/context/decisions/ai-os/ADR-ORG-015-agents-act-through-a-github-app-in-atseandco-repositories.md)
+(michaelatsey/saas-btp#460). The decisions behind it are in [`docs/decisions/`](docs/decisions/decisions-index.md):
+[ADR-ORG-015](docs/decisions/ADR-ORG-015-agents-act-through-a-github-app-in-atseandco-repositories.md)
 (the agents' GitHub App) and
-[ADR-ORG-016](https://github.com/michaelatsey/saas-btp/blob/46e4ce7cb33a928ea352d2df719941264d3aa1f8/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md)
-(one tooling, a profile per repository). The other `ADR-…` and issue numbers cited in the scripts
-are that repository's too.
+[ADR-ORG-016](docs/decisions/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md)
+(one tooling, a profile per repository) first. This repository applies its own tooling to itself, at the release that
+`.claude/settings.json` pins. The older issue numbers cited in the scripts are those of michaelatsey/saas-btp.
 
 ## What the plugin holds
 
@@ -69,12 +69,12 @@ top-level `bin/`.
 When a reviewer's output fails its checks, `review.sh repeat` asks for it once more, in the same cycle: the same input, the
 check's error, new read markers. The refused output stays beside the accepted one, as `<call>.refused.json`. Refused twice, it
 is one blocking finding, as before
-([ADR-ORG-017](https://github.com/michaelatsey/saas-btp/tree/main/.claude-context/context/decisions), section 5).
+([ADR-ORG-017](docs/decisions/ADR-ORG-017-structural-choices-are-designed-by-two-models.md), section 5).
 
 ## An earlier P1 left open at the plan review
 
 When a plan's second cycle leaves nothing to stop for but earlier P1s, `decide` answers `settle` in place of `stop`
-([ADR-ORG-017](https://github.com/michaelatsey/saas-btp/tree/main/.claude-context/context/decisions), section 4). For each point the author
+([ADR-ORG-017](docs/decisions/ADR-ORG-017-structural-choices-are-designed-by-two-models.md), section 4). For each point the author
 revises the plan, and the reviewer who raised it checks its own points once (`review.sh targeted`), or disputes it. `review.sh settle` then
 closes what is resolved, and carries to the diff review, with the reviewer's own criterion, a disagreement whose choice is
 local and reversible: the author's written answers say so, and no path is protected by the profile. Any other one stops the
@@ -776,7 +776,7 @@ One pull request in the product's repository.
    instance. They are whole minutes, so a shorter interval shows nothing more. One refresh takes about 13 ms, reads one small local file, and calls neither git nor the
    network. With it, a session that ends without its `SessionEnd` hook has its run recorded as ended at its last refresh, idle time included, as one that ends normally does.
    Without the status line, a run record carries no cost, recorded as not read, never as zero
-   ([ADR-ORG-016](https://github.com/michaelatsey/saas-btp/blob/46e4ce7cb33a928ea352d2df719941264d3aa1f8/.claude-context/context/decisions/ai-os/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md), §6).
+   ([ADR-ORG-016](docs/decisions/ADR-ORG-016-one-agent-tooling-and-a-profile-per-repository.md), §6).
 
 4. `.gitignore` ignores `.claude/logs/`, where the hooks keep their state, and `AGENTS.md` at the root
    says what makes a review finding blocking: both reviewers apply it.

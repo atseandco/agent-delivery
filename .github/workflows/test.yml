@@ -150,6 +150,9 @@ jobs:
           - name: Schema check's own tests
             run: bash ci/check-review-schema.test.sh
 
+          - name: Check of this repository's own tests
+            run: bash ci/check-self.test.sh
+
       # Alone: it checks how long a scan takes, and beside the group above it did not always end in time.
       - name: Withheld points
         run: bash plugins/agent-delivery/skills/fix-issue/withheld.test.sh
@@ -164,3 +167,6 @@ jobs:
 
       - name: Output schemas against the strict-mode rules
         run: bash ci/check-review-schema.sh
+
+      - name: This repository against the release that it pins
+        run: bash ci/check-self.sh
