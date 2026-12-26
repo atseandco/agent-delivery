@@ -53,7 +53,7 @@ session="${CLAUDE_CODE_SESSION_ID:-}"; [ "$now" -eq 0 ] || session=""
 if [[ "$session" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]]; then
   if mkdir -p "$STATE" 2>/dev/null; then echo "#$pr" > "$STATE/$session.opened" || true; fi
   limit="$(jq -r '.run_bounds.minutes_per_run | select(type == "number" and . > 0) * 60 | floor' "${AGENT_PROFILE:-$ROOT/.claude/agent-profile.json}" 2>/dev/null || true)"
-  start="$(cat "$STATE/$session.start" 2>/dev/null || true)"
+  start="$(CLAUDE_PROJECT_DIR="$ROOT" bash "$(dirname "$(realpath "$0")")/../../hooks/run-bounds.sh" began "$session" || true)"
   if [[ "$limit" =~ ^[0-9]+$ ]] && [[ "$start" =~ ^[0-9]+$ ]] && [ $((start + limit - MARGIN)) -lt "$deadline" ]; then
     deadline=$((start + limit - MARGIN))
   fi

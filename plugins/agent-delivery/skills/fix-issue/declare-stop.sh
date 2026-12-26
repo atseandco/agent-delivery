@@ -57,7 +57,7 @@ printf 'Run stopped: %s\n\n- Value: %s\n- Limit: %s\n- Done: %s\n- Stopped at: %
   "$reason" "$value" "$limit" "$done_text" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$body"
 if [ "$reason" = reviewer-unavailable ]; then
   root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; until=""; tree=""
-  start="$(cat "$root/.claude/logs/runs/${CLAUDE_CODE_SESSION_ID:-none}.start" 2>/dev/null || true)"
+  start="$(CLAUDE_PROJECT_DIR="$root" bash "$(dirname "$(realpath "$0")")/../../hooks/run-bounds.sh" began "${CLAUDE_CODE_SESSION_ID:-none}" 2>/dev/null || true)"
   limit_s="$(jq -r '.run_bounds.minutes_per_run | select(type == "number" and . > 0) * 60 | floor' "${AGENT_PROFILE:-$root/.claude/agent-profile.json}" 2>/dev/null || true)"
   if [[ "$start" =~ ^[0-9]+$ ]] && [[ "$limit_s" =~ ^[0-9]+$ ]]; then
     until=" It can until $(date -u -d "@$((start + limit_s))" +%Y-%m-%dT%H:%MZ), when it reaches its duration bound."

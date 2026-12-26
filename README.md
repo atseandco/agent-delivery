@@ -183,7 +183,7 @@ is refused with one more than its list (`identity/README.md`): do not add it. A 
 where GitHub refuses, the run says so in one line. Commit statuses are not read.
 
 A stop `reviewer-unavailable` leaves the change uncommitted in the work tree. Its comment says what to repair, and until when
-the same session can go on from the refused call: `minutes_per_run` after that session started.
+the same session can go on from the refused call: `minutes_per_run` after that session started. Without anyone watching, the dispatcher takes it up again by itself when the reviewer's quota is back.
 
 ## What opens a protected path
 
@@ -326,7 +326,7 @@ left to the check that `fix-issue` makes at its plan.
 
 ## Go on without anyone watching
 
-`claude-agent dispatch <name>...` starts one item after another, within bounds, and sets aside what needs the maintainer, which `claude-agent daily` then names. It runs in an environment that root declared isolated, and refuses any other, where
+`claude-agent dispatch <name>...` starts one item after another, within bounds, and sets aside what needs the maintainer, which `claude-agent daily` then names. An item that the second reviewer's quota interrupted comes back by itself. It runs in an environment that root declared isolated, and refuses any other, where
 `--dry-run` says what it would start. `claude-agent dispatch --stop` ends everything. See
 [the launcher's README](plugins/agent-delivery/identity/README.md#go-on-without-anyone-watching) and [what the machine needs](plugins/agent-delivery/identity/machine.md).
 
@@ -814,6 +814,7 @@ fixes the repository.
 | Nothing: `risk_classes` and `deployments` are optional. Without the first, no sheet of `daily.sh` is enough for a path that is not protected; without the second, a proof reports no deployment. **An earlier version refuses a profile that has one of them**: add them in the pull request that moves the pin to 1.24.0 or later, never before, and take them out in one that moves the pin back. A `Run stopped:` comment counts as an attempt only from a login of the profile | 1.24.0 |
 | Nothing: `launch_limits` is optional, and without it nothing limits `claude-agent next`. **An earlier version refuses a profile that has it**: add it in the pull request that moves the pin to 1.25.0 or later, never before, and take it out in one that moves the pin back. In the workspaces table of a computer, `next`, `board`, `daily` and `after-merge` can no longer name a workspace. A run record tells a stop only when a login of the profile declared it | 1.25.0 |
 | Nothing. In the workspaces table of a computer, `dispatch` can no longer name a workspace. `claude-agent dispatch` needs a machine of its own: see [Go on without anyone watching](#go-on-without-anyone-watching) | 1.26.0 |
+| Nothing. On the machine of the dispatcher, the stable copy and the product's pin move together: an item [comes back by itself](plugins/agent-delivery/identity/README.md#go-on-without-anyone-watching) only with both at 1.27.0 or later. Its user leaves the groups that `machine.md` lists | 1.27.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`

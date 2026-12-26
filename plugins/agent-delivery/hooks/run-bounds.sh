@@ -6,11 +6,18 @@
 #   run-bounds.sh pre-tool-use    PreToolUse: refuses every tool call once the run has
 #                                 lasted minutes_per_run, except the command that
 #                                 declares the stop (skills/fix-issue/declare-stop.sh of the plugin)
+#   run-bounds.sh began <session> no hook: prints the time from which minutes_per_run counts, for pr-checks.sh and
+#                                 declare-stop.sh; nothing when the session has no start
 #
 # The limit comes from run_bounds of the repository profile, .claude/agent-profile.json
 # (AGENT_PROFILE overrides it, for tests).
 # The start of a run is kept per session in .claude/logs/runs/<session_id>.start, which git
 # ignores. Nothing here reads the status line.
+#
+# The time that a run did not work is left out in one case (atseandco/agent-delivery#59): a session of the dispatcher, whose worker
+# (identity/dispatch.sh) measured in the stream how long it waited for a quota, or between its end and its return, and keeps it in the
+# session's record. The record is read only for that very session, at work, while that worker lives; when anything of it is
+# missing or cannot be, the time counts. A supervised session has no such record: all its time counts.
 #
 # A missing tool or an unreadable bounds file refuses the tool call (exit 2, message on
 # stderr) rather than letting the bound stop acting silently. One command still runs without
@@ -28,6 +35,25 @@ STOP_SCRIPT="$PLUGIN/skills/fix-issue/declare-stop.sh"
 fail() { echo "run-bounds: $1" >&2; exit 2; }
 
 command -v jq >/dev/null 2>&1 || fail "jq is required to check the run bounds; install it or stop the run"
+
+# left_out <session> <start>: the seconds that its record leaves out, 0 in doubt
+left_out() {
+  local f waited pid started boot
+  [ -n "${AGENT_DELIVERY_DISPATCH:-}" ] && [ "${AGENT_DELIVERY_SESSION:-}" = "$1" ] && . "$PLUGIN/identity/sessions.sh" 2>/dev/null || { echo 0; return; }
+  for f in "$AGENT_DELIVERY_DISPATCH"/*/*-"$1"*.json; do
+    { read -r waited && read -r pid && read -r started && read -r boot; } < <(jq -r --arg s "$1" --argjson most "$(( $(date +%s) - $2 ))" \
+      'select(.session == $s and .state == "started" and (.waited | type) == "number" and .waited >= 0 and .waited <= $most) | (.waited | floor), .pid, .started, .boot' "$f" 2>/dev/null) || continue
+    if alive "$pid" "$started" "$boot"; then echo "$waited"; return; fi
+  done
+  echo 0
+}
+
+if [ "${1:-}" = began ]; then
+  case "${2:-}" in ''|*[!A-Za-z0-9._-]*) exit 0 ;; esac
+  started="$(cat "$STATE/$2.start" 2>/dev/null)"
+  case "$started" in ''|*[!0-9]*) exit 0 ;; esac
+  echo $(( started + $(left_out "$2" "$started") )); exit 0
+fi
 
 input="$(cat)"
 session="$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null)" || fail "hook input is not JSON"
@@ -55,8 +81,8 @@ declared_stop() {
 
 case "${1:-}" in
   session-start)
-    # A resumed or compacted session keeps the start it already has; a new one gets now.
-    note_start
+    # A resumed or compacted session keeps the start it already has; a new one gets now. The file's date tells the dispatcher that this hook ran
+    note_start; touch "$start_file"
     exit 0
     ;;
   pre-tool-use)
@@ -77,7 +103,7 @@ case "${1:-}" in
     started="$(cat "$start_file")"
     case "$started" in ''|*[!0-9]*) fail "unreadable start in $start_file" ;; esac
     now="$(date +%s)"
-    elapsed=$(( (now - started) / 60 ))
+    elapsed=$(( (now - started - $(left_out "$session" "$started")) / 60 ))
     if awk -v e="$elapsed" -v l="$limit" 'BEGIN { exit !(e < l) }'; then
       exit 0
     fi

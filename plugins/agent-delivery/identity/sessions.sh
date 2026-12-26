@@ -42,6 +42,14 @@ at_work() {
   records_of "$1" | jq -r 'select(.state == "started") | "\(.session) \(.pid) \(.started) \(.boot)"' | while read -r s pid started boot; do ! alive "$pid" "$started" "$boot" || echo "$s"; done | jq -Rsc 'split("\n")'
 }
 
+# taken_up <repository> <issue>: a person starts that item: what the dispatcher left of it does not come back by itself (atseandco/agent-delivery#59)
+taken_up() {
+  local f
+  for f in "$DISPATCH/${1/\//--}/$2"-*.json; do
+    [ ! -e "$f" ] || ! jq -e '.back != null' "$f" > /dev/null 2>&1 || { jq '.back = null | .why += ". A person took it up"' "$f" > "$f.new" && mv -f "$f.new" "$f"; }
+  done
+}
+
 # dispatched <repository> <issue>: DISPATCHED says that the dispatcher started that item, which only a person may start again; empty when it did not
 dispatched() {
   DISPATCHED="$(records_of "$1" | jq -rs --argjson n "$2" 'map(select(.issue == $n and .session != null and .cleared == null)) | last // empty | "the dispatcher has started it already, on \(.at) in \(.workspace | sub("^.*/"; "")): \(.why)"' | tr -d '\000-\037\177')"

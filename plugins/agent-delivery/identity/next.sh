@@ -23,13 +23,14 @@
 # What it does not see: a session on another computer; a session opened by hand that has not started a run; the paths that the forecast forgets.
 #
 # dispatch.sh shares all of it but the question: product, choose, show and take. ALONE=1 when nobody is there to answer: `alone` and `asks`, which
-# dispatch.sh defines, then refuse what only a person may start. DRY=1 when it only simulates: no lock is made, and no clone is changed.
+# dispatch.sh defines, then refuse what only a person may start. BACK is the record of a session that is taken up again: its workspace is
+# the only one, and `as_left`, of dispatch.sh too, takes the place of the checks of a free one. DRY=1 when it only simulates: no lock is made, and no clone is changed.
 #
 # From the caller: ID_DIR, the table, die, usage, identity (sets AS, the command that runs another with the identity of a workspace, or ERR).
 
 . "$ID_DIR/sessions.sh" || die 1 "missing: $ID_DIR/sessions.sh"
 . "$ID_DIR/clone.sh" || die 1 "missing: $ID_DIR/clone.sh"
-ALONE=0 DRY=0
+ALONE=0 DRY=0 BACK=""
 BOARD="$ID_DIR/../skills/board/board.sh" FIX="$ID_DIR/../skills/fix-issue"
 
 as() { (cd "$DIR" && "${AS[@]}" "$@"); }
@@ -107,7 +108,7 @@ free() {
   # From here to the update, no other launch may take it: main would move beneath its session
   guard || { ERR="the locks in $LOCKS cannot be taken"; return 1; }
   read_locks; read_session "$1"
-  if [ -n "${OPEN[$1]}" ]; then ERR="${OPEN[$1]}"; elif unused "$1" && { [ "$DRY" -eq 1 ] || update "$1"; }; then unguard; return 0; fi
+  if [ -n "${OPEN[$1]}" ]; then ERR="${OPEN[$1]}"; elif unused "$1" && { [ "$DRY" -eq 1 ] || [ -n "$BACK" ] || update "$1"; }; then unguard; return 0; fi
   unguard; return 1
 }
 
@@ -115,6 +116,7 @@ free() {
 unused() {
   local at changes branch n
   [ -z "${HELD[$1]:-}" ] || { ERR="the launch of #${HELD[$1]} holds it"; return 1; }
+  if [ -n "$BACK" ]; then as_left "$1"; return; fi
   waits() { jq -r --arg b "$1" --arg r "$REPO" 'first(.[] | select(.head.ref == $b and (.head.repo.full_name // "" | ascii_downcase) == ($r | ascii_downcase)) | "#\(.number)") // empty' "$TMP/pulls"; }
   at="$(git -C "$1" symbolic-ref -q --short HEAD)" || { ERR="it is on no branch, not on $DEFAULT"; return 1; }
   if [ "$at" != "$DEFAULT" ]; then
@@ -250,6 +252,7 @@ product() { # <name>, whose line is I: its workspaces, and what is open in them
 choose() { # <name> [<issue>]: the workspace DIR and the item ROW, or nothing starts
   local d f rc chosen="${2:-}" found="" rows=()
   for d in "${CLONES[@]}"; do
+    [ -z "$BACK" ] || [ "$d" = "$(jq -r .workspace "$BACK")" ] || continue
     if free "$d"; then found="$d"; break; fi
     echo "$(shown "$d") is not free: $ERR"
   done
@@ -321,7 +324,7 @@ next() {
 
   # The person may have taken their time
   echo "Checking again..."
-  take
+  take; taken_up "$REPO" "$N"
 
   # A signal that reaches this command alone must not free the lock of a session that goes on: with a handler, bash waits for the session first
   trap : HUP INT TERM

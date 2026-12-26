@@ -9,7 +9,9 @@
 # What it starts, where, under which limits and with which lock is what next.sh decides for `next`: product, choose and take are its own. What
 # differs is that nobody answers.
 #
-# - An item is started once. However its session ended, it is not started again until a person clears it. The items still open, without a pull request
+# - An item is started once. However its session ended, it is not started again until a person clears it, but for one reason: the second reviewer's
+#   quota was exhausted, its run declared that and nothing else, and the reviewer gave a time. The same session is then taken up again after it, in its workspace, if
+#   nothing has changed there, RETURNS times at most (atseandco/agent-delivery#59). The items still open, without a pull request
 #   that closes them, are named by `daily`, with those that the board says can start and that need the maintainer first: a protected path that is
 #   not approved, a lock that a dead session left.
 # - The environment and the bounds are in one file, MACHINE, which root owns and this user cannot write. It is read again while sessions
@@ -20,8 +22,10 @@
 # - The day is that of UTC. What a session spends is known at its end alone: until then it counts for its own bound, usd_per_session, which Claude Code
 #   holds (--max-budget-usd). Estimates, at list price.
 # - A quota that is exhausted: the session under way waits in its own process until the time given (CLAUDE_CODE_RETRY_WATCHDOG), and nothing else starts
-#   before. The second reviewer's quota ends its run, which declares it: the item is set aside, and nothing starts before the time that
-#   the reviewer gave, since every command needs it. A quota without a time ends the dispatcher. No reviewer or model takes the place of another.
+#   before. The second reviewer's quota ends its run, which declares it: nothing starts before the time that
+#   the reviewer gave, since every command needs it, and the item then comes back first. A quota without a time ends the dispatcher. No reviewer or model takes the place of another.
+# - The time of those waits is not work: the worker measures it, and hooks/run-bounds.sh leaves it out of minutes_per_run. It is the time that the
+#   stream gives, never a word of the session: see WAITED. When a record says another time than its worker measured, everything stops.
 #
 # A process each: the dispatcher; for each session a worker (`dispatch --session`, which the dispatcher alone may start), which holds the lock; the
 # session. The last two carry AGENT_DELIVERY_DISPATCH in their environment, and so does all that they start: that is how --stop finds them.
@@ -35,7 +39,10 @@ SOCKETS="/run/docker.sock /var/run/docker.sock"
 OPEN_SOCKETS=/proc/net/unix
 TICK=5      # seconds between two looks at the sessions of this computer
 POLL=600    # seconds between two readings of GitHub when nothing can start
+RETURNS=3   # how often an item comes back by itself, until a person clears it
 GRACE=45    # seconds that a session has to end: its SessionEnd hooks have 30 (claude-agent.sh)
+# The groups that give the rights of root. machine.md gives the page behind each one
+ROOT_GROUPS="docker lxd incus-admin libvirt disk staff sudo"
 CLAUDE_MIN=2.1.348   # the first that gives the time of a quota in its stream: https://code.claude.com/docs/en/headless#handle-api-retries
 
 nap() { sleep "$1" & wait $!; }   # a signal is served at once
@@ -68,14 +75,14 @@ declared() { # fails, with ERR, unless the file of root says so
 }
 
 not_isolated() { # why this environment is not an isolated one, a reason a line; nothing when it is
-  local s uid owner said mine later
+  local g s uid owner said mine later
   uid="$(id -u)"
   [ "$uid" -ne 0 ] || echo "this user is root"
   declared || echo "$ERR"
   # The groups of this process, and those that its user gets at the next login
   # Every answer below is read whole before it is searched: under pipefail, a `grep -q` that ends first makes its pipe fail, and the refusal is lost
   mine="$(id -Gn)" && later="$(id -Gn "$(id -un)")" && [ -n "$mine" ] && [ -n "$later" ] || echo "the groups of this user cannot be told"
-  [[ " $mine $later " != *" docker "* ]] || echo "this user is in the docker group, which gives the rights of root"
+  for g in $ROOT_GROUPS; do [[ " $mine $later " != *" $g "* ]] || echo "this user is in the $g group, which gives the rights of root"; done
   if command -v sudo > /dev/null 2>&1; then
     said="$(LC_ALL=C sudo -n -l < /dev/null 2> /dev/null)"
     if sudo -n true < /dev/null > /dev/null 2>&1 || [[ "$said" == *NOPASSWD* ]]; then echo "this user can use sudo without a password"; fi
@@ -168,9 +175,33 @@ stop_command() {
 # ---- one session: the worker -------------------------------------------------------------------------------------------
 # What next.sh asks when nobody is there to answer. alone <issue>: fails, with ERR, for one that a person alone may start
 alone() {
+  if [ -n "$BACK" ]; then
+    [ "$(due "$NAME" "$1" | cut -d ' ' -f 2-)" = "$BACK" ] || { ERR="it does not come back any more"; return 1; }
+    [ "$COMMAND_OF" = "$(jq -r .command "$BACK")" ] || { ERR="its next command is now $COMMAND_OF"; return 1; }
+    return 0
+  fi
   dispatched "$REPO" "$1"
   [ -z "$DISPATCHED" ] || { ERR="$DISPATCHED"; return 1; }
   [ -z "${DEAD[$1]:-}" ] || { ASKS=1; ERR="its lock was left by a session that died, ${DEAD[$1]}: look there for work that was not pushed, then start it with \`claude-agent next\`"; return 1; }
+}
+# ---- an item that comes back ---
+due() { # <name> [<issue>]: the items whose time has come, by their last session: the issue and its record, a line each
+  every_record -exec jq -c '. + {file: input_filename}' {} + | jq -rs --arg n "$1" --arg i "${2:-}" --argjson now "$(now)" 'map(select(.session != null)) | group_by([.repository, .issue])[] | sort_by(.at, .returns) | last
+    | select(.name == $n and .state == "ended" and .cleared == null and (.back | type) == "number" and .back <= $now and ($i == "" or "\(.issue)" == $i)) | "\(.issue) \(.file)"'
+}
+picture() { # <clone> <file>: what is in it: its commit, its branch, and each file that git does not ignore, as review.sh reads them
+  { git -C "$1" rev-parse HEAD && { git -C "$1" symbolic-ref -q HEAD || echo detached; }; } > "$2" \
+    && (cd "$1" && CLAUDE_PROJECT_DIR="$1" bash "$FIX/review.sh" guard "$2.files") > /dev/null 2>&1 && cat "$2.files" >> "$2" && rm -f "$2.files"
+}
+as_left() { # <clone>: fails, with ERR, unless its work is as the session left it. What another hand did there since is a person's: the item stays aside
+  local base
+  if ! picture "$1" "$TMP/picture"; then ERR="what it holds cannot be told"; return 1; fi
+  if ! cmp -s "$TMP/picture" "${BACK%.json}.left"; then ERR="its workspace has changed since"
+  # The bounds and the logins that decide of this start are those of the profile: not one that the session changed
+  elif ! base="$(git -C "$1" merge-base HEAD "refs/remotes/origin/$DEFAULT")" || ! git -C "$1" diff --quiet "$base" -- .claude/agent-profile.json; then ERR="its branch changes the profile"
+  else return 0; fi
+  edit "$BACK" --arg w "$ERR" '.back = null | .why += ". It does not come back by itself: \($w)"'
+  return 1
 }
 held() { echo "$DISPATCH/${REPO/\//--}/$N.held.json"; }
 asks() { # an item that cannot start: kept for `daily` when it needs the maintainer
@@ -180,22 +211,35 @@ asks() { # an item that cannot start: kept for `daily` when it needs the maintai
 }
 
 # What matters in the stream, a short line each. A `rejected` without a time is a limit whose end is not known (https://code.claude.com/docs/en/agent-sdk/typescript#message-types)
+# `at` is the time at which a line came. An api_retry with a usage_limit is a request that waits for a quota (https://code.claude.com/docs/en/headless#handle-api-retries)
 EVENTS='fromjson? | objects
-  | def results: [.message.content | arrays | .[] | select(.type? == "tool_result" and .is_error? != true) | .tool_use_id];
+  | def ids($kind): [.message.content | arrays | .[] | select(.type? == $kind)];
+    def results: [.message.content | arrays | .[] | select(.type? == "tool_result" and .is_error? != true) | .tool_use_id];
     if .type == "system" and .subtype == "init" then {e: "init", mode: .permissionMode, plugins: [.plugins[]?.name]}
-    elif .type == "system" and .subtype == "api_retry" and .usage_limit != null then {e: "limit", until: .usage_limit.resets_at}
+    elif .type == "system" and .subtype == "api_retry" and .usage_limit != null then {e: "limit", until: .usage_limit.resets_at, delay: .retry_delay_ms}
+    elif .type == "system" and .subtype == "api_retry" then {e: "retry"}
     elif .type == "rate_limit_event" and .rate_limit_info.status == "rejected" then {e: "limit", until: .rate_limit_info.resetsAt}
-    elif .type == "assistant" then {e: "turn"}
-    elif .type == "user" and results != [] then {e: "tool", ids: results}
+    elif .type == "rate_limit_event" then {e: "allowed"}
+    elif .type == "assistant" then {e: "turn", calls: [ids("tool_use")[] | select(.name | IN("Agent", "Task") | not) | .id]}
+    elif .type == "user" then {e: (if results != [] then "tool" else "answer" end), ids: results, done: [ids("tool_result")[].tool_use_id]}
     elif .type == "result" then {e: "result", error: .is_error, subtype, status: .api_error_status, cost: .total_cost_usd, denied: (.permission_denials // [] | length)}
-    else empty end'
+    else empty end | .at = now'
+
+# The seconds that a session waited for a quota, until $now. A wait begins with such a retry, and ends at the first of these: the next sign of work, the
+# time that the quota gave, the delay of the retry. It is none while a tool runs, but for a subagent, whose own requests wait. In doubt, the time counts
+WAITS='reduce (.[], {e: "now", at: $now}) as $v ({sum: 0, from: null, to: 0, calls: []};
+    (if .from != null then .sum += ([([$v.at, .to] | min) - .from, 0] | max) | .from = null else . end)
+    | .calls = (.calls + ($v.calls // []) - ($v.done // []))
+    | if $v.e == "limit" and .calls == [] and ($v.until | type) == "number" and ($v.delay | type) == "number" then .from = $v.at | .to = ([$v.until, $v.at + $v.delay / 1000] | min) else . end)
+  | .sum | floor'
 
 look() { # fails, with ERR, when the plugin's hooks did not run. LIMIT is the time that a quota gave, `unknown` for one that gave none
-  local said
+  local said waited
+  waited="$(date +%s.%N)"   # before the copy: a sign of work that comes meanwhile is not taken for a wait
   # run-guards.sh, in the plugin, notes each call that it checks, before the tool runs: no other hook can stand for it. The stream is
   # copied first, so that the note of every result in the copy is there when the notes are read
   cp "$SEEN" "$TMP/look" || return 0
-  said="$(jq -rs --rawfile guards <(cat "$DIR/.claude/logs/runs/$SESSION.guards" 2> /dev/null) --arg start "$([ -s "$DIR/.claude/logs/runs/$SESSION.start" ] && echo yes)" '
+  said="$(jq -rs --rawfile guards <(cat "$DIR/.claude/logs/runs/$SESSION.guards" 2> /dev/null) --arg start "$([ -s "$DIR/.claude/logs/runs/$SESSION.start" ] && [ "$DIR/.claude/logs/runs/$SESSION.start" -nt "$TMP/before" ] && echo yes)" --argjson now "$waited" '
     (map(select(.e == "init")) | first) as $i | any(.[]; .e | IN("turn", "tool", "result")) as $at_work
     | ([.[] | select(.e == "tool") | .ids[]] - ($guards | split("\n"))) as $unseen | map(select(.e == "limit") | .until) as $limits
     | (if $limits != [] and ($limits | last) == null then "unknown" else ($limits | map(numbers) | max // 0 | floor) end),
@@ -203,16 +247,22 @@ look() { # fails, with ERR, when the plugin's hooks did not run. LIMIT is the ti
        elif $i != null and ($i.plugins | index("agent-delivery")) == null then "the plugin was not loaded"
        elif $i != null and $at_work and $start == "" then "the plugin'"'"'s hook at the start of the session left no trace"
        elif $unseen != [] then "a tool ran without the plugin'"'"'s guard before it"
-       else "" end)' "$TMP/look" 2> /dev/null)" || return 0   # a line that is being written: the next look reads it
+       else "" end),
+      ('"$WAITS"')' "$TMP/look" 2> /dev/null)" || return 0   # a line that is being written: the next look reads it
   LIMIT="${said%%$'\n'*}" ERR="$(sed -n 2p <<< "$said")"
+  # The hook believes this record: what it says must be what was measured here
+  if [ "$(jq -r .waited "$RECORD" 2> /dev/null)" != "$WAITED" ]; then ERR="its record was changed"; return 1; fi
+  waited=$((GAP + $(sed -n 3p <<< "$said"))); [ "$waited" -le "$WAITED" ] || { edit "$RECORD" --argjson w "$waited" '.waited = $w' && WAITED="$waited"; }
   if [ "$LIMIT" = unknown ]; then [ "$NOTED" = unknown ] || edit "$RECORD" '.halt = "soft"'; NOTED=unknown   # the dispatcher sees it at once
   elif [ "$LIMIT" != 0 ] && [ "$LIMIT" != "$NOTED" ]; then edit "$RECORD" --argjson t "$LIMIT" '.limit_until = $t'; NOTED="$LIMIT"; fi
   [ -z "$ERR" ]
 }
 
 finish() { # <why> [<halt>]: soft, nothing more is to start; hard, everything is to stop
+  # A session that is taken up again reports its whole total (https://code.claude.com/docs/en/headless#get-structured-output): its own is what it adds
   local cost; cost="$(jq -s 'map(select(.e == "result").cost | numbers) | last' "$SEEN" 2> /dev/null)"
-  edit "$RECORD" --arg at "$(date -u +%FT%TZ)" --arg why "$(plain <<< "$1")" --arg halt "${2:-}" --argjson cost "${cost:-null}" '.state = "ended" | .ended_at = $at | .why = $why | .halt = $halt | .cost = $cost'
+  edit "$RECORD" --arg at "$(date -u +%FT%TZ)" --arg why "$(plain <<< "$1")" --arg halt "${2:-}" --argjson cost "${cost:-null}" '.state = "ended" | .ended_at = $at | .why = $why | .halt = $halt | .total = $cost
+    | .cost = (if $cost != null and .before != null and $cost >= .before then $cost - .before else $cost end)'
 }
 interrupted() { trap '' TERM INT HUP; end_marked "AGENT_DELIVERY_SESSION=$SESSION"; finish "stopped by the stop command, or with the dispatcher: its workspace may hold work"; exit 143; }
 
@@ -226,8 +276,9 @@ reviewer_back() { # <those words>: the time at which that quota comes back; noth
 }
 
 conclude() { # <exit code>: how the session ended, in its record
-  local rc=0 error subtype status denied why stop back limited
+  local rc=0 error subtype status denied why stop stops back limited returns
   { read -r error; read -r subtype; read -r status; read -r denied; } < <(jq -rs 'map(select(.e == "result")) | last // {error: "none"} | .error, .subtype, .status // "unknown", .denied' "$SEEN" 2> /dev/null)
+  if [ -n "$BACK" ] && ! jq -se 'any(.[]; .e == "init")' "$SEEN" > /dev/null 2>&1; then finish "its session could not be taken up again (exit $1): look at ${STREAM%.stream}.err; its workspace holds its work"; return; fi
   # The API, the login or the plan refused, and would refuse the next one as well
   if [ "$error" = none ] || { [ "$error" = true ] && { [ "$subtype" = success ] || [ "$status" != unknown ]; }; }; then
     if [ "$LIMIT" != unknown ] && [ "$LIMIT" -gt 0 ]; then finish "its session was ended by a quota, back at $(date -u -d "@$LIMIT" +%FT%TZ)"
@@ -241,39 +292,62 @@ conclude() { # <exit code>: how the session ended, in its record
   [ "$subtype" != error_max_budget_usd ] || why="its session reached usd_per_session and was cut"
   [ "$rc" -ne 0 ] || why="$why; the board says: $(jq -r '.rows[0] | "\(.why); next: \(.next)"' "$TMP/after")"
   [ "${denied:-0}" = 0 ] || [ "$denied" = null ] || why="$why. $denied call(s) were denied, since nobody could answer"
-  stop="$(pages "repos/$REPO/issues/$N/comments?since=$(jq -r .at "$RECORD")&per_page=100" 2> /dev/null | jq -r --slurpfile p "$PROFILE" --arg at "$(jq -r .at "$RECORD")" \
-    '[.[] | select(.created_at >= $at and (.user.login | IN($p[0].logins.agent, $p[0].logins.maintainer))) | .body // "" | split("\n")[0] | sub("\r$"; "") | select(startswith("Run stopped: ")) | ltrimstr("Run stopped: ")] | last // empty')"
+  stops="$(pages "repos/$REPO/issues/$N/comments?since=$(jq -r .at "$RECORD")&per_page=100" 2> /dev/null | jq -r --slurpfile p "$PROFILE" --arg at "$(jq -r .at "$RECORD")" \
+    '[.[] | select(.created_at >= $at and (.user.login | IN($p[0].logins.agent, $p[0].logins.maintainer))) | .body // "" | split("\n")[0] | sub("\r$"; "") | select(startswith("Run stopped: ")) | ltrimstr("Run stopped: ")] | (last // ""), (unique | join(" "))')"
+  stop="${stops%%$'\n'*}" stops="${stops#*$'\n'}"
   # What review.sh kept of the second reviewer's last call, when that call failed
   limited="$(grep -s 'usage limit' "$DIR/.claude/logs/runs/$SESSION.reviewer")"
   if [ "$stop" = reviewer-unavailable ] || [ -n "$limited" ]; then
     back="$(reviewer_back "$limited")"
-    if [ -n "$back" ]; then edit "$RECORD" --argjson t "$back" '.limit_until = $t'; finish "$why. The second reviewer's quota was exhausted until $(date -u -d "@$back" +%FT%TZ)"; return; fi
+    if [ -n "$back" ]; then
+      edit "$RECORD" --argjson t "$back" '.limit_until = $t'; why="$why. The second reviewer's quota was exhausted until $(date -u -d "@$back" +%FT%TZ)"
+      # The one reason to come back. A minute more: the reviewer does not give the seconds
+      if [ "$stops" = reviewer-unavailable ] && [ "$subtype" = success ]; then
+        returns="$(jq .returns "$RECORD")"
+        if [ "$returns" -ge "$RETURNS" ]; then why="$why. It came back $returns times already"
+        elif picture "$DIR" "${RECORD%.json}.left"; then edit "$RECORD" --argjson t "$((back + 60))" '.back = $t'; why="$why. It comes back by itself after that"
+        else why="$why. What its workspace holds could not be told"; fi
+      fi
+      finish "$why"; return
+    fi
     finish "$why. The second reviewer was unavailable, and gave no time" soft; return
   fi
   finish "$why"
 }
 
-worker() { # <name>
-  local rc mask
+# What a session is told when it is taken up again. The words are in agreement-exits.md too
+GO_ON="The quota of the second reviewer is back. The dispatcher takes this same session up again, as agreement-exits.md says: go on from the refused call, in the same cycle, on the work that is in the workspace, and do not start the item over."
+
+worker() { # <name> [<issue>]: with it, that item comes back
+  local rc mask how words base
   dispatcher_alive && [ "$PID" = "$PPID" ] || die 1 "only a running dispatcher starts a session"
   trap 'exit 143' TERM INT HUP
   machine_holds || die 1 "$ERR"
   line_of "$1" || usage
-  ALONE=1; product "$1"; choose "$1"; show; rm -f "$(held)"; take
+  NAME="$1"
+  if [ -n "${2:-}" ]; then BACK="$(due "$1" "$2" | cut -d ' ' -f 2-)"; [ -n "$BACK" ] || die 1 "#$2 does not come back any more"; fi
+  ALONE=1; product "$1"; choose "$1" "${2:-}"; show; rm -f "$(held)"; take
   # The choice took its time, and root may have changed the bounds meanwhile: those read here are those of this session. One worker chooses at a time
   DAY="" FLOOR=0; machine_holds && fits || die 1 "$ERR"
   mask="$(umask)"; umask 077
-  SESSION="$(cat /proc/sys/kernel/random/uuid)" NOTED="" LIMIT=0
-  RECORD="$DISPATCH/${REPO/\//--}/$N-$SESSION.json" STREAM="${DISPATCH:?}/${REPO/\//--}/$N-$SESSION.stream" SEEN="$TMP/seen"; : > "$SEEN"
-  mkdir -p "${RECORD%/*}" && jq -n --slurpfile l "$MINE" --arg name "$1" --arg c "$COMMAND_OF" --arg s "$SESSION" --arg lock "$MINE" --argjson usd "$USD_SESSION" --arg w "its session is at work, or died" \
-    '$l[0] + {name: $name, command: $c, session: $s, lock: $lock, state: "started", budget: $usd, cost: null, why: $w}' > "$RECORD.new" && mv -f "$RECORD.new" "$RECORD" || die 1 "the record of #$N cannot be written"
+  NOTED="" LIMIT=0 GAP=0
+  if [ -n "$BACK" ]; then
+    SESSION="$(jq -r .session "$BACK")"; base="$N-$SESSION.$(($(jq .returns "$BACK") + 1))" how=(--resume "$SESSION") words="$GO_ON"
+    # What was left out so far, and the time since its session ended
+    GAP="$(jq --argjson now "$(now)" '.waited + ([$now - (.ended_at | fromdateiso8601), 0] | max)' "$BACK")" || die 1 "the record of #$N cannot be read"
+    rm -f "$DIR/.claude/logs/runs/$SESSION.reviewer"   # the words of the last time
+  else SESSION="$(cat /proc/sys/kernel/random/uuid)"; base="$N-$SESSION" how=(--session-id "$SESSION") words="$COMMAND_OF"; fi
+  WAITED="$GAP" RECORD="$DISPATCH/${REPO/\//--}/$base.json" STREAM="${DISPATCH:?}/${REPO/\//--}/$base.stream" SEEN="$TMP/seen"; : > "$SEEN"; touch "$TMP/before"
+  mkdir -p "${RECORD%/*}" && jq -n --slurpfile l "$MINE" --arg name "$1" --arg c "$COMMAND_OF" --arg s "$SESSION" --arg lock "$MINE" --argjson usd "$USD_SESSION" --argjson waited "$WAITED" --slurpfile was <([ -z "$BACK" ] || cat "$BACK") --arg w "its session is at work, or died" \
+    '$l[0] + {name: $name, command: $c, session: $s, lock: $lock, state: "started", budget: $usd, cost: null, why: $w, waited: $waited,
+      returns: (if $was == [] then 0 else $was[0].returns + 1 end), before: $was[0].total}' > "$RECORD.new" && mv -f "$RECORD.new" "$RECORD" || die 1 "the record of #$N cannot be written"
   echo "$RECORD" > "$DISPATCH/.began.$$.new" && mv -f "$DISPATCH/.began.$$.new" "$DISPATCH/.began.$$"
   trap interrupted TERM INT HUP
   dispatcher_alive || interrupted
 
   (umask "$mask"; cd "$DIR" && exec env AGENT_DELIVERY_SESSION="$SESSION" setsid "${AS[@]}" \
     env -u CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS CLAUDE_CODE_RETRY_WATCHDOG=1 CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=1800000 \
-    claude -p --session-id "$SESSION" --output-format stream-json --verbose --include-hook-events --permission-prompts none --max-budget-usd "$USD_SESSION" "$COMMAND_OF") \
+    claude -p "${how[@]}" --output-format stream-json --verbose --include-hook-events --permission-prompts none --max-budget-usd "$USD_SESSION" "$words") \
     < /dev/null 2> "${STREAM%.stream}.err" > >(tee "$STREAM" | jq --unbuffered -Rc "$EVENTS" > "$SEEN"; : > "$SEEN.end") &
   CLAUDE=$!
   while kill -0 "$CLAUDE" 2> /dev/null; do
@@ -345,18 +419,18 @@ reap() { # the workers that have ended, and what they say
   done
 }
 
-begin() { # <name>: one worker; succeeds once its session is on its way
+begin() { # <name> [<issue>]: one worker; succeeds once its session is on its way
   local pid out="$DISPATCH/.said"
-  setsid env AGENT_DELIVERY_DISPATCH="$DISPATCH" bash "$SELF" dispatch --session "$1" < /dev/null > "$out" 2>&1 8>&- &
+  setsid env AGENT_DELIVERY_DISPATCH="$DISPATCH" bash "$SELF" dispatch --session "$@" < /dev/null > "$out" 2>&1 8>&- &
   pid=$!
   while [ "$HALT" != hard ] && [ ! -e "$DISPATCH/.began.$pid" ] && running "$pid"; do nap "$TICK"; reap; done
   if [ -e "$DISPATCH/.began.$pid" ]; then
     WORK[$pid]="$(cat "$DISPATCH/.began.$pid")"; rm -f "$DISPATCH/.began.$pid"
     FLOOR=$((FLOOR + 1))   # seen, before the records are read again
-    TOLD[$1]=""; say "$(jq -r '"#\(.issue) of \(.name) starts in \(.workspace | sub("^.*/"; "")): \(.command)"' "${WORK[$pid]}")"
+    TOLD[$1]=""; say "$(jq -r '"#\(.issue) of \(.name) \(if .returns > 0 then "comes back" else "starts" end) in \(.workspace | sub("^.*/"; "")): \(.command)"' "${WORK[$pid]}")"
     return 0
   fi
-  once "$1" "$1: nothing starts. $(tail -n 4 "$out")"
+  once "$*" "$1: $([ -n "${2:-}" ] && echo "#$2 does not come back now" || echo "nothing starts"). $(tail -n 4 "$out")"
   return 1
 }
 
@@ -373,9 +447,9 @@ simulate() { # <name>...
 }
 
 dispatch() {
-  local mode=run n why names=()
+  local mode=run n i why names=() turns=()
   case "${1:-}" in
-    --session) [ $# -eq 2 ] || usage; worker "$2"; return ;;
+    --session) [ $# -eq 2 ] || [ $# -eq 3 ] || usage; worker "${@:2}"; return ;;
     --dry-run) mode=dry; shift ;;
     --clear) [ $# -eq 3 ] && [[ "$3" =~ ^[1-9][0-9]*$ ]] && line_of "$2" || usage; clear_command "$2" "$3"; return ;;
   esac
@@ -412,7 +486,9 @@ dispatch() {
     if [ "$HALT" = soft ] && [ "${#WORK[@]}" -eq 0 ]; then break; fi
     if [ -z "$HALT" ] && [ "$(now)" -ge "$NEXT" ]; then
       why=none
-      for n in "${names[@]}"; do room || { why=full; break; }; ! begin "$n" || why=started; done
+      # What comes back goes first: its workspace holds work
+      mapfile -t turns < <(for n in "${names[@]}"; do due "$n" | sed "s/^\([0-9]*\) .*/$n \1/"; done; printf '%s\n' "${names[@]}")
+      for n in "${turns[@]}"; do read -r n i <<< "$n"; room || { why=full; break; }; ! begin "$n" $i || why=started; done
       # A quota and a full house are looked at again at the next tick, on this computer alone; GitHub, after POLL
       [ "$why" != none ] || NEXT=$(($(now) + POLL))
     fi

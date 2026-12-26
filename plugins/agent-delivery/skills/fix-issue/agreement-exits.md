@@ -14,7 +14,8 @@ and for `${CLAUDE_PLUGIN_ROOT}` the plugin's full path, as SKILL.md shows it: a 
   a level, a model or an effort in any other form, and never edit the input to get past the secret scan.
   On `6`, `7` or `8`, `<what was done>` also says what the maintainer has to repair, as the output names it, with
   a folder of the work tree by its relative path. Leave the change uncommitted in the work tree. When the
-  maintainer says in this same session that it is repaired, or to make the call again, go on from the refused
+  maintainer says in this same session that it is repaired, or to make the call again, or when the dispatcher takes this same session up again
+  because the second reviewer's quota is back, go on from the refused
   call, in the same cycle, and make no other: after `6` or `8`, the same command with the same files; after
   `7`, the `check` of the output that is there.
 - `9` (the input holds a path of the repository, at the lines `review.sh` names; it

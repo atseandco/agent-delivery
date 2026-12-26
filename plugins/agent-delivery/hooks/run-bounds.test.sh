@@ -295,5 +295,31 @@ rm "$G/file"; stop_ reviewer-unavailable "$W/45.body"; ok "without a change, it 
 stop_ review "$W/46.body"; ok "another reason has no such line" '[ -s "$W/46.body" ] && ! grep -qF "To go on:" "$W/46.body"'
 echo '[]' > "$W/t.json"; jq -s . <(cm_file "$W/43.body") > "$W/c.json"; attempts > "$W/43.out"; ok "the stop is still not counted" 'grep -qF "attempts: 0 on #270" "$W/43.out"'
 
+# 47. issue #59. In a session of the dispatcher, the time that its worker measured as a wait for a quota is left out. The record is believed only
+# for that very session, while its worker lives; for anything else, the time counts
+. "$PLUG/identity/sessions.sh"
+Q="$W/dispatch"; mkdir -p "$Q/o--r"; L="$P/.claude/logs/runs"
+rec() { jq -n --argjson p "$$" --arg s "$(started_of $$)" --arg b "$(cat /proc/sys/kernel/random/boot_id)" "{session: \"q1\", state: \"started\", pid: \$p, started: \$s, boot: \$b, waited: 7200} | ${1:-.}" > "$Q/o--r/4-q1${2:-}.json"; }
+unwatched() { AGENT_DELIVERY_DISPATCH="${D_:-$Q}" AGENT_DELIVERY_SESSION="${S_:-q1}" hook pre-tool-use "$(tool q1 Bash ls)" > "$W/47.out" 2>&1; }
+since() { echo $(( $(date +%s) - $1 * 60 )) > "$L/q1.start"; }
+denied() { jq -r .hookSpecificOutput.permissionDecision "$W/47.out" 2> /dev/null | grep -qx deny; }
+since 200; rec; unwatched; expect "a wait of 120 min out of 200" 0 $?; ok "a wait of 120 min out of 200: the call goes on" '[ ! -s "$W/47.out" ]'
+since 301; unwatched; ok "181 min at work beside a wait of 120: refused, with the time at work" 'denied && grep -qF "lasted 181 minutes" "$W/47.out"'
+since 200; hook pre-tool-use "$(tool q1 Bash ls)" > "$W/47.out"; ok "a supervised session keeps the whole time, whatever a record says" denied
+S_=other unwatched; ok "the record of another session: the time counts" denied
+D_="$W/none" unwatched; ok "no record: the time counts" denied
+for e in '.state = "ended"' '.pid = 1' '.boot = "x"' '.session = "q2"' '.waited = "7200"' '.waited = -1' '.waited = 7200000' 'del(.waited)' '.waited = null'; do rec "$e"; unwatched; ok "a record with $e: the time counts" denied; done
+echo "{" > "$Q/o--r/4-q1.json"; unwatched; ok "a record that cannot be read: the time counts" denied
+rec '.state = "ended" | .waited = 0'; rec . .1; unwatched; ok "of a session that came back, the record of the one at work" '[ ! -s "$W/47.out" ]'
+# declare-stop.sh and pr-checks.sh read the same time
+ok "the start, shifted by the wait" '[ "$(AGENT_DELIVERY_DISPATCH="$Q" AGENT_DELIVERY_SESSION=q1 CLAUDE_PROJECT_DIR="$P" bash "$H" began q1 < /dev/null)" = $(( $(cat "$L/q1.start") + 7200 )) ]'
+ok "the start, as it is, of a supervised session" '[ "$(CLAUDE_PROJECT_DIR="$P" bash "$H" began q1 < /dev/null)" = "$(cat "$L/q1.start")" ]'
+ok "the start of a session that has none: nothing" '[ -z "$(CLAUDE_PROJECT_DIR="$P" bash "$H" began q9 2> /dev/null < /dev/null)" ]'
+cp "$L/q1.start" "$G/.claude/logs/runs/q1.start"; stop_ reviewer-unavailable "$W/48.body" CLAUDE_CODE_SESSION_ID=q1 AGENT_DELIVERY_DISPATCH="$Q" AGENT_DELIVERY_SESSION=q1
+until="$(date -u -d "@$(( $(cat "$L/q1.start") + 7200 + 180 * 60 ))" +%Y-%m-%dT%H:%MZ)"; ok "a declared stop gives the bound with the wait" 'grep -F "To go on:" "$W/48.body" | grep -qF "$until"'
+# a session that is taken up again leaves a new trace, and keeps its start
+touch -d '1 hour ago' "$L/q1.start"; was="$(cat "$L/q1.start")"; touch "$W/before"; sleep 0.02
+hook session-start '{"session_id":"q1","hook_event_name":"SessionStart","source":"resume"}'; ok "a session taken up again: its start is kept, its trace is new" '[ "$(cat "$L/q1.start")" = "$was" ] && [ "$L/q1.start" -nt "$W/before" ]'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

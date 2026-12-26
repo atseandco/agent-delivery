@@ -109,6 +109,11 @@ echo $(( $(date +%s) - 178 * 60 )) > "$LOGS/s1.start"; t0=$(date +%s)
 P CLAUDE_CODE_SESSION_ID=s1 AGENT_PROFILE="$W/profile.json" PR_CHECKS_WAIT=60 50; expect "a run near its duration bound" 0 $?
 ok "it does not wait past it: the checks are named as running" '[ $(( $(date +%s) - t0 )) -le 10 ] && grep -qF "still running: build" "$W/log"'
 ok "the opened pull request is noted for the session" 'grep -qF "#50" "$LOGS/s1.opened"'
+# ... which the time left out by the dispatcher moves (issue #59)
+. "$(dirname "$(realpath "$0")")/../../identity/sessions.sh"; mkdir -p "$W/dispatch/o--r"
+jq -n --argjson p "$$" --arg s "$(started_of $$)" --arg b "$(cat /proc/sys/kernel/random/boot_id)" '{session: "s1", state: "started", pid: $p, started: $s, boot: $b, waited: 3600}' > "$W/dispatch/o--r/4-s1.json"
+t0=$(date +%s); P CLAUDE_CODE_SESSION_ID=s1 AGENT_DELIVERY_SESSION=s1 AGENT_DELIVERY_DISPATCH="$W/dispatch" AGENT_PROFILE="$W/profile.json" PR_CHECKS_WAIT=4 50; expect "a run that waited for a quota" 0 $?
+ok "it goes on waiting for the checks" '[ $(( $(date +%s) - t0 )) -ge 3 ]'
 P CLAUDE_CODE_SESSION_ID=../x 50; ok "a session id that is not a plain name writes nothing" '[ -z "$(find "$W/project" -name "x.opened")" ]'
 
 # 8. usage

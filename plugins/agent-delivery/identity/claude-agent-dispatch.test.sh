@@ -6,7 +6,7 @@
 #   bash plugins/agent-delivery/identity/claude-agent-dispatch.test.sh   # from the repository root
 set -u
 # Each section has a world of its own and runs beside the others: this file starts itself once for each
-SECTIONS=16
+SECTIONS=22
 if [ $# -eq 0 ]; then
   all="$(mktemp -d)"; trap 'rm -rf "${all:?}"' EXIT
   # As many at once as there are processors: beyond that they only wait for each other
@@ -21,6 +21,7 @@ if [ $# -eq 0 ]; then
 fi
 . "$(dirname "$(realpath "$0")")/next-fixtures.sh"
 unset AGENT_DELIVERY_SESSION AGENT_DELIVERY_DISPATCH
+export PLUG
 STATE="$HOME/.local/state/agent-delivery/dispatch"; REC="$STATE/o--r"
 stop() { bash "$LAUNCHER" dispatch --stop; }
 trap 'touch "$W/over"; [ "${#BG[@]}" -eq 0 ] || kill "${BG[@]}" 2> /dev/null; stop > /dev/null 2>&1; rm -rf "${W:?}"' EXIT
@@ -51,9 +52,16 @@ S
 cat > "$W/bin/claude" <<'C'
 #!/usr/bin/env bash
 case "$*" in "agents --json") cat "$W/agents.json"; exit ;; --version) echo "$(cat "$W/version" 2> /dev/null || echo 2.1.358) (Claude Code)"; exit ;; esac
-C="${*: -1}"; N="${C##* }"; date +%s >> "$W/claude.times"; env > "$W/env.seen"; umask > "$W/umask.seen"; ls "$HOME/.local/state/agent-delivery/locks/o--r" > "$W/locks.seen"
+C="${*: -1}"; N="${C##* }"; BACK=""
+case " $* " in *" --resume "*) S="$*"; S="${S#*--resume }"; S="${S%% *}"; N="$(cat "$W/issue.of.$S")"; BACK=1 ;; esac
+date +%s >> "$W/claude.times"; env > "$W/env.seen"; umask > "$W/umask.seen"; ls "$HOME/.local/state/agent-delivery/locks/o--r" > "$W/locks.seen"
 printf '%s|%s\n' "$PWD" "$*" >> "$W/claude.runs"
-S=""; while [ $# -gt 0 ]; do [ "$1" != --session-id ] || S="$2"; shift; done
+if [ -z "$BACK" ]; then S=""; while [ $# -gt 0 ]; do [ "$1" != --session-id ] || S="$2"; shift; done; echo "$N" > "$W/issue.of.$S"; fi
+echo "$N${BACK:+back}" >> "$W/starts"
+real() { jq -nc --arg s "$S" '{session_id: $s, tool_name: "Bash", tool_input: {command: "ls"}, source: "resume"}' | CLAUDE_PROJECT_DIR="$PWD" CLAUDE_PLUGIN_ROOT="$PLUG" bash "$PLUG/hooks/run-bounds.sh" "$1"; }   # the hook itself
+bound() { real pre-tool-use > "$W/bound" 2>&1; }   # what it says of one more call: nothing when the call goes on
+aged() { echo $(($(date +%s) - $1)) > ".claude/logs/runs/$S.start"; }   # <seconds>: the run began that long ago
+again() { real session-start; hook SessionStart; }
 hook() { jq -nc --arg e "$1" --arg s "$S" '{type: "system", subtype: "hook_response", hook_event: $e, hook_name: $e, outcome: "success", exit_code: 0, session_id: $s}'; }
 start() { mkdir -p .claude/logs/runs; date +%s > ".claude/logs/runs/$S.start"; hook SessionStart; }
 init() { jq -nc --arg s "$S" --arg m "${1:-auto}" --arg p "${2:-agent-delivery}" '{type: "system", subtype: "init", session_id: $s, permissionMode: $m, plugins: [{name: $p, path: "/x"}]}'; }
@@ -64,7 +72,7 @@ tool() { # [<output> [<command>]]: a call that the plugin's guard has seen
   ID=$((ID + 1)); jq -nc --arg i "t$ID" --arg c "${2:-ls}" '{type: "assistant", message: {content: [{type: "tool_use", id: $i, name: "Bash", input: {command: $c}}]}}'
   echo "t$ID" >> ".claude/logs/runs/$S.guards"; hook PreToolUse; answer "${1:-done}"; }
 reviewed() { echo "ERROR: You’ve hit your usage limit. Upgrade to Pro, or $1" > ".claude/logs/runs/$S.reviewer"; tool "Command running in background with ID: b1"; }   # what review.sh keeps
-limit() { jq -nc --argjson t "$1" '{type: "system", subtype: "api_retry", error: "rate_limit", error_status: 429, usage_limit: {resets_at: $t}}'; }
+limit() { jq -nc --argjson t "$1" '{type: "system", subtype: "api_retry", error: "rate_limit", error_status: 429, attempt: 1, max_retries: 10, retry_delay_ms: (($t - now) * 1000 | floor), usage_limit: {resets_at: $t}}'; }
 result() { jq -nc --argjson c "$1" "{type: \"result\", subtype: \"success\", is_error: false, api_error_status: null, result: \"x\", total_cost_usd: \$c, permission_denials: []} | ${2:-.}"; }
 pr() { ( flock 7; f="$W/api/repos_o_r_pulls.json"; jq --arg n "$N" '. + [{number: (80 + ($n | tonumber)), title: "x", body: "Closes #\($n)", draft: false, labels: [], state: "open", html_url: "p", base: {ref: "main"}, head: {sha: "s80", ref: "feat/\($n)", repo: {full_name: "o/r"}}}]' "$f" > "$f.new" && mv "$f.new" "$f" ) 7> "$W/pulls.lock"; }
 says() { ( flock 7; f="$W/api/repos_o_r_issues_${N}_comments.json"; jq --arg b "$1" --arg at "$(date -u +%FT%TZ)" '. + [{user: {login: "bot"}, body: $b, created_at: $at}]' "$f" > "$f.new" && mv "$f.new" "$f" ) 7> "$W/pulls.lock"; }
@@ -82,7 +90,7 @@ write_machine() { rm -f "$W/etc/machine.json"; cat > "$W/etc/machine.json"; chmo
 machine() { jq -n "$1" > "$W/etc/next"; write_machine < "$W/etc/next"; }
 world() { # [<bounds> [<profile edit>]]: two issues that can start, in an environment that is declared isolated
   stop > /dev/null 2>&1
-  local f; for f in "$W"/{owners,root,sudo.free,sudo.list,docker.info,docker.sock,go,version,claude.times,env.seen,rc} "$W"/play*; do [ ! -e "$f" ] || rm -f "$f"; done
+  local f; for f in "$W"/{owners,root,sudo.free,sudo.list,docker.info,docker.sock,go,version,claude.times,env.seen,rc} "$W"/play* "$W"/{starts,bound,left}; do [ ! -e "$f" ] || rm -f "$f"; done
   echo "dev users" > "$W/groups"; echo "dev users" > "$W/groups.db"; echo "Num Path" > "$W/unix"
   fresh "${2:-.}"; machine "${1:-$BOUNDS}"; : > "$W/gh.log"; : > "$W/out"; }
 go() { rm -f "$W/rc"; (cd "$W" && bash "$LAUNCHER" dispatch "$@" > "$W/out" 2>&1; echo $? > "$W/rc") & }
@@ -95,6 +103,9 @@ record() { cat "$REC/$1"-*.json 2> /dev/null | jq -rs "last.$2"; }
 finished() { [ "$(record "$1" state)" = ended ]; }
 none() { grep -lzs "^AGENT_DELIVERY_DISPATCH=$STATE$" /proc/[0-9]*/environ | paste -sd ' ' -; }   # the processes that a dispatcher of this world left
 daily() { (cd "$P/shop-dv1" && bash "$ST/plugins/agent-delivery/skills/board/daily.sh") > "$W/out" 2>&1; }
+starts() { paste -sd ' ' "$W/starts" 2> /dev/null; }   # each start, in order: 4, or 4back when its session was taken up again
+latest() { cat "$REC/$1"-*.json 2> /dev/null | jq -rs "sort_by(.at, .returns) | last.$2"; }
+due_in() { local f; for f in "$REC/$1"-*.json; do jq --argjson t $(($(date +%s) + $2)) 'if .back then .back = $t else . end | if .limit_until then .limit_until = $t + 2 else . end' "$f" > "$W/due" && cp "$W/due" "$f"; done; }   # <issue> <seconds>: as if the reviewer had given that time. The item is due before anything may start, so that it is seen first
 socket() { python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$1"; }
 clear_item() { script -qec "bash '$LAUNCHER' dispatch --clear $*" /dev/null > "$W/said" 2>&1; }
 
@@ -116,8 +127,10 @@ world "$BOUNDS | del(.isolated)"; refused "nothing said of it" "does not declare
 section_2() {
 refused() { go shop; expect "$1: refused" 1 "$(ended)"; holds "$1: said" "$2"; expect "$1: no session, no lock" "0 " "$(sessions) $(locks)"; }
 world; touch "$W/root"; refused "root" "this user is root"
-world; echo "dev docker" > "$W/groups"; refused "the docker group" "docker group"
-world; echo "dev docker" > "$W/groups.db"; refused "the docker group, at the next login" "docker group"
+for g in docker lxd incus-admin libvirt disk staff sudo; do
+  world; echo "dev $g" > "$W/groups"; refused "the group $g" "in the $g group"
+  world; echo "dev $g users" > "$W/groups.db"; refused "the group $g, at the next login" "in the $g group"
+done
 world; : > "$W/groups.db"; refused "groups that cannot be told" "the groups of this user cannot be told"
 world; { echo "dev docker"; seq -f 'group%g' 30000; } | paste -sd ' ' - > "$W/groups"; refused "the docker group, before many others" "docker group"
 world; { echo "    (root) NOPASSWD: /usr/bin/apt"; seq -f '    (root) /usr/bin/x%g' 30000; } > "$W/sudo.list"; refused "one command of sudo without a password, before many others" "sudo without a password"
@@ -131,6 +144,7 @@ world; echo 2.1.300 > "$W/version"; refused "a Claude Code that does not give th
 section_3() {
 world; socket "$W/docker.sock"; echo "$W/docker.sock $(/usr/bin/id -u) 660" > "$W/owners"; echo '["name=seccomp,profile=builtin","name=rootless"]' > "$W/docker.info"; go shop
 upto '[ "$(sessions)" = 2 ]'; expect "a rootless Docker of this user is accepted" 2 "$(sessions)"
+world; echo "dev lxd-users mydisk adm incus sudoers" > "$W/groups"; go shop; upto '[ "$(sessions)" = 2 ]'; expect "a group whose name only holds one of them is accepted" 2 "$(sessions)"
 world; echo "dev docker" > "$W/groups"; rm -f "$W/etc/machine.json"; old="$(git -C "$P/shop-dv1" rev-parse HEAD)"; go --dry-run shop; expect "the simulation, anywhere" 0 "$(ended)"
 holds "the simulation: why a real run is refused" "docker group"; holds "the simulation: the item" "#4 First"; holds "the simulation: its workspace" "shop-dv1"; holds "the simulation: the bounds that it lacks" "cannot be read"
 expect "the simulation: no session, no lock, no trace, the clone as it was" "0 $old" "$(sessions) $(ls -d "$HOME/.local" 2> /dev/null)$(git -C "$P/shop-dv1" rev-parse HEAD)"
@@ -226,7 +240,8 @@ world; echo 'start; init; turn; tool; result 1 ".is_error = true | .api_error_st
 STOPPED='says "Run stopped: reviewer-unavailable"; result 2'
 world; echo "start; init; turn; reviewed \"try again at Dec 26th, 2099 11:06 PM.\"; $STOPPED" > "$W/play"; go shop; upto 'finished 4'; sleep 2; expect "the second reviewer's quota: no other item is started without it" 1 "$(sessions)"; holds "the second reviewer's quota: until when" "2099-12-26"
 stop > /dev/null; go shop; sleep 2; expect "the second reviewer's quota: another dispatcher waits too" 1 "$(sessions)"
-world; echo "start; init; turn; reviewed \"try again at $(LC_ALL=C date -d '-2 min' '+%b %-dth, %Y %-I:%M %p').\"; $STOPPED" > "$W/play.4"; go shop; upto 'finished 5'; expect "the second reviewer's quota is back: the others go on, the item stays aside" "4 5" "$(items)"
+world; echo "start; init; turn; reviewed \"try again at $(LC_ALL=C date -d '-2 min' '+%b %-dth, %Y %-I:%M %p').\"; $STOPPED" > "$W/play.4"; go shop; upto 'finished 5'; expect "the second reviewer's quota comes back each time: no endless return, then the others go on" "4 4back 4back 4back 5" "$(starts)"
+sleep 2; expect "no endless return: it is set aside" "5 null" "$(sessions) $(latest 4 back)"; daily; holds "no endless return: said to the person" "came back 3 times"; holds "no endless return: in daily" "Set aside by the dispatcher (1)"
 world; echo "start; init; turn; tool x; $STOPPED" > "$W/play"; go shop; expect "a second reviewer that is missing, without a time: it ends" "1 1" "$(ended) $(sessions)"; holds "a second reviewer that is missing: said" "second reviewer"
 }
 
@@ -276,6 +291,77 @@ upto 'grep -q "nothing more is to start after #4" "$STATE/.said" && [ "$(locks)"
 world; printf '#!/bin/bash\n/bin/cat "$@"; r=$?; case "$*" in *.guards) sleep 0.5 ;; esac; exit $r\n' > "$W/bin/cat"; chmod +x "$W/bin/cat"   # the reading ends later than it was made
 echo 'start; init; turn; for i in $(seq 40); do tool; done; pr; result 2' > "$W/play"; go shop; upto 'finished 4'; expect "calls that the guard notes while the dispatcher reads: seen" "a pull request closes it" "$(record 4 why)"; rm -f "$W/bin/cat"
 world; mkdir -p "$STATE"; flock "$STATE/.stop" sleep 5 & sleep 0.3; go shop; expect "nothing starts while a stop is under way" "1 0" "$(ended) $(sessions)"; holds "nothing starts while a stop is under way: said" "being stopped"
+}
+
+# 17. The time that the stream gives as a wait for a quota, and the duration bound (9 minutes in this profile), told by the hook itself
+section_17() {
+WAIT='start; init; turn; tool; aged 534; T=$(($(date +%s) + 6)); limit $T; sleep 6; bound; turn; tool; pr; result 2'
+world; echo "$WAIT" > "$W/play"; go shop; upto 'finished 4'; expect "a wait that would pass the bound: the next call goes on" "" "$(cat "$W/bound")"; expect "and the session ends as usual" "a pull request closes it" "$(record 4 why)"
+expect "its record says how long it waited" yes "$(jq -n --argjson w "$(record 4 waited)" '$w >= 5 and $w <= 7' | sed 's/true/yes/')"
+denied() { # <name> <play>
+  world; echo "$2; bound; turn; pr; result 2" > "$W/play"; go shop; upto 'finished 4'; expect "$1: the bound stops it" deny "$(jq -r .hookSpecificOutput.permissionDecision "$W/bound" 2> /dev/null)"; }
+denied "work beyond the bound" 'start; init; turn; tool; aged 534; sleep 7'
+denied "work beyond the bound, after a wait" 'start; init; turn; tool; aged 560; limit $(($(date +%s) + 3)); sleep 3'
+denied "the time after the one that the quota gave" 'start; init; turn; tool; aged 534; limit $(($(date +%s) + 1)); sleep 8'
+denied "the time after the delay of the retry" 'start; init; turn; tool; aged 534; limit $(($(date +%s) + 60)) | jq -c ".retry_delay_ms = 1000"; sleep 8'
+denied "a retry for another cause" 'start; init; turn; tool; aged 534; limit $(($(date +%s) + 60)) | jq -c "del(.usage_limit)"; sleep 7'
+}
+section_18() {
+denied() { world; echo "$2; bound; turn; pr; result 2" > "$W/play"; go shop; upto 'finished 4'; expect "$1: the bound stops it" deny "$(jq -r .hookSpecificOutput.permissionDecision "$W/bound" 2> /dev/null)"; }
+CALL='jq -nc "{type: \"assistant\", message: {content: [{type: \"tool_use\", id: \"slow\", name: \"Bash\", input: {command: \"x\"}}]}}"'
+denied "a wait while a tool runs" "start; init; turn; tool; $CALL; aged 534; limit \$((\$(date +%s) + 9)); sleep 7"
+denied "a wait that a quota gives without a time" 'start; init; turn; tool; aged 534; limit $(($(date +%s) + 60)) | jq -c ".usage_limit = {}"; sleep 7'
+denied "a wait that a command prints" 'start; init; turn; tool; aged 534; tool "$(limit $(($(date +%s) + 60)))"; sleep 7'
+denied "a limit that is met, without a retry" 'start; init; turn; tool; aged 534; jq -nc "{type: \"rate_limit_event\", rate_limit_info: {status: \"rejected\", resetsAt: (now + 60 | floor)}}"; sleep 7'
+AGENT="${CALL/Bash/Agent}"
+world; echo "start; init; turn; tool; $AGENT; aged 534; limit \$((\$(date +%s) + 6)); hook PostToolBatch; sleep 6; bound; turn; pr; result 2" > "$W/play"; go shop; upto 'finished 4'; expect "a wait inside a subagent, with the end of a hook beside it: left out" "" "$(cat "$W/bound")"
+world; echo 'start; init; turn; tool; f="$(ls "$HOME"/.local/state/agent-delivery/dispatch/o--r/4-*.json)"; jq ".waited = 9999" "$f" > "$f.x"; mv "$f.x" "$f"; hold' > "$W/play"; go shop
+expect "a session that writes a wait into its record: everything stops" "1 " "$(ended) $(locks)"; holds "a session that writes a wait: said" "its record was changed"
+}
+
+# 19. An item whose second reviewer was out of quota comes back by itself
+FIRST='start; init; turn; git switch -qc feat/x; echo work > new.ts; echo more >> src/a.ts; reviewed "try again at Dec 26th, 2099 11:06 PM."; says "Run stopped: reviewer-unavailable"; result 2'
+SECOND='again; init; cat new.ts src/a.ts > "$W/left"; git branch --show-current >> "$W/left"; [ ! -e ".claude/logs/runs/$S.reviewer" ] || echo stale >> "$W/left"; bound; turn; tool; pr; result 5'
+back() { echo "if [ -z \"\$BACK\" ]; then ${1:-$FIRST}; else ${2:-$SECOND}; fi" > "$W/play.4"; }
+section_19() {
+world; back "${FIRST/turn;/turn; aged 520;}"; go shop; upto 'finished 4'; sleep 1.5; expect "before the time given, nothing starts" 4 "$(starts)"; daily; holds "daily: it comes back by itself" "Comes back by itself (1)"; expect "daily: it is not set aside" 0 "$(grep -c 'Set aside' "$W/out")"
+stop > /dev/null; go shop; sleep 1; at=$(($(date +%s) + 22)); due_in 4 22; upto '[ "$(sessions)" -ge 2 ]'; expect "at that time, another dispatcher takes it up again, before any other item" "4 4back" "$(starts | cut -d ' ' -f 1,2)"
+expect "not before that time" yes "$([ "$(sed -n 2p "$W/claude.times")" -ge "$at" ] && echo yes)"; upto 'finished 5'
+expect "the same session, in the same workspace" "$(sed -n '1s/|.*--session-id \([^ ]*\).*/ \1/p' "$W/claude.runs")" "$(sed -n '2s/|.*--resume \([^ ]*\).*/ \1/p' "$W/claude.runs")"
+expect "with the bounds and the refusals of any other" 1 "$(sed -n 2p "$W/claude.runs" | grep -cE -- '\|-p --resume [0-9a-f-]{36} --output-format stream-json --verbose --include-hook-events --permission-prompts none --max-budget-usd 5 [^/]')"
+expect "on the work already done, and without the old words of the reviewer" "work more feat/x" "$(paste -sd ' ' "$W/left")"
+expect "the time between the two does not count in the bound of the run" "" "$(cat "$W/bound")"; expect "what it spent is its own" 3 "$(latest 4 cost)"
+expect "the first record stays" 2 "$(ls "$REC"/4-*.json | wc -l)"; expect "it ends with its pull request, and the next item follows" "4 4back 5" "$(starts)"; expect "in another workspace" shop-dv2 "$(sed -n "3s#^$P/##; 3s#|.*##p" "$W/claude.runs")"
+}
+
+# 20. No return for any other reason
+settled() { upto "finished 5 || [ -s $W/rc ]"; }   # what comes back is tried first: once the next item has ended, or the dispatcher, it was
+section_20() {
+stays() { # <name> <play> [<what is done once it has ended>]: started once, the other item goes on
+  world; back "$2"; go shop; upto 'finished 4'; eval "${3:-:}"; due_in 4 0; settled; expect "$1: it does not come back" 0 "$(grep -c back "$W/starts")"; }
+RV='reviewed "try again at Dec 26th, 2099 11:06 PM."'; ST='start; init; turn; tool'
+stays "another reason" "$ST; $RV; says 'Run stopped: decision'; result 2"
+stays "another reason as well" "$ST; $RV; says 'Run stopped: failure'; says 'Run stopped: reviewer-unavailable'; result 2"
+stays "no declared stop" "$ST; $RV; result 2"
+stays "cut at its bound" "$ST; $RV; says 'Run stopped: reviewer-unavailable'; result 5 '.is_error = true | .subtype = \"error_max_budget_usd\"'"
+stays "no time" "$ST; says 'Run stopped: reviewer-unavailable'; result 2"
+stays "a quota of Claude that ended it" "$ST; limit \$((\$(date +%s) + 1)); result 1 '.is_error = true | .api_error_status = 429'"
+}
+section_21() {
+stays() { world; back "$2"; go shop; upto 'finished 4'; eval "${3:-:}"; due_in 4 0; settled; expect "$1: it does not come back" 0 "$(grep -c back "$W/starts")"; }
+stays "work that has changed since" "$FIRST" 'echo mine >> "$P/shop-dv1/new.ts"'; expect "work that has changed since: left as it is" "work mine feat/x" "$(paste -sd ' ' "$P/shop-dv1/new.ts") $(git -C "$P/shop-dv1" branch --show-current)"
+daily; holds "work that has changed since: said" "its workspace has changed since"; holds "work that has changed since: set aside" "Set aside by the dispatcher (1)"
+stays "a commit made since" "$FIRST" 'git -C "$P/shop-dv1" commit -qam mine'
+stays "a branch that changes the profile" "${FIRST/echo work/jq \".run_bounds.attempts_per_issue = 99\" .claude\/agent-profile.json > \"\$W\/pf\"; cp \"\$W\/pf\" .claude\/agent-profile.json; echo work}"
+}
+section_22() {
+stays() { world; back "$2"; go shop; upto 'finished 4'; eval "${3:-:}"; due_in 4 0; settled; expect "$1: it does not come back" 0 "$(grep -c back "$W/starts")"; }
+stays "the attempts of the issue are used up" "$FIRST" 'N=4; for _ in 1 2; do jq --arg at "$(date -u +%FT%TZ)" ". + [{user: {login: \"bot\"}, body: \"Run stopped: failure\", created_at: \$at}]" "$W/api/repos_o_r_issues_4_comments.json" > "$W/c4"; cp "$W/c4" "$W/api/repos_o_r_issues_4_comments.json"; done'
+stays "a pull request closes it" "$FIRST" 'pull "Closes #4" feat/other'
+world; back "$FIRST"; go shop; upto 'finished 4'; clear_item shop 4; due_in 4 0; upto '[ "$(sessions)" = 2 ]'; expect "a person cleared it: it starts afresh, elsewhere" "4 4 shop-dv2" "$(starts) $(sed -n "2s#^$P/##; 2s#|.*##p" "$W/claude.runs")"
+stays "a person took it up" "$FIRST" 'stop > /dev/null; echo "start; init; result 0" > "$W/play.4"; OUT="$W/next.out" nx yes shop --issue 4 > /dev/null; go shop; sleep 0.5'
+world; back "$FIRST" 'echo "No conversation found with session ID: $S" >&2; exit 1'; go shop; upto 'finished 4'; due_in 4 0; upto 'finished 5'; expect "a session that cannot be found again: set aside, the others go on" "4 4back 5" "$(starts)"; expect "a session that cannot be found again: said" 1 "$(latest 4 why | grep -c 'could not be taken up again')"
+world; back "$FIRST" 'init; turn; hold'; go shop; upto 'finished 4'; due_in 4 0; expect "a return whose hooks left no trace: everything stops" "1 " "$(ended) $(locks)"; holds "a return whose hooks left no trace: said" "left no trace"
 }
 
 "section_$1"

@@ -12,7 +12,7 @@ same time. That was not measured. Begin with `sessions_at_once` at 1, watch the 
 ## Accounts
 
 1. A Linux installation of its own, a virtual server for instance: no file, login or key of the maintainer, and no Windows side (ADR-ORG-008).
-2. One user for the agents: not in the group `docker`, and without `sudo`. The maintainer administers the machine with another account.
+2. One user for the agents: in none of the [groups that give the rights of root](#groups-that-give-the-rights-of-root), and without `sudo`. The maintainer administers the machine with another account.
 3. [Rootless Docker](https://docs.docker.com/engine/security/rootless/) for that user, and the system's daemon disabled, its socket removed: the group `docker`
    "[grants root-level privileges](https://docs.docker.com/engine/install/linux-postinstall/)".
 4. The declaration and the bounds, written by root. Every key is required, and nothing is supposed when one is missing:
@@ -31,6 +31,23 @@ same time. That was not measured. Begin with `sessions_at_once` at 1, watch the 
    ```json
    { "permissions": { "defaultMode": "auto", "disableBypassPermissionsMode": "disable" } }
    ```
+
+## Groups that give the rights of root
+
+`claude-agent dispatch` refuses a user who is in one of them, or will be at the next login. The list is `ROOT_GROUPS` in [`dispatch.sh`](dispatch.sh).
+
+| Group | What the page says |
+| --- | --- |
+| `docker` | "The docker group grants root-level privileges to the user" ([Docker](https://docs.docker.com/engine/install/linux-postinstall/)) |
+| `lxd` | "all members of the `lxd` group can interact with the local daemon"; "you should only give such access to users who you'd trust with root access to your system" ([LXD](https://canonical.com/lxd/docs/latest/explanation/security/)) |
+| `incus-admin` | the same words, of the `incus-admin` group ([Incus](https://linuxcontainers.org/incus/docs/main/explanation/security/)) |
+| `libvirt` | "A read-write connection to daemons in system mode typically implies privileges equivalent to having a root shell" ([libvirt](https://libvirt.org/daemons.html)). The group gives that connection: "add the user who will manage virtual machines to the libvirt group" ([Ubuntu](https://ubuntu.com/server/docs/how-to/virtualisation/libvirt/)) |
+| `disk` | "Raw access to disks. Mostly equivalent to root access" ([Debian](https://wiki.debian.org/SystemGroups)) |
+| `staff` | Its members "can install executables in /usr/local/bin and /usr/local/sbin", which are run in place of the system's of the same name, by root too ([Debian](https://wiki.debian.org/SystemGroups)) |
+| `sudo` | "Members of this group can execute any command with sudo or pkexec" ([Debian](https://wiki.debian.org/SystemGroups)), here with a password, which a session could wait for |
+
+Not in the list, since their pages do not say as much: `incus`, `kvm`, `adm`, `shadow` and `kmem`. The last two read the hashes of the passwords and the memory: do not add the user to them either. A group that this machine gives other rights, in `/etc/sudoers` or a
+policy of polkit, is not known here.
 
 ## Identities
 

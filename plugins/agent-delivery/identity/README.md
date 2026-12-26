@@ -156,16 +156,23 @@ claude-agent dispatch --clear <name> <issue>     # lets it start again an item t
 It chooses a workspace and an item as `next` does, with the same checks, second reading and lock, then opens the session without a terminal. It goes on until a bound or `--stop`, and always exits 1: it has no normal end. Closing its terminal
 stops it.
 
-- **Where.** `/etc/agent-delivery/machine.json` declares the environment isolated, and root alone can write it. It is refused as well to root, to a member of the group `docker`, to a user of `sudo` without a password, and where a root Docker's socket can be
+- **Where.** `/etc/agent-delivery/machine.json` declares the environment isolated, and root alone can write it. It is refused as well to root, to a member of a [group that gives the rights of root](machine.md#groups-that-give-the-rights-of-root), such as `docker` or `lxd`, to a user of `sudo` without a password, and where a root Docker's socket can be
   reached. [`machine.md`](machine.md) says what the machine needs.
 - **Bounds**, in the same file: `sessions_at_once`, `sessions_per_day`, `usd_per_day`, and `usd_per_session`, since what a session spends is known at its end alone. One that cannot be read stops everything. The bounds of a day, once reached, end the dispatcher after the
   sessions under way; it is started again by hand.
 - **Permissions.** It gives none: `claude -p --permission-prompts none` denies what would ask, and the mode is that of the settings. It checks that the plugin is loaded, that its hook left its trace at the start, and that its guard checked each tool call before the tool ran. If not,
   every session is ended.
-- **Set aside.** An item is started once. If its session ended without a pull request, `daily` names it, with why, and it is not started again until a person clears it or takes it up with `next`. So is an item that
+- **Set aside.** An item is started once, but for the return described under Quotas. If its session ended without a pull request, `daily` names it, with why, and it is not started again until a person clears it or takes it up with `next`. So is an item that
   needs an approval before it starts, which goes on by itself once approved. A design, whose steps each end on the maintainer, is therefore cleared at each step.
-- **Quotas.** A session that meets Claude's limit waits for the time given and goes on, and nothing else starts before. Every command needs the second reviewer: when its quota is exhausted, the run declares its stop, the item is set aside, and
-  nothing starts before the time that it gave. A quota without a time ends the dispatcher. The wait counts in the duration bound of the run: a long one ends in a stop `duration`.
+- **Quotas.** A session that meets Claude's limit waits for the time given and goes on, and nothing else starts before. Every command needs the second reviewer: when its quota is exhausted, the run declares its stop, and
+  nothing starts before the time that it gave. A quota without a time ends the dispatcher.
+- **Coming back.** An item comes back by itself for one reason: its run declared `reviewer-unavailable` and nothing else, because of a quota whose end the reviewer gave. One minute after that time, before any other item, the same session is
+  [taken up again](https://code.claude.com/docs/en/cli-reference#cli-flags) (`claude -p --resume`) in its own workspace, and goes on from the refused call. It passes the checks of any start again, `attempts_per_issue` included, and counts as one session in the
+  bounds of the day. It comes back three times at most. It stays aside, its work untouched, when anything has changed in its workspace since, when its branch changes the profile, or once a person cleared it or took it up with `next`. `daily` names what is to come back. The run
+  record of the item was published when its session first ended: what the return did is not in it, and the daily sheet then asks to read the diff.
+- **The time of a wait.** `minutes_per_run` counts the time at work. Left out: the time that a session waits for Claude's quota, and the time between the end of a session and its return. The dispatcher measures the first in the stream, from an
+  [`api_retry` event with a `usage_limit`](https://code.claude.com/docs/en/headless#handle-api-retries) to the next sign of work, never beyond the time or the delay that the event gives, and not while a tool runs. In doubt, the time counts. A session cannot declare a wait: when its record
+  says another time than the dispatcher measured, everything stops. The time at work before a return still counts after it. A supervised session has no such measure: all its time counts.
 
 `daily` reads what was set aside on the computer where it runs: run it on that machine. The records and the whole stream of each session are kept there, under `~/.local/state/agent-delivery/dispatch/`, for that user alone.
 
