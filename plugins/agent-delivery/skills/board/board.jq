@@ -38,8 +38,8 @@ def closes($repo): [(.body // "") | gsub("<!--[\\s\\S]*?(?:-->|$)"; "") | scan("
   # The issue whose design, or contract, has the maintainer's requests to answer on this pull request.
   def revised_by: .number as $n | [$s.designs | to_entries[] | select((.value | .mode == "revise" and .pull.number? == $n)
     or (.value.contract | .state? == "revise" and .pull.number? == $n)) | .key][0];
-  # The issue whose design, or contract, has this pull request and waits for a foundation.
-  def unfounded_by: .number as $n | [$s.designs | to_entries[] | select(.value | .foundation? != null and (.pull.number? == $n or .contract.pull.number? == $n)) | .key][0];
+  # The issue whose design, or contract, has this pull request, or that it closes, and waits for a foundation.
+  def unfounded_by: .number as $n | [$s.designs | to_entries[] | select((.value | .foundation? != null) and ((.value | .pull.number? == $n or .contract.pull.number? == $n) or (.key as $k | $closing[$k] // [] | index($n)))) | .key][0];
   # An issue that design-bp opened for a process of a split, wherever it stands: its mark, by a login of the profile.
   def split_child: (.user.login? | . != null and IN($s.profile.logins.agent?, $s.profile.logins.maintainer?))
     and ((.body // "") | gsub("\r"; "") | [scan("(?m)^<!-- design-bp: (.*) -->$")[0]] | last // "null" | (fromjson? // null) | .split_from? != null);

@@ -268,6 +268,9 @@ issue 18 Photos '["story"]' | jq '.issue_dependencies_summary = {blocked_by: 1}'
 echo '[{"number": 19, "state": "open", "repository_url": "https://api.invalid/repos/o/r"}]' | put repos/o/r/issues/18/dependencies/blocked_by; echo '{"number": 19, "state": "open"}' | put repos/o/r/issues/19
 said a "BP foundations: 1 missing"$'\n\n<!-- design-bp: {"missing": [{"kind": "storage", "what": "a place for photographs", "issue": 19}]} -->' 9 | jq -s . | put repos/o/r/issues/18/comments
 holds "collected: a feature that waits for a foundation" $'group: blocked\nwhy: waits for a foundation: storage, #19' "$(board item 18)"
+cp "$W/api/repos_o_r_pulls.json" "$W/pulls.kept"; jq -n '[{number: 14, title: "docs", body: "Closes #18", draft: false, labels: [], base: {ref: "main"}, head: {sha: "s14"}}]' | put repos/o/r/pulls
+holds "item: the pull request that closes it is not to merge meanwhile" "why: the design of #18 waits for a foundation" "$(board item 14)"
+expect "collected: the same" "the design of #18 waits for a foundation" "$(board --json | sed '$d' | jq -r '.rows[] | select(.number == 14) | .why')"; cp "$W/pulls.kept" "$W/api/repos_o_r_pulls.json"
 echo '[]' | put repos/o/r/issues/18/comments; holds "collected: the same link without a record is a blocker like any other" "why: waits for #19" "$(board item 18)"
 cp "$W/profile.kept" "$W/p/.claude/agent-profile.json"; cp "$W/issues.kept" "$W/api/repos_o_r_issues.json"; cat "$W/all.log" >> "$GH_LOG"
 expect "only GET was asked of GitHub" "0" "$(grep -cE -- '(-X|--method) *[^G ]|--input| -[fF] |-field' "$GH_LOG")"

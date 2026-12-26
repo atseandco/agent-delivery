@@ -83,7 +83,13 @@ say maint "Foundations: what is this?"; ok "a question back does not either" '[ 
 say maint "I will look at the foundations on Monday."; ok "nor a comment that says something else" '[ "$(mode)" = waiting ]'
 say maint $'> Foundations: go on\n\nNo.'; ok "nor a quoted line" '[ "$(mode)" = waiting ]'
 say maint "Foundations:"; ok "nor an answer without a word" '[ "$(mode)" = waiting ]'
+say maint $'Foundations: where do we keep them?\n\nQ1: a'; ok "nor a question followed by another answer" '[ "$(mode)" = waiting ]'
+say maint $'Foundations:\nQ1: a'; ok "nor another answer in its place" '[ "$(mode)" = waiting ]'
 say maint $'Thanks.\n**Foundations:** go on without photographs.'; ok "the maintainer's own words do" '[ "$(mode)" = explore ] && grep -qE "^foundations: to look at again, .*https://github.invalid/c" "$W/log"'
+
+db '.issues["7"].blocked_by = []'; B post 7 "$W/g" foundations; expect "the same record, posted again once it is settled" 0 $?
+ok "  is not posted, sets no link, and the wait stays ended" '[ "$(jq -c ".issues[\"7\"].blocked_by" "$GH_STUB")" = "[]" ] && [ "$(mode)" = explore ]'
+n="$(posted)"; gap; B post 7 "$W/g" foundations; ok "looked at again, and still missing: a new record waits" '[ "$(posted)" = $((n + 1)) ] && [ "$(mode)" = waiting ]'
 
 start; gap '.missing[0] |= (.issue = null | .decision = "where photographs are kept")'; expect "missing, with a decision to take" 0 $?
 B post 7 "$W/g" foundations; expect "posted" 0 $?
@@ -117,12 +123,16 @@ db '.issues["12"].state = "closed"'; ok "  then goes on where it was" '[ "$(mode
 B foundations 7 "$W/l2" "$W/e.json"; expect "  enough" 0 $?
 db '.issues["12"].state = "open" | .pulls = [{number: 50, html_url: "https://github.invalid/pull/50", state: "open", merged_at: null, user: {login: "bot"}, head: {ref: "docs/bp-003-invite", repo: {full_name: "o/r"}}}]'; say maint "Shorter, please." 50; G push -q origin main:docs/bp-003-invite
 ok "  with a change asked on its pull request: it is told, never that nothing is asked" '[ "$(mode)" = waiting ] && says "Shorter, please." && ! says "nothing is asked on it"'
+db '.comments["50"] = []'; ok "  with nothing asked on it: never said to be merged" '[ "$(mode)" = waiting ] && says "not to merge yet" && ! says "read and merge"'
 db '.pulls = []'; decisions 1 '.questions[0].opened_by = "Q1"' > "$W/second.json"; B decisions 7 "$W/l3" "$W/second.json"; expect "no second series while it waits" 12 $?; ok "  named" 'says "a foundation is missing"'
 # In the contract that follows the documents
 mkdir -p "$P/docs/bp/BP-003-invite"; for f in process acceptance; do doc BP-003 validated > "$P/docs/bp/BP-003-invite/$f.md"; done; G add -A; G commit -qm documents; G push -q origin main
 db '.comments["7"] |= .[:2] | .issues["12"].state = "open"'; ok "the contract is to write" '[ "$(mode)" = done ] && says "contract: write"'
 gap; B post 7 "$W/g" foundations; expect "missing, seen while the contract is written" 0 $?
 ok "  the contract waits" '[ "$(mode)" = done ] && says "contract: waiting" && says "foundation: storage"'
+cp "$GH_STUB" "$W/c.json"; say bot $'BP contract: 0 questions\n\n<!-- design-bp: {"bp":"BP-003","branch":"docs/c","paths":["docs/bp/BP-003-invite/contract.md"],"raised":[],"settled":[],"questions":[],"design":null} -->'
+G push -q origin main:docs/c; db '.pulls = [{number: 51, html_url: "https://github.invalid/pull/51", state: "open", merged_at: null, user: {login: "bot"}, head: {ref: "docs/c", repo: {full_name: "o/r"}}}]'
+ok "  its pull request is not said to be merged" '[ "$(mode)" = done ] && says "pull/51" && says "not to merge yet" && ! says "read and merge"'; cp "$W/c.json" "$GH_STUB"
 db '.issues["12"].state = "closed"'; ok "  then goes on" '[ "$(mode)" = done ] && says "contract: write"'
 
 echo "== $pass passed, $fail failed"

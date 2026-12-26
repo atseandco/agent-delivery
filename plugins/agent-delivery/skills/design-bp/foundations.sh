@@ -88,7 +88,7 @@ cmd_foundations() { # <issue> <dir> <foundations.json>
     jq -r "$ONE"'"foundations: enough", (.stands_on[] | "- \(.kind), \(.need | one): \(.paths | join(", "))\(if .use == "extend" then ", extended: \(.why | one)" else "" end)")' "$3"
     return
   fi
-  jq -r "$ONE $NEEDS"'def paths: .paths | map("`\(.)`") | join(", ");
+  jq -r --arg id "$(date +%s%N)" "$ONE $NEEDS"'def paths: .paths | map("`\(.)`") | join(", ");
     "BP foundations: \(.missing | length) missing, the design waits", "",
     "Before anything more is designed here, the product needs what follows. Nothing below says how to make it: that is settled apart.", "",
     "## Missing", "",
@@ -97,12 +97,13 @@ cmd_foundations() { # <issue> <dir> <foundations.json>
     "## How to go on", "",
     (if any(.missing[]; (.issue | type) == "number") then "This issue is marked as blocked by each issue above, and the design goes on once they are closed. " else "" end)
       + (if any(.missing[]; (.issue | type) != "number") then "For a line without an issue number, comment here `Foundations: ` and, in your own words, what was decided, or which issue carries it. " else "" end)
-      + "To do without one of them, say it the same way, `Foundations: ` and your own words, and take off its blocked-by link if it has one. No other comment ends the wait. Then start the command again: it looks at the foundations again first.", "",
-    ({missing: [.missing[] | {kind, what: (.what | one), issue, decision}]} | hidden)' "$3" > "$D/foundations.md"
+      + "To do without one of them, say it the same way, `Foundations: ` and your own words, without a question, and take off its blocked-by link if it has one. No other comment ends the wait. Then start the command again: it looks at the foundations again first.", "",
+    ({id: $id, missing: [.missing[] | {kind, what: (.what | one), issue, decision}]} | hidden)' "$3" > "$D/foundations.md"
   bash "$REVIEW" scan "$D/foundations.md" > /dev/null || exit $?
   rendered "$D/foundations.md" "what is missing"
   jq -r "$ONE $NEEDS"'"foundations: missing, \(.missing | length): post it, then end", (.missing[] | "- \(.kind), \(.what | one): it needs \(needs)")' "$3"
 }
+record_id() { sed -n 's/^<!-- design-bp: \(.*\) -->$/\1/p' "$D/foundations.md" 2> /dev/null | jq -r '.id // empty'; } # of the record rendered here
 awaited() { [ "$(v '.foundations.waits // [] | length')" -gt 0 ]; }
 unfounded() { ! awaited || die 12 "a foundation is missing, and nothing is asked meanwhile: $(v .foundations.url)"; }
 foundations_links() { # <issue>, the numbers on stdin: GitHub's own links to the issues that the record names. One that it refuses is named

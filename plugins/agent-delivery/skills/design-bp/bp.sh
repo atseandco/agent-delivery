@@ -268,7 +268,7 @@ cmd_mode() { # <issue> <dir>
        (if .trace then "trace: \(.trace.url), \(if .trace_current then "of the branch'"'"'s documents" else "of other documents than the branch'"'"'s" end)" else empty end)
      else empty end),
     (if .pull == null or .mode == "done" then empty
-     elif .pull.state == "open" then "pull request: \(.pull.url), open\(if .mode == "waiting" and (.unanswered | length) == 0 and (.requests | length) == 0 then ", and nothing is asked on it: it waits for the maintainer to read and merge it" else "" end)"
+     elif .pull.state == "open" then "pull request: \(.pull.url), open\(if (.foundations.waits // [] | length) > 0 then ", and a foundation is missing: not to merge yet" elif .mode == "waiting" and (.unanswered | length) == 0 then ", and nothing is asked on it: it waits for the maintainer to read and merge it" else "" end)"
      elif .pull.merged then "pull request: \(.pull.url), merged, and a document is not validated on main"
      else "pull request: \(.pull.url), closed without merge: read why before writing again" end),
     (.requests[] | "request: \(.url): \(.body | one)"),
@@ -640,9 +640,9 @@ cmd_post() { # <issue> <dir> <foundations|split|decisions|open|trace>
   number "$1"; setup; outside "$2"; f="$D/trace.md"; checked="$D/checked.json"
   case "$3" in foundations|split|decisions|open|trace|contract|blocked) ;; *) die 2 "nothing named $3 is posted: foundations, split, decisions, open, trace, contract or blocked" ;; esac
   mkdir -p "$D"; look "$1"
-  # A record that waits is not posted twice. A run may have stopped before all its links: they are looked at again.
-  if [ "$3" = foundations ] && awaited; then
-    v '[.foundations.waits[].issue | numbers] | unique[]' | foundations_links "$1"
+  # A record is not posted twice, settled or not. A run may have stopped before all its links: they are looked at again while it waits.
+  if [ "$3" = foundations ] && { awaited || [ "$(v '.foundations.id // "none"')" = "$(record_id)" ]; }; then
+    v '[.foundations.waits // [] | .[].issue | numbers] | unique[]' | foundations_links "$1"
     echo "bp: posted already, $(v .foundations.url), and its links looked at"; return
   fi
   if [ "$3$(v .work.phase)" = tracecontract ]; then f="$D/contract-trace.md"; checked="$D/contract-checked.json"; fi

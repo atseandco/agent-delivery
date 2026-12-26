@@ -45,8 +45,8 @@ unread() {
 }
 api() { (cd "$top" && gh api --method GET "$@"); }
 pages() { api --paginate --slurp "$1" | jq 'add // []'; }
-# The issues at a station that wait for a second reading, and the blocked features, whose blocker may be a foundation; of a list of numbers, or of all with null.
-rows() { jq -f "$here/board.jq" "$tmp/snap.json" | jq -r --arg s "$1" --argjson o "$2" '.rows[] | select($o == null or (.number | IN($o[]))) | select(.kind == "issue" and
+# The issues at a station that wait for a second reading, and the blocked features, whose blocker may be a foundation, those that a pull request closes included; of a list of numbers, or of all with null.
+rows() { jq --arg s "$1" 'if $s == "04 Design" then .pulls = [] else . end' "$tmp/snap.json" | jq -f "$here/board.jq" | jq -r --arg s "$1" --argjson o "$2" '.rows[] | select($o == null or (.number | IN($o[]))) | select(.kind == "issue" and
     (.next == "run the board again" and .station == $s or $s == "04 Design" and .group == "blocked" and (.station | IN("04 Design", "05 Planning")))) | .number'; }
 
 # The value of <key> in the front matter that opens a file read on stdin.

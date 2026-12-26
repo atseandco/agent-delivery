@@ -102,7 +102,7 @@ contract_lines() { # what `mode` prints of it, or why it cannot tell which proce
     v 'if (.processes | length) > 1 then "contract: \(.processes | join(", ")) name this issue in their headers: for the contract of one of them, the request says which (bp)" else empty end'
     return
   fi
-  v 'def one: gsub("[[:space:]]+"; " "); .work as $w | .contract
+  v 'def one: gsub("[[:space:]]+"; " "); .work as $w | (.foundations.waits // [] | length) as $f | .contract
     | "contract: \(.state)",
       "contract of: \(.id), \(.path), \(if .state == "validated" then "validated on main" elif .on_main then "on main: change it, never write it anew" else "new" end)",
       (if .state == "validated" then "next: the breakdown of \(.id) into issues" else
@@ -117,7 +117,7 @@ contract_lines() { # what `mode` prints of it, or why it cannot tell which proce
         (if .branch then "branch: \(.branch), \(if .on_origin then "on origin" else "not on origin" end)" else empty end),
         (if .trace then "trace: \(.trace.url), \(if .trace_current then "of the branch'"'"'s contract" else "of another contract than the branch'"'"'s" end)" else empty end),
         (if .pull == null then empty
-         elif .pull.state == "open" then "pull request: \(.pull.url), open\(if ($w.requests | length) == 0 then ", and nothing is asked on it: it waits for the maintainer to read and merge it" else "" end)"
+         elif .pull.state == "open" then "pull request: \(.pull.url), open\(if $f > 0 then ", and a foundation is missing: not to merge yet" elif ($w.requests | length) == 0 then ", and nothing is asked on it: it waits for the maintainer to read and merge it" else "" end)"
          elif .pull.merged then "pull request: \(.pull.url), merged, and the contract is not validated on main"
          else "pull request: \(.pull.url), closed without merge: read why before writing again" end),
         ($w.requests[] | "request on it: \(.url): \(.body | one)"),
