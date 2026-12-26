@@ -9,6 +9,9 @@
 #   protected-paths.sh -        the paths read from standard input, one per line
 #   protected-paths.sh listed <list>   every path of a file, protected or not, once it is known to be the list that `approved --file`
 #                               takes: plain paths of files, one a line, at least one; 2 otherwise (codex-level.sh)
+#   protected-paths.sh classes  the paths read from standard input, each as "<class> <path>": the highest class whose pattern names it
+#                               in protected_paths or in risk_classes; 3, code, when none does; "?" then when the profile has no
+#                               risk_classes, since nothing says that it is not data (issue #47)
 #
 # Prints each protected path once, in input order. Exit 0 with or without protected paths,
 # 2 on usage, a failed git command, or a profile that cannot be read or holds no pattern. The
@@ -56,7 +59,7 @@ mapfile -t PATTERNS < <(jq -r '.protected_paths[]?.patterns[]?' "$PROFILE" 2>/de
 mapfile -t REGEXES < <(bash "$HERE/profile.sh" regex "${PATTERNS[@]}")
 [ "${#REGEXES[@]}" -eq "${#PATTERNS[@]}" ] || die "cannot read the patterns of the repository profile $PROFILE"
 
-USAGE="usage: protected-paths.sh <base> | protected-paths.sh - | protected-paths.sh listed <list> | protected-paths.sh approved <issue> --file <list> | --work-tree | --base <base>"
+USAGE="usage: protected-paths.sh <base> | protected-paths.sh - | protected-paths.sh listed <list> | protected-paths.sh classes | protected-paths.sh approved <issue> --file <list> | --work-tree | --base <base>"
 
 protected() { # <path>...: those that are protected, once each, in order
   local path re; local -A seen=()
@@ -133,6 +136,21 @@ if [ "${1:-}" = approved ] && [ $# -gt 1 ]; then
 fi
 if [ "${1:-}" = listed ] && [ $# -eq 2 ]; then PATHS=(); listed "$2"; printf '%s\n' "${PATHS[@]}"; exit 0; fi
 [ $# -eq 1 ] || die "$USAGE"
+if [ "$1" = classes ]; then
+  TABLE="$(jq -r '((.protected_paths + (.risk_classes // []))[] | .class as $c | .patterns[] | "\($c)\t\(.)")' "$PROFILE" 2>/dev/null | sort -srn -k1,1)" && [ -n "$TABLE" ] \
+    || die "cannot read the classes of the repository profile $PROFILE"
+  mapfile -t CLASSES < <(cut -f1 <<<"$TABLE"); mapfile -t GLOBS < <(cut -f2- <<<"$TABLE")
+  mapfile -t REGEXES < <(bash "$HERE/profile.sh" regex "${GLOBS[@]}")
+  [ "${#REGEXES[@]}" -eq "${#CLASSES[@]}" ] || die "cannot read the patterns of the repository profile $PROFILE"
+  other="$(jq -r 'if has("risk_classes") then "3" else "?" end' "$PROFILE")"
+  while IFS= read -r path || [ -n "$path" ]; do
+    [ -n "$path" ] || continue
+    class="$other"
+    for i in "${!REGEXES[@]}"; do if [[ "$path" =~ ${REGEXES[$i]} ]]; then class="${CLASSES[$i]}"; break; fi; done
+    printf '%s %s\n' "$class" "$path"
+  done
+  exit 0
+fi
 if [ "$1" = "-" ]; then
   paths="$(cat)"
 else

@@ -20,7 +20,7 @@
 #   profile.sh regex <glob>...  prints the anchored ERE of each glob, one per line, as the other commands match it
 #
 # The profile is AGENT_PROFILE, or else .claude/agent-profile.json at the root of the git work
-# tree. Its format is "agent-profile/1"; every key but business_process, sensitive_areas, critical_areas, shared_resources, review_topics and board is required, no
+# tree. Its format is "agent-profile/1"; every key but business_process, sensitive_areas, critical_areas, shared_resources, review_topics, board, risk_classes and deployments is required, no
 # other is accepted, and "$comment" is allowed at its top level and in each table entry:
 #   repository          "<owner>/<name>"
 #   logins              { agent, maintainer }: the GitHub logins whose comments the tooling trusts
@@ -48,6 +48,11 @@
 #                         path picks each topic that names it. Without it no topic is picked, and no file is one of rules
 #   board               optional, read by skills/board/board.sh: { feature, priorities: [mark], by_hand, headings: [heading] },
 #                         at least one of them; a mark is a label, an issue type or a value of a single-select field
+#   risk_classes        optional, read by protected-paths.sh classes (issue #47): the form of protected_paths, for the paths that
+#                         are not protected; with it, a path that no pattern of either names is code, class 3. Without it, the class
+#                         of a path that is not protected is not known
+#   deployments         optional, read by skills/board/after-merge.sh (issue #47): [environment], at least one: the GitHub
+#                         environments whose deployments of a merge its proof reports
 # Paths are relative to the work tree's root, never absolute and never through "..". In a glob,
 # "**" alone is any path, "**/" any number of directories, a trailing "/**" anything below the
 # directory, "*" anything within one path segment.
@@ -75,9 +80,15 @@ problems() {
     def strs: type == "array" and all(.[]; str);
     def only($k; $at): (keys - $k - ["$comment"])[] | "\($at)\(.): unknown key";
     def need($k; $at): ($k - keys)[] | "\($at)\(.): missing";
+    def classes($k): to_entries[] | .key as $i | .value | "\($k)[\($i)]." as $at
+      | if type != "object" then "\($k)[\($i)]: not an object" else
+          only(["class","patterns"]; $at), need(["class","patterns"]; $at),
+          (if has("class") and (.class | nat and . >= 1 and . <= 9 | not) then "\($at)class: not an integer from 1 to 9" else empty end),
+          (if has("patterns") and (.patterns | strs and length > 0 | not) then "\($at)patterns: not a non-empty list of globs" else empty end)
+        end;
     if type != "object" then "(root): not an object" else
     ["schema","repository","logins","decisions_index","issues","protected_paths","verification","run_bounds"] as $top
-    | only($top + ["business_process", "sensitive_areas", "critical_areas", "shared_resources", "review_topics", "board"]; ""), need($top; ""),
+    | only($top + ["business_process", "sensitive_areas", "critical_areas", "shared_resources", "review_topics", "board", "risk_classes", "deployments"]; ""), need($top; ""),
       (if has("schema") and .schema != "agent-profile/1" then "schema: \(.schema | tojson), expected \"agent-profile/1\"" else empty end),
       (if has("repository") and (.repository | type == "string" and test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$") | not) then "repository: not \"<owner>/<name>\"" else empty end),
       (.logins // null | if . == null then empty elif type != "object" then "logins: not an object" else
@@ -91,14 +102,12 @@ problems() {
          (if has("classification") and (.classification | IN("labels","native-types") | not) then "issues.classification: \(.classification | tojson), expected \"labels\" or \"native-types\"" else empty end),
          (if has("labels") and (.labels | type == "array" and all(.[]; type == "string" and length > 0) | not) then "issues.labels: not a list of labels" else empty end)
        end),
+      (if has("risk_classes") | not then empty else .risk_classes | if type != "array" or length == 0 then "risk_classes: not a non-empty list" else
+         classes("risk_classes") end end),
+      (if has("deployments") and (.deployments | strs and length > 0 | not) then "deployments: not a non-empty list of environments" else empty end),
       (.protected_paths // null | if . == null then empty elif type != "array" then "protected_paths: not a list" else
          (if ([.[] | .patterns? // [] | .[]] | length) == 0 then "protected_paths: no pattern" else empty end),
-         (to_entries[] | .key as $i | .value | "protected_paths[\($i)]." as $at
-          | if type != "object" then "protected_paths[\($i)]: not an object" else
-              only(["class","patterns"]; $at), need(["class","patterns"]; $at),
-              (if has("class") and (.class | nat and . >= 1 and . <= 9 | not) then "\($at)class: not an integer from 1 to 9" else empty end),
-              (if has("patterns") and (.patterns | strs and length > 0 | not) then "\($at)patterns: not a non-empty list of globs" else empty end)
-            end)
+         classes("protected_paths")
        end),
       (.verification // null | if . == null then empty elif type != "array" or length == 0 then "verification: not a non-empty list" else
          (to_entries[] | .key as $i | .value | "verification[\($i)]" as $at

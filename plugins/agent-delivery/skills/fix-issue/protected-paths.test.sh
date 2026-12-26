@@ -307,5 +307,14 @@ ok "  it says so" 'grep -qF "line break" "$W/7.err"'
 gitt branch -qm main other; tree; expect "  no main to compare with" 2 $?
 ok "  it says so" 'grep -qF "no main" "$W/7.err"'
 
+# The class of each path (issue #47): the highest whose pattern matches it, in protected_paths then in risk_classes
+jq '.risk_classes = [{class: 4, patterns: ["db/**"]}, {class: 1, patterns: ["docs/**", "README.md"]}]' "$W/profile.json" > "$W/classes.json"
+classes() { printf '%s\n' "$@" | AGENT_PROFILE="${P:-$W/classes.json}" bash "$S" classes 2>/dev/null; }
+ok "classes: a protected path, a class of the table, and any other path is code" \
+  '[ "$(classes infra/x.tf db/1.sql README.md src/a.ts)" = "$(printf "9 infra/x.tf\n4 db/1.sql\n1 README.md\n3 src/a.ts")" ]'
+ok "classes: the highest of two that match" '[ "$(classes docs/domain/person.md)" = "7 docs/domain/person.md" ]'
+ok "classes: without risk_classes, a path that is not protected has no known class" \
+  '[ "$(P="$W/profile.json" classes CLAUDE.md src/a.ts)" = "$(printf "6 CLAUDE.md\n? src/a.ts")" ]'
+
 echo "passed: $pass, failed: $fail"
 [ "$fail" -eq 0 ]

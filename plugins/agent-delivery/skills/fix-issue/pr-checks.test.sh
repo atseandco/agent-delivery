@@ -115,5 +115,17 @@ P; expect "no number" 2 $?
 P x; expect "not a number" 2 $?
 P 50 51; expect "two numbers" 2 $?
 
+# --now (issue #47): the state as it is, the checks asked for by name, and no trace in the state of a run
+case_; { run_ 1 build completed success; run_ 2 lint in_progress null; run_ 3 e2e completed failure; run_ 4 build completed success; } | runs 1; echo '[]' > "$W/gh/annotations.3"
+rm -f "$W/project/.claude/logs/runs/"*; t0="$(date +%s)"
+P CLAUDE_CODE_SESSION_ID=s9 PR_CHECKS_WAIT=60 --now 50 build lint e2e "security / scan"; expect "now: what is running is not waited for" 0 $?
+ok "now: at once" '[ $(($(date +%s) - t0)) -lt 20 ]'
+ok "now: each required check, by its name" '[ "$(grep "^required: " "$W/log")" = "$(printf "required: build, passed\nrequired: lint, not passed\nrequired: e2e, not passed\nrequired: security / scan, not seen")" ]'
+ok "now: nothing is noted for the session" '[ -z "$(ls "$W/project/.claude/logs/runs")" ]'
+case_; { run_ 1 build completed success; run_ 2 build completed failure; } | runs 1; echo '[]' > "$W/gh/annotations.2"
+P --now 50 build; ok "now: two checks of one name pass together or not at all" 'grep -qxF "required: build, not passed" "$W/log"'
+case_; echo "HTTP 403: Resource not accessible" > "$W/gh/runs.1.err"; P --now 50 build
+expect "now: refused" 0 $?; ok "now: refused, said, and no required check is said to have passed" 'grep -qF "not read" "$W/log" && ! grep -q "^required" "$W/log"'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

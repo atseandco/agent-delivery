@@ -75,7 +75,7 @@ export PATH="$W/bin:$PATH"
 # the command's own file is another one, which prints "NEW FILE" wherever a shell would enter it.
 T="$W/tooling"; TID="$T/plugins/agent-delivery/identity"
 git init -q -b main "$T"; mkdir -p "$TID" "$T/plugins/agent-delivery/.claude-plugin" "$T/.claude-plugin"
-for f in workspaces.sh claude-agent-update.sh; do cp "$ID_DIR/$f" "$TID/" 2> /dev/null; done
+for f in workspaces.sh sessions.sh claude-agent-update.sh; do cp "$ID_DIR/$f" "$TID/" 2> /dev/null; done
 echo '{"name": "acme-agents", "plugins": [{"name": "agent-delivery", "source": "./plugins/agent-delivery"}]}' > "$T/.claude-plugin/marketplace.json"
 tooling() {   # tooling <version>: commits that version, prints its SHA
   echo "{\"name\": \"agent-delivery\", \"version\": \"$1\"}" > "$T/plugins/agent-delivery/.claude-plugin/plugin.json"

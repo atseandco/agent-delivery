@@ -3,6 +3,9 @@
 # reports them. It reads GitHub and changes nothing there. SKILL.md, step 10, says when it runs.
 #
 #   pr-checks.sh <pull request number>
+#   pr-checks.sh --now <pull request number> [<required check>...]   as they are, without waiting nor noting anything for a run
+#                              (skills/board/daily.sh, issue #47); then, for each name given, "required: <name>, passed", "not passed"
+#                              or "not seen". Nothing is said of them when the checks could not be read
 #
 # Printed: one line with the pull request, its commit and the counts; then "failed: <check>, <conclusion>,
 # <page>" with, under each, its annotations, "  <file>:<line> <title>" (the first line of the message
@@ -34,15 +37,16 @@ FAILS=10                         # reads that fail in a row before it gives up: 
 MARGIN=300                       # kept before the run's duration bound
 
 die() { echo "pr-checks: $1" >&2; exit 2; }
-[ $# -eq 1 ] || die "usage: pr-checks.sh <pull request number>"
+now=0; if [ "${1:-}" = --now ]; then now=1; WAIT=0; shift; fi
+[ $# -eq 1 ] || { [ "$now" -eq 1 ] && [ $# -gt 1 ]; } || die "usage: pr-checks.sh <pull request number> | --now <pull request number> [<required check>...]"
 case "$1" in ''|*[!0-9]*) die "not a pull request number: $1" ;; esac
-pr="$1"
+pr="$1"; shift
 ROOT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 STATE="$ROOT/.claude/logs/runs"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 
 began="$(date +%s)"; deadline=$((began + WAIT))
-session="${CLAUDE_CODE_SESSION_ID:-}"
+session="${CLAUDE_CODE_SESSION_ID:-}"; [ "$now" -eq 0 ] || session=""
 if [[ "$session" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]]; then
   if mkdir -p "$STATE" 2>/dev/null; then echo "#$pr" > "$STATE/$session.opened" || true; fi
   limit="$(jq -r '.run_bounds.minutes_per_run | select(type == "number" and . > 0) * 60 | floor' "${AGENT_PROFILE:-$ROOT/.claude/agent-profile.json}" 2>/dev/null || true)"
@@ -91,10 +95,10 @@ while :; do
   sleep "$POLL"
 done
 
-[ "$total" -gt 0 ] || { echo "checks: $url at ${sha:0:7}: no check run"; exit 0; }
+[ "$total" -gt 0 ] || echo "checks: $url at ${sha:0:7}: no check run"
 # What a check prints is text from its own run: on one line, without control characters
 CLEAN='def clean: (. // "") | gsub("[[:cntrl:]]+"; " ") | .[:300]; def passed: .conclusion as $c | ["success", "neutral", "skipped"] | index($c) != null;'
-jq -r --arg url "$url" --arg sha "${sha:0:7}" --argjson open "$open" "$CLEAN"'
+[ "$total" -eq 0 ] || jq -r --arg url "$url" --arg sha "${sha:0:7}" --argjson open "$open" "$CLEAN"'
   map(select(.status == "completed")) as $d | (length - ($d | length)) as $r
   | "checks: \($url) at \($sha): \(length) check runs: \($d | map(select(passed)) | length) passed, \($d | map(select(passed | not)) | length) failed, \($r) still running\(if $open > 0 then " at the bound" else "" end)\(if $open > 0 and $r == 0 then ", and a workflow has not finished" else "" end)"' "$T/all"
 while IFS=$'\t' read -r id line; do
@@ -106,3 +110,6 @@ while IFS=$'\t' read -r id line; do
   else echo "  annotations not read: $(why)"; fi
 done < <(jq -r "$CLEAN"'.[] | select(.status == "completed" and (passed | not)) | "\(.id)\t\(.name | clean), \(.conclusion | clean), \(.html_url | clean)"' "$T/all")
 jq -r "$CLEAN"'.[] | select(.status != "completed") | "still running: \(.name | clean), \(.status | clean)"' "$T/all"
+for name in "$@"; do
+  jq -r --arg n "$name" "$CLEAN"'map(select(.name == $n)) | "required: \($n | clean), " + (if length == 0 then "not seen" elif all(.[]; .status == "completed" and passed) then "passed" else "not passed" end)' "$T/all"
+done
