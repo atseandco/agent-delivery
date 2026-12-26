@@ -114,9 +114,6 @@ jobs:
           - name: Earlier P1 left open at the plan review
             run: bash plugins/agent-delivery/skills/fix-issue/settle.test.sh
 
-          - name: Withheld points
-            run: bash plugins/agent-delivery/skills/fix-issue/withheld.test.sh
-
           - name: Design checks of an issue
             run: bash plugins/agent-delivery/skills/fix-issue/design-checks.test.sh
 
@@ -147,8 +144,11 @@ jobs:
           - name: Schema check's own tests
             run: bash ci/check-review-schema.test.sh
 
-      # Alone: it runs its own parts side by side, and beside the group above it kept Withheld points, which
-      # checks how long a scan takes, from ending in time.
+      # Alone: it checks how long a scan takes, and beside the group above it did not always end in time.
+      - name: Withheld points
+        run: bash plugins/agent-delivery/skills/fix-issue/withheld.test.sh
+
+      # Alone: it runs its own parts side by side.
       - name: Input of the second cycle of the diff review
         run: bash plugins/agent-delivery/skills/fix-issue/second-input.test.sh
 
