@@ -87,7 +87,7 @@ jq -s . <(pr 401 closed "" $'Fix it.\n\nCloses #270') <(pr 402 closed "2026-12-0
 attempts >"$W/12.out"; expect "one attempt" 0 $?
 ok "one attempt: only #401 counted" 'grep -qF "pull requests closed without merge: 1 (#401)" "$W/12.out"'
 # 13. Plus a declared stop on duration: 2 attempts, the bound is reached
-jq -s . <(cm $'Run stopped: duration\n\n- Value: 181 min\n- Limit: 180 min') <(cm "Run stopped: attempts") <(cm "Looks good, Run stopped: review") > "$W/c.json"
+jq -s . <(cm $'Run stopped: duration\n\n- Value: 181 min\n- Limit: 180 min' COLLABORATOR) <(cm "Run stopped: attempts" COLLABORATOR) <(cm "Looks good, Run stopped: review" COLLABORATOR) > "$W/c.json"
 attempts >"$W/13.out"; expect "bound reached" 9 $?
 ok "bound reached: one declared stop counted" 'grep -qF "declared stops: 1" "$W/13.out"'
 ok "bound reached: the limit is read from the bounds file" 'grep -qF "limit 2 (attempts_per_issue" "$W/13.out"'
@@ -122,6 +122,17 @@ jq -s . <(stop2) <(cm "Run attempts granted: 0" OWNER) <(cm "Run attempts grante
 attempts >"$W/19.out"; expect "malformed grants" 9 $?
 ok "malformed grants: limit unchanged" 'grep -qF "limit 2 (attempts_per_issue 2 in the repository profile, granted by the maintainer: 0)" "$W/19.out"'
 ok "malformed grants: three reported as ignored" 'grep -qF "ignored grants: 3" "$W/19.out"'
+
+# 19b. A stop is one of the profile's two logins: anyone may comment on a public issue, and two such lines would block it (issue #47)
+jq -s . <(stop2) <(cm "Run stopped: review") <(cm "Run stopped: main-moved") <(cmu "Run stopped: failure" stranger COLLABORATOR) > "$W/c.json"
+attempts >"$W/19b.out"; ok "stops by a stranger: not counted" 'grep -qF "declared stops: 2; main-moved stops: 0" "$W/19b.out"'
+ok "stops by a stranger: reported as ignored" 'grep -qF "ignored stops: 3" "$W/19b.out"'
+jq -s . <(cm "Run stopped: review") <(cm "Run stopped: decision") > "$W/c.json"
+attempts >"$W/19b.out"; expect "stops by strangers alone block nothing" 0 $?
+jq -s . <(cm "Run stopped: review" OWNER) <(cm "Run stopped: review" COLLABORATOR) > "$W/c.json"
+attempts >"$W/19b.out"; expect "stops by the maintainer and by the agent both count" 9 $?
+jq 'del(.logins.agent)' "$W/bounds.json" > "$W/no-agent.json"
+AGENT_PROFILE="$W/no-agent.json" ATTEMPTS_REPO=o/r bash "$A" --from "$W/t.json" "$W/c.json" 270 2>/dev/null; expect "attempts without the agent's login" 2 $?
 
 # declare-stop.sh refuses bad arguments before anything is posted
 bash "$D" 270 slow "1" "2" "x" 2>/dev/null; expect "declare-stop: unknown reason" 2 $?

@@ -261,5 +261,17 @@ bad "board: headings not a list"         "$BDK | .board.headings = \"Goal\""    
 cp "$W/valid.json" "$W/p.json"; run regex 'a/**' 'b/*.cs' > /dev/null
 ok "regex: several globs, one per line" '[ "$(cat "$W/out")" = "^a/.*$"$'"'\\n'"'"^b/[^/]*\\.cs$" ]'
 
+# 16. risk_classes and deployments: optional, and checked when they are there (issue #47)
+RC='.risk_classes = [{"class": 4, "patterns": ["db/**"]}, {"$comment": "kept", "class": 1, "patterns": ["docs/**"]}]'
+variant "$RC"; expect "risk_classes: valid" 0 "$(run check)"
+bad "risk_classes: not a list"           '.risk_classes = {}'                              'risk_classes: not'
+bad "risk_classes: empty"                '.risk_classes = []'                              'risk_classes: not'
+bad "risk_classes: an unknown class"     "$RC | .risk_classes[0].class = 10"               'risk_classes[0].class'
+bad "risk_classes: no pattern"           "$RC | .risk_classes[1].patterns = []"            'risk_classes[1].patterns'
+bad "risk_classes: an unknown key"       "$RC | .risk_classes[0].stake = \"x\""            'risk_classes[0].stake'
+variant '.deployments = ["staging"]'; expect "deployments: valid" 0 "$(run check)"
+bad "deployments: empty"                 '.deployments = []'                               'deployments: not'
+bad "deployments: not names"             '.deployments = [1]'                              'deployments: not'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

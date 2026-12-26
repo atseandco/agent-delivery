@@ -4,7 +4,9 @@
 #
 #   - a pull request of this repository, closed without merge, whose body closes the issue
 #     (Close, Closes, Closed, Fix, Fixes, Fixed, Resolve, Resolves, Resolved #<issue>);
-#   - a declared stop on the issue (declare-stop.sh), whatever its reason except "attempts",
+#   - a declared stop on the issue (declare-stop.sh), written by a login of the profile
+#     (logins.agent or logins.maintainer; anyone else's is ignored and reported, since anyone may
+#     comment on a public issue: issue #47), whatever its reason except "attempts",
 #     "reviewer-unavailable" and "setup": a reviewer that could not run is a fault of the
 #     tooling (issue #445), a missing profile or file one of the repository (issue #17), and
 #     neither is one of the run;
@@ -61,6 +63,8 @@ limit="$(jq -er '.run_bounds.attempts_per_issue | select(type == "number" and . 
   || die "cannot read a positive attempts_per_issue from $BOUNDS"
 maintainer="$(jq -er '.logins.maintainer | select(type == "string" and length > 0)' "$BOUNDS" 2>/dev/null)" \
   || die "cannot read logins.maintainer from the repository profile $BOUNDS"
+agent="$(jq -er '.logins.agent | select(type == "string" and length > 0)' "$BOUNDS" 2>/dev/null)" \
+  || die "cannot read logins.agent from the repository profile $BOUNDS"
 free_moved="$(jq -er '.run_bounds.main_moved_free_stops_per_issue | select(type == "number" and . >= 0 and . == floor)' "$BOUNDS" 2>/dev/null)" \
   || die "cannot read a non-negative integer main_moved_free_stops_per_issue from $BOUNDS"
 
@@ -72,14 +76,13 @@ closed_prs="$(jq -r --arg repo "$repo" --arg n "$issue" '
         | select((.body // "") | test("(?i)\\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #" + $n + "\\b"))
         | .number ] | unique | map("#" + tostring) | join(" ")' <<<"$timeline")" \
   || die "unreadable timeline"
-stops="$(jq -r '
-  [ .[] | (.body // "") | split("\n")[0] | sub("\r$"; "")
-        | select(test("^Run stopped: (duration|codex-review|review|decision|failure)$")) ] | length' <<<"$comments")" \
+stops="$(jq -r --arg a "$agent" --arg m "$maintainer" '
+  [ .[] | { line: ((.body // "") | split("\n")[0] | sub("\r$"; "")), ours: (.user.login | IN($a, $m)) }
+        | select(.line | test("^Run stopped: (duration|codex-review|review|decision|failure|main-moved)$")) ]
+  | (map(select(.ours)) | map(.line == "Run stopped: main-moved")) as $ours
+  | "\($ours | map(select(not)) | length) \($ours | map(select(.)) | length) \(map(select(.ours | not)) | length)"' <<<"$comments")" \
   || die "unreadable comments"
-moved="$(jq -r '
-  [ .[] | (.body // "") | split("\n")[0] | sub("\r$"; "")
-        | select(. == "Run stopped: main-moved") ] | length' <<<"$comments")" \
-  || die "unreadable comments"
+read -r stops moved strange <<<"$stops"
 free=$(( moved < free_moved ? moved : free_moved ))
 stops=$(( stops + moved - free ))
 
@@ -95,5 +98,6 @@ prs=0; [ -n "$closed_prs" ] && prs=$(wc -w <<<"$closed_prs")
 total=$(( prs + stops ))
 base="$limit"; limit=$(( base + granted ))
 note=""; [ "$ignored" -eq 0 ] || note="; ignored grants: $ignored (not posted by the maintainer's login, or malformed)"
+[ "$strange" -eq 0 ] || note="$note; ignored stops: $strange (not posted by a login of the profile)"
 echo "attempts: $total on #$issue (pull requests closed without merge: $prs${closed_prs:+ ($closed_prs)}; declared stops: $stops; main-moved stops: $moved, not counted: $free (main_moved_free_stops_per_issue $free_moved in the repository profile)); limit $limit (attempts_per_issue $base in the repository profile, granted by the maintainer: $granted)$note"
 [ "$total" -lt "$limit" ] || exit 9

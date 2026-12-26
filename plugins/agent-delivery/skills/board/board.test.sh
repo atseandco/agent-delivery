@@ -194,6 +194,8 @@ expect "collected: a blocker of another repository is named whole" "waits for o/
 expect "collected: the last stop is told" "2 attempts out of 2, last stop: review" "$(jq -r '.rows[] | select(.number == 6) | .why' <<< "$out")"
 expect "a workflow that a later run repaired is not red" "0" "$(jq '[.rows[] | select(.kind == "main")] | length' <<< "$out")"
 holds "text: what waits comes first" $'Waits for you (2)\n' "$(board)"
+board --json | sed '$d' > "$W/board.json"
+expect "show: the text of a board already taken" "$(board)" "$(board show "$W/board.json")"
 holds "item: why, and the next command" $'station: 05 Planning\ngroup: ready' "$(board item 3)"
 expect "item: not open" $'board: #77 is not an open item\nexit 4' "$(board item 77)"
 jq '.[0].body = "<!-- Closes #77 -->"' "$W/api/repos_o_r_pulls.json" > "$W/x" && cp "$W/x" "$W/api/repos_o_r_pulls.json"

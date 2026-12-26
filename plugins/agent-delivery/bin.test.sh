@@ -63,6 +63,9 @@ check agent-delivery-tokens run-tokens.sh \
   'run-tokens: usage: run-tokens.sh [--json] [--from <epoch>] [--to <epoch>] [--top <n>] <session id | transcript.jsonl>'
 # The board needs no argument: here it finds a work tree without a profile.
 check agent-delivery-board board.sh "profile: no profile at $(cd "$W/product" && git rev-parse --show-toplevel)/.claude/agent-profile.json" board 3
+check agent-delivery-after-merge after-merge.sh \
+  'after-merge: usage: after-merge.sh [--post] [--time "<minutes | ~minutes | HH:MM-HH:MM> <kind>[: <what>]"]... [--issue <n>] <pull request> [<checkout>]' board
+check agent-delivery-daily daily.sh "profile: no profile at $(cd "$W/product" && git rev-parse --show-toplevel)/.claude/agent-profile.json" board 3
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

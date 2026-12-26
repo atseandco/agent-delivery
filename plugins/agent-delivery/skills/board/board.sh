@@ -7,6 +7,7 @@
 #   board.sh [--json] [<checkout>...]          the board of each checkout, the current work tree by default
 #   board.sh item [--json] <n> [<checkout>]    one issue or pull request, and why it is there
 #   board.sh render [--json] <snapshot.json>   the board of a saved snapshot (tests)
+#   board.sh show <board.json>                 the text of a board saved with --json (daily.sh)
 #
 # A checkout is a directory of a clone whose root holds .claude/agent-profile.json; its profile names the repository.
 #
@@ -31,7 +32,7 @@ set -euo pipefail
 here="$(dirname "$(realpath "$0")")"
 fix="$here/../fix-issue"
 die() { local c="$1"; shift; echo "board: $*" >&2; exit "$c"; }
-usage() { die 2 "usage: board.sh [--json] [<checkout>...] | item [--json] <n> [<checkout>] | render [--json] <snapshot.json>"; }
+usage() { die 2 "usage: board.sh [--json] [<checkout>...] | item [--json] <n> [<checkout>] | render [--json] <snapshot.json> | show <board.json>"; }
 command -v jq > /dev/null || die 2 "jq is required"
 
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
@@ -148,8 +149,7 @@ snapshot() { # <checkout> [<n>] -> $tmp/out.json; with <n>, what only the other 
 
   echo null > "$tmp/main.json"
   if api --paginate --slurp "repos/$repo/actions/runs?branch=$default&head_sha=$head&per_page=100" > "$tmp/runs.raw" 2> /dev/null; then
-    jq '[[.[].workflow_runs[]] | group_by(.workflow_id)[] | max_by(.run_number) | select(.status == "completed" and (.conclusion | IN("success", "neutral", "skipped") | not))
-         | {name, conclusion, url: .html_url}]' "$tmp/runs.raw" > "$tmp/main.json"
+    jq -L "$here" 'include "runs"; [latest_runs[] | select(run_state == "failed") | {name, conclusion, url: .html_url}]' "$tmp/runs.raw" > "$tmp/main.json"
   fi
 
   jq -n --arg repository "$repo" --arg default "$default" --arg head "$head" --slurpfile profile "$profile" --slurpfile issues "$tmp/issues.json" \
@@ -208,13 +208,15 @@ show() { # a board on stdin
 }
 
 json=0; mode=board; args=()
-case "${1:-}" in item|render) mode="$1"; shift ;; esac
+case "${1:-}" in item|render|show) mode="$1"; shift ;; esac
 for a in "$@"; do case "$a" in --json) json=1 ;; -*) usage ;; *) args+=("$a") ;; esac; done
 print() { if [ "$json" -eq 1 ]; then cat; else show; fi; }
 
 case "$mode" in
   render) [ "${#args[@]}" -eq 1 ] && [ -f "${args[0]}" ] || usage
     jq -f "$here/board.jq" "${args[0]}" | print ;;
+  show) [ "${#args[@]}" -eq 1 ] && [ "$json" -eq 0 ] && [ -f "${args[0]}" ] || usage
+    show < "${args[0]}" ;;
   item) [ "${#args[@]}" -ge 1 ] && [ "${#args[@]}" -le 2 ] && [[ "${args[0]}" =~ ^[1-9][0-9]*$ ]] || usage
     snapshot "${args[1]:-.}" "${args[0]}"
     jq -f "$here/board.jq" "$tmp/out.json" | jq --argjson n "${args[0]}" '.rows |= map(select(.number == $n)) | .totals = (reduce .rows[] as $r ({}; .[$r.group] += 1))' > "$tmp/item.json"
