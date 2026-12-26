@@ -197,7 +197,7 @@ picture() { # <clone> <file>: what is in it: its commit, its branch, its index, 
 }
 as_left() { # <clone>: fails, with ERR, unless its work is as the session left it. What another hand did there since is a person's: the item stays aside
   # Fetched, never merged: the work tree stays as it is
-  [ "$DRY" -eq 1 ] || "${AS[@]}" git -C "$1" fetch -q origin "+refs/heads/$DEFAULT:refs/remotes/origin/$DEFAULT" 2> /dev/null || { ERR="$DEFAULT could not be fetched"; return 1; }
+  [ "$DRY" -eq 1 ] || (cd "$1" && "${AS[@]}" git fetch -q origin "+refs/heads/$DEFAULT:refs/remotes/origin/$DEFAULT") 2> /dev/null || { ERR="$DEFAULT could not be fetched"; return 1; }
   if ! picture "$1" "$TMP/picture"; then ERR="what it holds cannot be told"; return 1; fi
   if ! cmp -s "$TMP/picture" "${BACK%.json}.left"; then ERR="its workspace has changed since"
   # The bounds, the limits and the logins that decide of this start are those of the profile that the default branch holds now
