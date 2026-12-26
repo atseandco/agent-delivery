@@ -153,8 +153,16 @@ done
 # ---- the workspace -----------------------------------------------------------------------------------------------------
 g() { git -C "$top" "$@"; }
 . "$here/../../identity/sessions.sh"
+# The files that this clone ignores and that a branch to be checked out holds, or whose place it takes: git would overwrite them in silence
+ignored_and_held() {
+  local ref
+  for ref in "refs/heads/$default" "refs/remotes/origin/$default"; do ! g rev-parse -q --verify "$ref" > /dev/null || g ls-tree -r --name-only --full-tree "$ref" || return 1; done > "$tmp/held"
+  g ls-files --others --ignored --exclude-standard > "$tmp/ignored" || return 1
+  awk 'NR == FNR { held[$0]; d = $0; while (sub("/[^/]*$", "", d)) dirs[d]; next }
+    { hit = ($0 in held) || ($0 in dirs); d = $0; while (!hit && sub("/[^/]*$", "", d)) hit = d in held; if (hit) print }' "$tmp/held" "$tmp/ignored"
+}
 clean() {
-  local branch tip name c changes at; branch="$(jq -r .head.ref "$tmp/pull.json")"
+  local branch tip name c changes at hidden; branch="$(jq -r .head.ref "$tmp/pull.json")"
   open_sessions "$top" || { refuse "clean-up: refused, whether a session is open cannot be told: $ERR"; return 0; }
   [ -z "$SESSIONS" ] || { refuse "clean-up: refused, a Claude Code session is open in it (process $SESSIONS)"; return 0; }
   changes="$(g status --porcelain --untracked-files=normal)" || { refuse "clean-up: refused, git status failed"; return 0; }
@@ -168,7 +176,10 @@ clean() {
   done
   tip="$(g rev-parse -q --verify "refs/heads/$branch")" || tip=""; [ "$branch" != "$default" ] || tip=""
   if [ "$post" -eq 0 ]; then echo "clean-up, to be done with --post: bring $default up to date${tip:+, delete $branch (${tip:0:7})}"; return 0; fi
-  g fetch -q --prune origin 2> "$tmp/err" && g switch -q "$default" 2> "$tmp/err" && g merge -q --ff-only "refs/remotes/origin/$default" 2> "$tmp/err" \
+  g fetch -q --prune origin 2> "$tmp/err" || { refuse "clean-up: refused, nothing could be fetched: $(why)"; return 0; }
+  hidden="$(ignored_and_held)" || { refuse "clean-up: refused, whether $default holds a file that this clone ignores cannot be told"; return 0; }
+  [ -z "$hidden" ] || { refuse "clean-up: refused, $default holds files that this clone ignores and has: $(head -n 8 <<< "$hidden" | paste -sd ' ' -)"; return 0; }
+  g switch -q --no-overwrite-ignore "$default" 2> "$tmp/err" && g merge -q --ff-only --no-overwrite-ignore "refs/remotes/origin/$default" 2> "$tmp/err" \
     || { refuse "clean-up: stopped on $(g symbolic-ref -q --short HEAD || echo HEAD): $(why)"; return 0; }
   if [ -n "$tip" ]; then
     [ "$(g rev-parse -q --verify "refs/heads/$branch")" = "$tip" ] && g branch -q -D "$branch" 2> "$tmp/err" || { refuse "clean-up: $branch could not be deleted: $(why)"; return 0; }

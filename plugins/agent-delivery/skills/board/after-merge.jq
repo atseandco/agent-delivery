@@ -1,8 +1,9 @@
 # The proof of a merge, from what after-merge.sh read. Each line of the issue's "Done when" gets the evidence that the pull request
 # gives for it, and nothing is deduced: a line without evidence is "not shown by this command".
 #
-# The pull request gives it in a table whose first heading is "Done when" (fix-issue's steps/8-deliver.md, step 9). A row names its line by
-# its number, or by its text. A table in a comment or in a code block counts for nothing.
+# The pull request gives it in the table "| Done when | Evidence |" of the part "### Done when" of "## Verification" (fix-issue's
+# steps/8-deliver.md, step 9). A row names its line by its text, after its number or not: the number alone says nothing, since the issue may
+# have changed since. A table elsewhere, in a comment or in a code block counts for nothing.
 include "run-report";
 include "runs";
 
@@ -25,18 +26,21 @@ def done_when:
 def cells: gsub("\\\\\\|"; "\u0001") | trim | ltrimstr("|") | rtrimstr("|") | split("|") | map(gsub("\u0001"; "|") | flat);
 def evidence_rows:
   ((. // "") | plain | split("\n")) as $l
-  | reduce $l[] as $x ({code: false, in: false, rows: []};
+  | reduce $l[] as $x ({code: false, part: "", in: false, rows: []};
       if $x | test("^ {0,3}(```|~~~)") then .code = (.code | not) | .in = false
       elif .code then .
+      elif $x | test("^#{1,2} ") then .in = false | .part = (if $x | test("^## Verification\\s*$") then "verification" else "" end)
+      elif $x | test("^### ") then .in = false | .part = (if .part == "" then "" elif $x | test("^### Done when\\s*$") then "evidence" else "verification" end)
+      elif .part != "evidence" then .
       elif $x | test("^\\s*\\|") | not then .in = false
       else ($x | cells) as $c
-        | if ($c[0] // "" | gsub("[*_]"; "") | ascii_downcase) == "done when" then .in = true
+        | if ($c[0] // "" | gsub("[*_]"; "") | ascii_downcase) == "done when" then .in = ($c[1:] | map(gsub("[*_]"; "") | ascii_downcase) == ["evidence"])
           elif .in and all($c[]; test("^:?-+:?$")) then .
           elif .in then .rows += [{name: $c[0], text: ($c[1:] | map(select(. != "")) | join(", "))}] else . end end)
   | [ .rows[] | select(.text | ascii_downcase | sub("\\.$"; "") | IN("", "-", "–", "—", "none", "n/a", "todo", "tbd") | not) ];
-def evidence($rows): # of {key, value}, a line of Done when and its place
-  .value as $line | "\(.key + 1)" as $n
-  | [ $rows[] | (.name | gsub("[*_]"; "")) as $name | select(($name | test("^#?" + $n + "([.):](\\s.*)?)?$")) or ($name | ascii_downcase) == ($line | gsub("[*_]"; "") | ascii_downcase)) | .text ]
+def evidence($rows): # of a line of Done when
+  def same: gsub("[*_]"; "") | ascii_downcase; (. | same) as $line
+  | [ $rows[] | (.name | same) as $name | select($name == $line or ($name | sub("^#?[0-9]+[.):]\\s+"; "")) == $line) | .text ]
   | if length == 0 then "not shown by this command" else join("; ") end;
 
 # ---- the runs and the deployments --------------------------------------------------------------------------------------
@@ -64,7 +68,7 @@ def proof:
     + (if $v.deployments == [] then "" else "**Deployments** of this commit: \($v.deployments | join("; ")).\n" end)
     + (if $lines == [] then "\nThe issue has no line under \"Done when\": nothing to compare."
        else "\n| Done when | Evidence that #\($p.number) gives |\n|---|---|\n"
-         + ([ $lines | to_entries[] | "| \(.key + 1). \(.value | bar) | \(evidence($rows) | bar) |" ] | join("\n"))
+         + ([ $lines | to_entries[] | "| \(.key + 1). \(.value | bar) | \(.value | evidence($rows) | bar) |" ] | join("\n"))
          + "\n\nThe evidence is what the pull request says, written before the merge; this command did not check it again. A line \"not shown by this command\" is still to be looked at." end)
     + "\n\n<!-- after-merge: proof \($p.merge_commit_sha) -->";
 

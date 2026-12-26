@@ -26,13 +26,14 @@ for a in "\$@"; do case "\$a" in
   repos/{owner}/{repo}/pulls/50) give pull;;
   repos/{owner}/{repo}/commits/$SHA/check-runs\?*) nth runs;;
   repos/{owner}/{repo}/commits/$SHA/check-suites\?*) nth suites;;
+  repos/{owner}/{repo}/commits/$SHA/status\?*) give status;;
   repos/{owner}/{repo}/check-runs/*/annotations\?*) id="\${a#*/check-runs/}"; give "annotations.\${id%%/*}";;
 esac; done
 echo "unexpected: \$*" >&2; exit 1
 STUB
 chmod +x "$W/bin/gh"
 case_() { rm -rf "$W/gh" "$W/calls" "$W/writes"; mkdir "$W/gh"
-  jq -n --arg s "$SHA" '{number: 50, html_url: "https://github.invalid/o/r/pull/50", head: {sha: $s}}' > "$W/gh/pull"; suites 1 completed; }
+  jq -n --arg s "$SHA" '{number: 50, html_url: "https://github.invalid/o/r/pull/50", head: {sha: $s}}' > "$W/gh/pull"; suites 1 completed; echo '{"statuses": []}' > "$W/gh/status"; }
 run_() { # <id> <name> <status> <conclusion|null>
   jq -n --argjson i "$1" --arg n "$2" --arg s "$3" --arg c "$4" '{id: $i, name: $n, status: $s, conclusion: (if $c == "null" then null else $c end), html_url: "https://github.invalid/run/\($i)", output: {annotations_count: 1}}'; }
 runs() { jq -s '{total_count: length, check_runs: .}' > "$W/gh/runs.$1"; }                       # <n-th read>, the runs on stdin
@@ -124,6 +125,11 @@ ok "now: each required check, by its name" '[ "$(grep "^required: " "$W/log")" =
 ok "now: nothing is noted for the session" '[ -z "$(ls "$W/project/.claude/logs/runs")" ]'
 case_; { run_ 1 build completed success; run_ 2 build completed failure; } | runs 1; echo '[]' > "$W/gh/annotations.2"
 P --now 50 build; ok "now: two checks of one name pass together or not at all" 'grep -qxF "required: build, not passed" "$W/log"'
+case_; { run_ 1 build completed success | jq '.app = {id: 7}'; run_ 2 lint completed success; } | runs 1; echo '{"statuses": [{"context": "lint", "state": "pending"}, {"context": "legacy", "state": "success"}]}' > "$W/gh/status"
+P --now 50 @7:build @8:build lint legacy
+ok "now: a check counts from the App that is required, and a commit status of that name counts too" \
+  '[ "$(grep "^required: " "$W/log")" = "$(printf "required: build, passed\nrequired: build, not seen\nrequired: lint, not passed\nrequired: legacy, passed")" ]'
+echo "HTTP 403: no" > "$W/gh/status.err"; P --now 50 build; ok "now: commit statuses that cannot be read: nothing is said to have passed" 'grep -qxF "required: build, not seen" "$W/log"'
 case_; echo "HTTP 403: Resource not accessible" > "$W/gh/runs.1.err"; P --now 50 build
 expect "now: refused" 0 $?; ok "now: refused, said, and no required check is said to have passed" 'grep -qF "not read" "$W/log" && ! grep -q "^required" "$W/log"'
 

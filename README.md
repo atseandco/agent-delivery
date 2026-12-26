@@ -261,10 +261,10 @@ It prints the board, then one sheet for each open pull request that waits for th
 class of the paths, the checks, what the record of the run says of both reviews, and what is under "To weigh before merging". It ends with `You may merge on this sheet`,
 only when all of these hold (ADR-ORG-020, michaelatsey/saas-btp#548), or with `Read the diff` and each reason:
 
-- the class is 1, 2 or 3, and no path, former names included, is in a sensitive or critical area of the profile;
-- every check has passed, among them each one that the base branch requires;
+- the class is 1, 2 or 3, and no path, former names included, is in a sensitive or critical area, by the profile that the default branch holds;
+- every check has passed, among them each one that the base branch requires, from the App that it names;
 - the second reviewer's last review of the diff left nothing open, the first one read that cycle too, the run declared no stop, and the pull request holds
-  one commit, made before the run ended;
+  one commit, made before the run ended and not replaced since it was opened;
 - its body carries no open point, and says `Nothing.` under "To weigh before merging"; it is not a draft.
 
 What cannot be read counts against the sheet: with an App's token, that is every check of a private repository. The run record does not hold what the first reviewer left
@@ -292,11 +292,11 @@ From a terminal, once the runs of the merge have ended:
 
 1. **The proof**, a comment on each issue that the merge closes: the merge commit, the last run of each workflow on it, the last deployment of it to each environment named by the profile's optional key
    `deployments` (`"deployments": ["staging"]`), and each line of "Done when" with the evidence that the pull request gives for it, or `not shown by this command`. The evidence is read in the
-   table `| Done when | Evidence |` that `fix-issue` writes at the end of "Verification", and nothing is guessed from the rest. The proof is not posted while a run or a deployment has failed, is not
+   table `| Done when | Evidence |` that `fix-issue` writes under `### Done when`, at the end of "Verification", where a row names its line by its text, word for word; nothing is guessed from the rest. The proof is not posted while a run or a deployment has failed, is not
    finished or cannot be read, nor in the three minutes after the merge or the last run, since a workflow may start another.
 2. **The maintainer's minutes**, one comment per `--time`, in the form `Maintainer time: <minutes> min, <kind>` of the product's issues convention, which names the kinds. Two times of the day in place of the minutes,
    or a `~` before them, mark the comment `Estimated.`.
-3. **The clean-up** of that clone: back to an up-to-date default branch, the merged branch deleted. It is refused, with nothing changed, when there is uncommitted work, a commit that neither the
+3. **The clean-up** of that clone: back to an up-to-date default branch, the merged branch deleted. It is refused, with nothing changed, when there is uncommitted work, an ignored file that the default branch now holds, a commit that neither the
    pull request nor the default branch holds, or an open Claude Code session: the one that would run it counts, hence the terminal.
 
 A second run posts nothing twice, and a proof that a login of the profile wrote by hand counts as posted; minutes noted by hand are not recognised. It merges, approves, closes and creates nothing. It runs with the identity of the

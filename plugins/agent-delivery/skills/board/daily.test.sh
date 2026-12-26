@@ -51,7 +51,9 @@ fresh() { # one pull request that may be merged on its sheet
   echo '[{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "build"}]}}]' | put repos/o/r/rules/branches/main
   echo '{"protected": true, "protection": {"required_status_checks": {"contexts": []}}}' | put repos/o/r/branches/main
   record . | jq -s . | put repos/o/r/issues/comments
+  echo '{"statuses": []}' | put "repos/o/r/commits/$SHA/status"; echo '[{"event": "committed"}]' | put repos/o/r/issues/8/timeline; policy
 }
+policy() { jq -n --arg c "$(base64 -w0 "$W/p/.claude/agent-profile.json")" '{content: $c}' | put repos/o/r/contents/.claude/agent-profile.json; }   # that of main
 files() { printf '%s\n' "$@" | jq -R '{filename: .}' | jq -s . | put repos/o/r/pulls/8/files; edit repos/o/r/pulls/8 ".changed_files = $#"; }
 daily() { ( cd "$W/p" && PATH="$W/bin:$PATH" bash "$HERE/daily.sh" "$@" 2>&1; echo "exit $?" ); }
 reads() { local o; o="$(daily)"; holds "$1" "Read the diff: " "$o"; holds "$1: why" "$2" "$(grep -A9 'Read the diff: ' <<< "$o")"; }
@@ -70,7 +72,7 @@ holds "what to weigh" "to weigh: nothing" "$out"
 
 fresh; files CLAUDE.md; reads "class 6" "class 6 (CLAUDE.md)"
 fresh; files db/1.sql; reads "class 4" "class 4 (db/1.sql)"
-fresh; jq 'del(.risk_classes)' "$W/p/.claude/agent-profile.json" > "$W/x" && cp "$W/x" "$W/p/.claude/agent-profile.json"; reads "a class that the profile does not give" "the class of docs/b.md is not known"
+fresh; jq 'del(.risk_classes)' "$W/p/.claude/agent-profile.json" > "$W/x" && cp "$W/x" "$W/p/.claude/agent-profile.json"; policy; reads "a class that the profile does not give" "the class of docs/b.md is not known"
 fresh; files src/a.ts auth/b.ts; reads "a sensitive area" "auth/b.ts is in a sensitive or critical area"
 fresh; files src/a.ts money/b.ts; reads "a critical area" "money/b.ts is in a sensitive or critical area"
 fresh; files src/a.ts; edit repos/o/r/pulls/8/files '.[0].previous_filename = "auth/a.ts"'; reads "a file moved out of an area" "auth/a.ts is in a sensitive"
@@ -103,6 +105,15 @@ fresh; rm "$W/api/repos_o_r_issues_comments.json"; reads "records that cannot be
 fresh; edit repos/o/r/issues/comments '. + [{id: 2, issue_url: "https://x.invalid/issues/5", user: {login: "bot"}, created_at: "2026-01-01T10:00:00Z", body: "Run stopped: review"}]'; reads "a stop before it was opened" "its run declared a stop (review)"
 fresh; edit repos/o/r/pulls/8/commits '. + [{commit: {committer: {date: "2026-01-02T00:00:00Z"}, message: "fix"}, parents: [{}]}]'; reads "a commit after the run" "it holds a commit that no reviewer is known to have read"
 fresh; edit repos/o/r/pulls/8/commits '. + .'; reads "two commits of the run" "it holds a commit that no reviewer is known to have read"
+fresh; echo '[{"event": "head_ref_force_pushed"}]' | put repos/o/r/issues/8/timeline; reads "a commit replaced since" "its commit was replaced since it was opened"
+fresh; rm "$W/api/repos_o_r_issues_8_timeline.json"; reads "a timeline that cannot be read" "whether its commit was replaced could not be read"
+fresh; jq '.critical_areas[0].paths = ["src/**"]' "$W/p/.claude/agent-profile.json" > "$W/x"; jq -n --arg c "$(base64 -w0 "$W/x")" '{content: $c}' | put repos/o/r/contents/.claude/agent-profile.json; reads "the areas are those of main, not of the clone" "src/a.ts is in a sensitive or critical area"
+fresh; rm "$W/api/repos_o_r_contents_.claude_agent-profile.json.json"; reads "the profile of main that cannot be read" "the profile of main could not be read"
+fresh; edit repos/o/r/pulls/8 '.base.ref = "release"'; echo '[]' | put repos/o/r/rules/branches/release; echo '{}' | put repos/o/r/branches/release; reads "another base branch" "it goes into release, whose profile was not read"
+need() { fresh; echo "[{\"type\": \"required_status_checks\", \"parameters\": {\"required_status_checks\": [{\"context\": \"build\", \"integration_id\": $1}]}}]" | put repos/o/r/rules/branches/main; edit "repos/o/r/commits/$SHA/check-runs" '.check_runs[0].app = {id: 7}'; }
+need 9; reads "a required check by another App" "required check build: not seen"
+need 7; holds "a required check by its App" "You may merge" "$(daily)"
+fresh; edit repos/o/r/branches/main '.protection.required_status_checks.checks = [{context: "build", app_id: 9}]'; reads "the App that the branch protection names" "required check build: not seen"
 for l in "Draft for the maintainer's arbitration (ADR-ORG-010 §5): open P1 findings below." "Disagreement carried (ADR-ORG-017 §4): x" "A point of this run waits for the maintainer."; do
   fresh; L="$l" jq '.body = env.L + "\n\n" + .body' "$W/api/repos_o_r_pulls_8.json" > "$W/x"; cp "$W/x" "$W/api/repos_o_r_pulls_8.json"; reads "its body: ${l:0:24}" "its body says that a point is left open"; done
 

@@ -143,7 +143,7 @@ ok "SKILL.md: settle is step 2's alone, said in the section that other skills ap
 ok "SKILL.md: an earlier P1 is settled by the scripts" 'deciding | grep -qF "\`settle\`" && open_p1 | grep -F "review.sh targeted" | grep -F "review.sh settle" | grep -qF -- "--settled"'
 ok "SKILL.md: a P1 disputed at the plan's first cycle goes to the second" 'deciding | grep -qF "goes to the second cycle with the author'"'"'s evidence"'
 ok "SKILL.md: a held point gives one question, its options and a recommendation" 'open_p1 | grep -F "## Question" | grep -F "both positions" | grep -F "options" | grep -qF "recommendation"'
-ok "SKILL.md: step 9 gives the evidence of each line of Done when, in the table that after-merge.sh reads" 'section 9 10 | flat | grep -F "| Done when | Evidence |" | grep -F "its number" | grep -qF "not shown by this command"'
+ok "SKILL.md: step 9 gives the evidence of each line of Done when, in the table that after-merge.sh reads" 'section 9 10 | flat | grep -F "| Done when | Evidence |" | grep -F "word for word" | grep -qF "not shown by this command"'
 ok "README: 1.24.0, the two commands and the two keys" 'grep -qF "| 1.24.0 |" "$ROOT/README.md" && grep -qF "agent-delivery-after-merge" "$ROOT/README.md" && grep -qF "agent-delivery-daily" "$ROOT/README.md" && grep -qF "\"risk_classes\"" "$ROOT/README.md" && grep -qF "\"deployments\"" "$ROOT/README.md"'
 ok "SKILL.md: step 9 says a disagreement first" 'section 9 10 | flat | grep -F "one line per disagreement" | grep -qF "repeats none"'
 ok "design-bp: applies decide diff, which settles nothing" 'grep -qF "decide diff" "$BS"'

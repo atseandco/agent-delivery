@@ -4,7 +4,7 @@ include "run-report";
 
 # What the run that opened the pull request says of its reviews: {text, against: [why]}. The record holds what the second reviewer left
 # open. It does not hold it for the first one: a run opens a pull request that is no draft, without a stop, only once both approve.
-def reviews($n):
+def reviews($n; $replaced):
   if . == null then {text: "the run records could not be read", against: ["the run records could not be read"]}
   else ([ runs[] | select(.pull_request == $n) ] | last) as $r
     | if $r == null then {text: "no run record names it (its session may still be open)", against: ["no run record names it: what the reviewers left open is not known"]}
@@ -16,19 +16,21 @@ def reviews($n):
              (if $c == null then empty elif $c.blocking == null then "what the second reviewer left open is not in the record" elif $c.blocking > 0 then "the second reviewer left \($c.blocking) finding(s) open" else empty end),
              (if $c == null or $read then empty else "the first reviewer's review of \($c.step) cycle \($c.cycle) is not in the record" end),
              (if $r.stops == [] then empty else "its run declared a stop (\($r.stops | map(.reason) | join(", ")))" end),
-             (if $r.pr != null and ($r.pr.commits | length) == 1 and ($r | own_commits | length) == 1 then empty else "it holds a commit that no reviewer is known to have read" end)]} end end;
+             (if $r.pr != null and ($r.pr.commits | length) == 1 and ($r | own_commits | length) == 1 then empty else "it holds a commit that no reviewer is known to have read" end),
+             (if $replaced == null then "whether its commit was replaced could not be read" elif $replaced then "its commit was replaced since it was opened, or its base branch" else empty end)]} end end;
 
 def body: (.body // "") | gsub("\r"; "");
 def to_weigh: {pr: {body: body}} | section("To weigh before merging") // [] | map(select(test("\\S")));
 def nothing: length == 1 and (.[0] | test("^\\s*([-*]\\s+)?[*_]*nothing\\.?[*_]*\\s*$"; "i"));
 
-# In: {pull, issues: [number that it closes], moved, files: [path] | null, classes: [{class, path}] | null, area: path | null, checks: [line], required: whether the names of
+# In: {pull, replaced: whether its commit or its base changed since it was opened | null, policy: why the profile of its base was not read | null, issues: [number that it closes], moved, files: [path] | null, classes: [{class, path}] | null, area: path | null, checks: [line], required: whether the names of
 # the required checks were read, traces: the file of run-report.sh fetch | null}
 def sheet:
-  . as $in | .pull as $p | $p.head.sha[:7] as $sha | ($p | to_weigh) as $w | (.traces | reviews($p.number)) as $rv
+  . as $in | .pull as $p | $p.head.sha[:7] as $sha | ($p | to_weigh) as $w | (.traces | reviews($p.number; $in.replaced)) as $rv
   | ([ .classes[]? | select(.class == "?") ][0]) as $unknown | ([ .classes[]? | select(.class != "?") ] | max_by(.class | tonumber)) as $top
   | [ (if $p.draft == false then empty else "it is a draft" end),
       (if .moved then "it changed while it was read: run this again" else empty end),
+      (.policy // empty),
       (if .files == null or .classes == null then "its files could not all be read" else empty end),
       (if $top != null and ($top.class | tonumber) > 3 then "class \($top.class) (\($top.path))" else empty end),
       (if $unknown then "the class of \($unknown.path) is not known: the profile has no risk_classes" else empty end),

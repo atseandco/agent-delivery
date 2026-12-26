@@ -5,7 +5,9 @@
 #   pr-checks.sh <pull request number>
 #   pr-checks.sh --now <pull request number> [<required check>...]   as they are, without waiting nor noting anything for a run
 #                              (skills/board/daily.sh, issue #47); then, for each name given, "required: <name>, passed", "not passed"
-#                              or "not seen". Nothing is said of them when the checks could not be read
+#                              or "not seen". "@<App id>:<name>" counts that App's check runs alone; a bare name counts the commit
+#                              status of that name too. When the statuses could not be read, each one is "not seen"; when the checks
+#                              could not be read, nothing is said of them
 #
 # Printed: one line with the pull request, its commit and the counts; then "failed: <check>, <conclusion>,
 # <page>" with, under each, its annotations, "  <file>:<line> <title>" (the first line of the message
@@ -19,7 +21,8 @@
 # (https://docs.github.com/en/rest/checks/runs), "List check suites for a Git reference"
 # (https://docs.github.com/en/rest/checks/suites). A GitHub App needs the repository permission
 # Checks: read for them on a private repository
-# (https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps). Commit statuses, another API, are not read.
+# (https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps). Commit statuses, another API
+# (https://docs.github.com/en/rest/commits/statuses), are read only for the names given with --now.
 # A suite tells that a workflow still has a job to start, whose check run does not exist yet; an App that is
 # installed and runs no check leaves a suite queued for ever, with no check run: that one is not waited for.
 #
@@ -110,6 +113,9 @@ while IFS=$'\t' read -r id line; do
   else echo "  annotations not read: $(why)"; fi
 done < <(jq -r "$CLEAN"'.[] | select(.status == "completed" and (passed | not)) | "\(.id)\t\(.name | clean), \(.conclusion | clean), \(.html_url | clean)"' "$T/all")
 jq -r "$CLEAN"'.[] | select(.status != "completed") | "still running: \(.name | clean), \(.status | clean)"' "$T/all"
+[ $# -eq 0 ] || read_ "$T/statuses" "repos/{owner}/{repo}/commits/$sha/status?per_page=100" || { echo null > "$T/statuses"; echo '[]' > "$T/all"; }
 for name in "$@"; do
-  jq -r --arg n "$name" "$CLEAN"'map(select(.name == $n)) | "required: \($n | clean), " + (if length == 0 then "not seen" elif all(.[]; .status == "completed" and passed) then "passed" else "not passed" end)' "$T/all"
+  app=""; if [[ "$name" =~ ^@([0-9]+):(.+)$ ]]; then app="${BASH_REMATCH[1]}"; name="${BASH_REMATCH[2]}"; fi
+  jq -r --arg n "$name" --arg app "$app" --slurpfile s "$T/statuses" "$CLEAN"'[ (.[] | select(.name == $n and ($app == "" or (.app.id | tostring) == $app))),
+      ($s[0][]?.statuses[]? | select($app == "" and .context == $n) | {status: "completed", conclusion: .state}) ] | "required: \($n | clean), " + (if length == 0 then "not seen" elif all(.[]; .status == "completed" and passed) then "passed" else "not passed" end)' "$T/all"
 done
