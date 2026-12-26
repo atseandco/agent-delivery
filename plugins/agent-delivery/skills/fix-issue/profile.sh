@@ -20,7 +20,7 @@
 #   profile.sh regex <glob>...  prints the anchored ERE of each glob, one per line, as the other commands match it
 #
 # The profile is AGENT_PROFILE, or else .claude/agent-profile.json at the root of the git work
-# tree. Its format is "agent-profile/1"; every key but business_process, sensitive_areas, critical_areas, shared_resources, review_topics, board, risk_classes and deployments is required, no
+# tree. Its format is "agent-profile/1"; every key but business_process, sensitive_areas, critical_areas, shared_resources, review_topics, board, risk_classes, deployments and launch_limits is required, no
 # other is accepted, and "$comment" is allowed at its top level and in each table entry:
 #   repository          "<owner>/<name>"
 #   logins              { agent, maintainer }: the GitHub logins whose comments the tooling trusts
@@ -53,6 +53,9 @@
 #                         of a path that is not protected is not known
 #   deployments         optional, read by skills/board/after-merge.sh (issue #47): [environment], at least one: the GitHub
 #                         environments whose deployments of a merge its proof reports
+#   launch_limits       optional, read by identity/claude-agent.sh next (atseandco/agent-delivery#48): { in_progress: how many issues may be
+#                         under way at once, 1 or more, exclusive: [name of shared_resources that one issue at a time may take] },
+#                         at least one of them. Without it, nothing limits a launch
 # Paths are relative to the work tree's root, never absolute and never through "..". In a glob,
 # "**" alone is any path, "**/" any number of directories, a trailing "/**" anything below the
 # directory, "*" anything within one path segment.
@@ -88,7 +91,7 @@ problems() {
         end;
     if type != "object" then "(root): not an object" else
     ["schema","repository","logins","decisions_index","issues","protected_paths","verification","run_bounds"] as $top
-    | only($top + ["business_process", "sensitive_areas", "critical_areas", "shared_resources", "review_topics", "board", "risk_classes", "deployments"]; ""), need($top; ""),
+    | only($top + ["business_process", "sensitive_areas", "critical_areas", "shared_resources", "review_topics", "board", "risk_classes", "deployments", "launch_limits"]; ""), need($top; ""),
       (if has("schema") and .schema != "agent-profile/1" then "schema: \(.schema | tojson), expected \"agent-profile/1\"" else empty end),
       (if has("repository") and (.repository | type == "string" and test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$") | not) then "repository: not \"<owner>/<name>\"" else empty end),
       (.logins // null | if . == null then empty elif type != "object" then "logins: not an object" else
@@ -160,6 +163,13 @@ problems() {
          only(["feature","priorities","by_hand","headings"]; "board."),
          (("feature","by_hand") as $k | select(has($k) and (.[$k] | str | not)) | "board.\($k): not a non-empty string"),
          (("priorities","headings") as $k | select(has($k) and (.[$k] | strs and length > 0 | not)) | "board.\($k): not a non-empty list of strings")
+         end end),
+      (if has("launch_limits") | not then empty else ([.shared_resources? | arrays | .[] | objects | .name]) as $names | .launch_limits
+         | if type != "object" or (keys - ["$comment"]) == [] then "launch_limits: not an object with at least one key" else
+         only(["in_progress","exclusive"]; "launch_limits."),
+         (if has("in_progress") and (.in_progress | nat and . > 0 | not) then "launch_limits.in_progress: not an integer, 1 or more" else empty end),
+         (if has("exclusive") | not then empty elif .exclusive | strs and length > 0 | not then "launch_limits.exclusive: not a non-empty list of names"
+          else .exclusive[] | select(IN($names[]) | not) | "launch_limits.exclusive: \(tojson) is not a resource of shared_resources" end)
          end end)
     end' "$1"
 }

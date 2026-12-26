@@ -101,9 +101,9 @@ echo '[]' > "$G/comments.json"
 rr expansion <<<'{"session_id":"s4","command_name":"fix-issue","command_args":"272"}'
 f="$(runfile)"; s4="$(jq -r .started_epoch "$f")"; s4iso="$(jq -r .started_at "$f")"
 jq -n --argjson at "$((s4 + 600))" '{cost_usd: 0.3, measured_epoch: $at}' > "$L/s4.cost.json"
-jq -n --arg t "$s4iso" '[{body: "Run stopped: duration\n\n- Value: 181 min", created_at: $t}]' > "$G/comments.json"
+jq -n --arg t "$s4iso" '[{body: "Run stopped: duration\n\n- Value: 181 min", created_at: $t, user: {login: "bot"}}, {body: "Run stopped: review", created_at: $t, user: {login: "stranger"}}]' > "$G/comments.json"
 rr session-start <<<'{"session_id":"s5","source":"startup"}'; expect "recovery" 0 $?
-ok "recovered: stopped with its reason" 'head -1 "$G/posts/2.md" | grep -qE "^Run record: stopped \(duration\) on #272, 10 min"'
+ok "recovered: stopped with its reason, a stranger's later stop left aside (atseandco/agent-delivery#48)" 'head -1 "$G/posts/2.md" | grep -qE "^Run record: stopped \(duration\) on #272, 10 min"'
 sed -n '/^```json$/,/^```$/p' "$G/posts/2.md" | sed '1d;$d' > "$j"
 ok "recovered: end source and assumed-zero baseline" '[ "$(jq -r "[.end_source,.claude_cost.baseline,.claude_cost.estimated_usd]|join(\" \")" "$j")" = "recovered assumed-zero 0.3" ]'
 # 9. A cost snapshot older than the run's start is stale, not a zero
@@ -148,6 +148,18 @@ s10="$(jq -r .started_at "$(runfile)")"
 jq -n --arg t "$s10" '[{body: "Run stopped: setup\n\n- Value: -", created_at: $t}]' > "$G/comments.json"
 rr0 session-end <<<'{"session_id":"s10","reason":"other"}'; expect "setup stop: session-end" 0 $?
 ok "setup stop: recorded with its reason" 'head -1 "$G/posts/$n.md" | grep -qE "^Run record: stopped \(setup\) on #277"'
+
+rm -f "$L"/run-*.json; n="$(ls "$G/posts" | wc -l)"; echo '[]' > "$G/comments.json"
+rr expansion <<<'{"session_id":"s11","command_name":"fix-issue","command_args":"278"}'; s11="$(jq -r .started_at "$(runfile)")"
+jq -n --arg t "$s11" '[{body: "Run stopped: failure", created_at: $t, user: {login: "stranger"}}]' > "$G/comments.json"
+rr session-end <<<'{"session_id":"s11","reason":"other"}'
+ok "a stop declared by a stranger alone is none" 'head -1 "$G/posts/$n.md" | grep -qE "^Run record: interrupted on #278"'
+rm -f "$L"/run-*.json; n="$(ls "$G/posts" | wc -l)"; echo '[]' > "$G/comments.json"
+rr0 expansion <<<'{"session_id":"s12","command_name":"fix-issue","command_args":"279"}'; s12="$(jq -r .started_at "$(runfile)")"
+jq -n --arg t "$s12" '[{body: "Run stopped: failure", created_at: $t, user: {login: "stranger"}}]' > "$G/comments.json"
+rr0 session-end <<<'{"session_id":"s12","reason":"other"}'
+ok "without a profile, which names no login, no other reason than setup is read" 'head -1 "$G/posts/$n.md" | grep -qE "^Run record: interrupted on #279"'
+rm -f "$L"/run-*.json; echo '[]' > "$G/comments.json"
 
 # 14. What each review cost (issue #10): Codex's model, effort and seconds; the subagent's step, cycle and
 #     seconds, from the hooks as hooks.json runs them, each repeat an entry of its own

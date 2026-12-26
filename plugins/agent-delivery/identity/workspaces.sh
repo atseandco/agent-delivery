@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # The workspaces table of the workstation, read the same way by claude-agent.sh and
-# claude-agent-update.sh, which source this file; it does nothing when run by itself. The caller
+# claude-agent-update.sh, and by no-identity.sh, which source this file; it does nothing when run by itself. The caller
 # defines ID_DIR, this directory, and `die <exit code> <message>`; the variables of the
 # reading below (name, dir, id, line…) are the caller's too. The table is
 # AGENT_DELIVERY_WORKSPACES, or else ${XDG_CONFIG_HOME:-~/.config}/agent-delivery/workspaces; its format
@@ -27,6 +27,7 @@ while IFS= read -r line || [ -n "$line" ]; do
   [ "${#f[@]}" -ge 3 ] || die 1 "$at: expected <name> <directory> <identity>"
   name="${f[0]}" dir="${f[1]}" id="${f[2]}"
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die 1 "$at: the name is not lowercase letters, digits and dashes"
+  case "$name" in next|board|daily|after-merge) die 1 "$at: $name is a command of claude-agent, not a name for a workspace" ;; esac
   for known in "${NAMES[@]}"; do [ "$known" != "$name" ] || die 1 "$at: the name $name is already used"; done
   case "$dir" in "~/"*) dir="$HOME/${dir#"~/"}" ;; /*) ;; *) die 1 "$at: the directory must start with / or ~/" ;; esac
   [[ "$dir" =~ ^[A-Za-z0-9._/\<\>-]+$ ]] || die 1 "$at: the directory holds other characters than letters, digits, . _ - /"
@@ -61,6 +62,17 @@ matches() {
   num="${comp%"$suf"}"
   [[ "$num" =~ ^[1-9][0-9]*$ ]] || return 1
   MATCHED="$pre$num$suf"; return 0
+}
+
+# clones_of <index>: the directories of a workspace of the table that exist, in the order of their numbers
+clones_of() {
+  local d="${DIRS[$1]}" pre suf p n
+  if [[ "$d" != *"<n>"* ]]; then [ ! -d "$d" ] || echo "$d"; return 0; fi
+  pre="${d%%<n>*}" suf="${d#*<n>}"
+  for p in "$pre"*"$suf"; do
+    n="${p#"$pre"}"; n="${n%"$suf"}"
+    if [ -d "$p" ] && [[ "$n" =~ ^[1-9][0-9]*$ ]]; then echo "$n $p"; fi
+  done | sort -n | cut -d ' ' -f 2-
 }
 
 # refuse_workspace_copy <root>: dies when the copy the caller runs from is one of the workspaces

@@ -261,6 +261,17 @@ bad "board: headings not a list"         "$BDK | .board.headings = \"Goal\""    
 cp "$W/valid.json" "$W/p.json"; run regex 'a/**' 'b/*.cs' > /dev/null
 ok "regex: several globs, one per line" '[ "$(cat "$W/out")" = "^a/.*$"$'"'\\n'"'"^b/[^/]*\\.cs$" ]'
 
+# 15b. launch_limits: optional, and checked when it is there (atseandco/agent-delivery#48)
+LIM='.shared_resources = [{"name": "staging", "what": "the one staging"}] | .launch_limits = {"$comment": "kept", "in_progress": 3, "exclusive": ["staging"]}'
+variant "$LIM"; expect "launch_limits: valid, with both keys" 0 "$(run check)"
+variant '.launch_limits = {"in_progress": 1}'; expect "launch_limits: one key is enough" 0 "$(run check)"
+bad "launch_limits: not an object"        '.launch_limits = 3'                              'launch_limits: not'
+bad "launch_limits: only a comment"       '.launch_limits = {"$comment": "x"}'              'launch_limits: not'
+bad "launch_limits: an unknown key"       "$LIM | .launch_limits.sessions = 2"              'launch_limits.sessions'
+bad "launch_limits: no work at all"       "$LIM | .launch_limits.in_progress = 0"           'launch_limits.in_progress'
+bad "launch_limits: exclusive, empty"     "$LIM | .launch_limits.exclusive = []"            'launch_limits.exclusive'
+bad "launch_limits: a resource that the profile does not declare" "$LIM | .launch_limits.exclusive = [\"port\"]" 'launch_limits.exclusive: "port"'
+
 # 16. risk_classes and deployments: optional, and checked when they are there (issue #47)
 RC='.risk_classes = [{"class": 4, "patterns": ["db/**"]}, {"$comment": "kept", "class": 1, "patterns": ["docs/**"]}]'
 variant "$RC"; expect "risk_classes: valid" 0 "$(run check)"

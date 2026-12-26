@@ -18,6 +18,7 @@ echo "$*" >> "$W/gh.log"
 slurp=0; q=""; path=""
 while [ $# -gt 0 ]; do case "$1" in --method) [ "$2" = GET ] || exit 1; shift 2 ;; --paginate) shift ;; --slurp) slurp=1; shift ;; --jq) q="$2"; shift 2 ;; -*) exit 1 ;; *) path="$1"; shift ;; esac; done
 path="${path/\{owner\}\/\{repo\}/o/r}"; f="$W/api/$(sed -E 's/\?.*//; s#/#_#g' <<< "$path").json"
+[ ! -e "$W/no-login" ] || { echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4; }
 [ -f "$f" ] || { echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1; }
 [[ "$path" != */timeline* ]] || [ ! -f "$W/api/later" ] || cp "$W/api/later" "$W/api/repos_o_r_pulls_8.json"   # it changes while it is read
 if [ "$slurp" = 1 ]; then jq '[.]' "$f"; elif [ -n "$q" ]; then jq -r "$q" "$f"; else cat "$f"; fi
@@ -125,6 +126,12 @@ fresh; out="$(cd "$W" && PATH="$W/bin:$PATH" bash "$HERE/daily.sh" "$W/p" "$W/p"
 fresh; rm "$W/api/repos_o_r_pulls.json"; expect "a board that cannot be read" "exit 2" "$(daily | tail -n 1)"
 expect "usage" "exit 2" "$(daily --post | tail -n 1)"
 expect "the checkout is as it was" "?? .claude/" "$(git -C "$W/p" status --porcelain)"
+
+# No identity: the command to type is that of the sheets, not of the board (atseandco/agent-delivery#48)
+fresh; touch "$W/no-login"; echo "shop $W/p app" > "$W/table"
+expect "no identity: the command to type" $'board: no GitHub identity here. Type: claude-agent daily shop\nexit 2' \
+  "$(cd "$W/p" && AGENT_DELIVERY_WORKSPACES="$W/table" PATH="$W/bin:$PATH" bash "$HERE/daily.sh" 2>&1; echo "exit $?")"
+rm "$W/no-login"
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

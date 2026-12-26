@@ -43,12 +43,13 @@ def evidence($rows): # of a line of Done when
   | if length == 0 then "not shown by this command" else join("; ") end;
 
 # ---- the runs and the deployments --------------------------------------------------------------------------------------
-# In: {merged_at, now, quiet, runs: [pages] | null, deployments: [{environment, list: [{state}] | null}]}
-# Out: {runs: [words], deployments: [words], stops: [why the proof is not to be posted]}
+# In: {merged_at, now, quiet, runs: [pages] | null, aside: [the runs left aside, runs.jq], deployments: [{environment, list: [{state}] | null}]}
+# Out: {runs: [words], aside: [words], deployments: [words], stops: [why the proof is not to be posted]}
 def verdict:
   . as $in | (if .runs then .runs | latest_runs | sort_by(.name) else null end) as $runs
   | ([ .merged_at, ($runs // [])[].updated_at ] | map(strings | fromdateiso8601) | max) as $last
   | {runs: (if $runs == null then null else [ $runs[] | "[\(.name)](\(.html_url)): \(.conclusion // .status)" ] end),
+     aside: [ .aside[] | "[\(.name)](\(.html_url)), started by a run of `\(.for[:7])`" ],
      deployments: [ .deployments[] | .environment as $e | .list | if . == null then "\($e): not read" elif . == [] then "\($e): none of this commit"
        else "\($e): \(.[-1].state)" + (if length > 1 then " (the last of \(length))" else "" end) end ],
      stops: ([ (if $runs == null then "the workflow runs could not be read" else empty end),
@@ -64,6 +65,7 @@ def proof:
   | "Proof, read on `\($p.base.ref)` \($p.merge_commit_sha[:7]) (#\($p.number)) on \(.read_at), by a command, without a model.\n\n"
     + "**Merge**: by \($p.merged_by.login // "an unknown login") on \($p.merged_at | sub("T"; " ") | sub(":[0-9]+Z$"; " UTC")); `\($p.base.ref)` holds it.\n"
     + "**Runs** of this commit: \($v.runs | if . == null then "not read" elif . == [] then "none" else join("; ") end).\n"
+    + (if $v.aside == [] then "" else "Listed by GitHub under this commit, but not a run of it: \($v.aside | join("; ")).\n" end)
     + (if $v.deployments == [] then "" else "**Deployments** of this commit: \($v.deployments | join("; ")).\n" end)
     + (if $lines == [] then "\nThe issue has no line under \"Done when\": nothing to compare."
        else "\n| Done when | Evidence that #\($p.number) gives |\n|---|---|\n"

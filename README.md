@@ -28,7 +28,7 @@ In `plugins/agent-delivery/`:
 | `hooks/` | `run-bounds.sh` stops a run that exceeds its duration, and refuses every tool call while the profile's bounds cannot be read, except the declared stop `setup`; `run-guards.sh` refuses an edit of the work tree while a reviewer runs, a push of a commit that does not contain a freshly fetched `origin/main`, a bypass of Git hooks, and a commit, a push or a `gh` command that publishes a withheld point (its header says what each guard recognises; a [PreToolUse](https://code.claude.com/docs/en/hooks) hook with `"onFailure": "block"`, which needs Claude Code 2.1.295 or later); `run-watch.sh`, with `run-watch.jq`, observes the step of a run and its loops, which the status line shows: see [See a run while it runs](#see-a-run-while-it-runs); `run-record.sh` prints that line, and publishes a record of each run on its issue. It is published at session end (`run-record.sh session-end`) only in a session launched by `identity/claude-agent.sh`, which raises Claude Code's 1.5-second SessionEnd budget to the hook's `timeout`: a plugin hook's `timeout` does not raise it ([SessionEnd](https://code.claude.com/docs/en/hooks-reference#sessionend)). In any other session, it is published at the next session start in the workspace (`run-record.sh session-start`). |
 | `templates/` | `pull_request_template.md`, the reference pull request template: see [What a product must hold](#what-a-product-must-hold). |
 | `bin/` | The commands a product's own skills call: see [Commands on the Bash tool's PATH](#commands-on-the-bash-tools-path). |
-| `identity/` | The GitHub App identity of an agent workspace, for git and `gh`, `claude-agent.sh`, the launcher of agent sessions, and `claude-agent-update.sh`, which brings the clones of a product to the version it pins; both run from a stable copy of this repository: see [its README](plugins/agent-delivery/identity/README.md). |
+| `identity/` | The GitHub App identity of an agent workspace, for git and `gh`, `claude-agent.sh`, the launcher of agent sessions, which also [starts the next piece of work](#start-the-next-piece-of-work), and `claude-agent-update.sh`, which brings the clones of a product to the version it pins; both run from a stable copy of this repository: see [its README](plugins/agent-delivery/identity/README.md). |
 
 The scripts need `bash`, `git`, `gh` and `jq`; the agreement review and both designs also need `pnpm` and the Codex
 CLI, and the identity needs `curl`, `openssl`, `flock` and the Doppler CLI.
@@ -226,11 +226,13 @@ say. "Approved, except" followed by a path opens that path, and an approval of o
 
 `/agent-delivery:board` says, for the current repository, what waits for the maintainer, what can start now with its command, and what is
 blocked. `/agent-delivery:board <n>` says it for one issue or pull request, and why; followed by a request in plain words, it says at which
-station the request enters and what comes next. From a terminal, one command shows several products:
+station the request enters and what comes next. From a terminal, with the identity of a [workspace](plugins/agent-delivery/identity/README.md#the-board-the-daily-sheets-and-the-proof-of-a-merge):
 
 ```bash
-<plugin>/skills/board/board.sh <clone of a product> <clone of another>
+claude-agent board <name> [<n>]
 ```
+
+Where one identity reads several products, `<plugin>/skills/board/board.sh <clone of a product> <clone of another>` shows them together.
 
 It only reads: GitHub by GET, and the default branch, fetched into a temporary repository, so that no clone changes. What the identity cannot read, such as the checks
 of a private repository with an App's token, is said to be unknown, never green. It starts and posts nothing, and a script decides, not a model, except for a request
@@ -254,7 +256,7 @@ and the pin go in the same pull request.
 ## See each day what is ready to merge
 
 ```bash
-<plugin>/skills/board/daily.sh <clone of a product> <clone of another>    # agent-delivery-daily in a session
+claude-agent daily <name> [<n>]    # agent-delivery-daily in a session
 ```
 
 It prints the board, then one sheet for each open pull request that waits for the maintainer. No model takes part, and it only reads. A sheet gives its issue, the risk
@@ -286,14 +288,15 @@ code, class 3. Without the key, the class of such a path is not known, and its d
 From a terminal, once the runs of the merge have ended:
 
 ```bash
-<plugin>/skills/board/after-merge.sh 123 <clone of the product>           # shows what it would do, and writes nothing
-<plugin>/skills/board/after-merge.sh --post --time "2 review" --time "17:23-17:32 gesture: <what>" 123 <clone of the product>
+claude-agent after-merge <name> [<n>] 123           # shows what it would do, and writes nothing
+claude-agent after-merge <name> [<n>] --post --time "2 review" --time "17:23-17:32 gesture: <what>" 123
 ```
 
 1. **The proof**, a comment on each issue that the merge closes: the merge commit, the last run of each workflow on it, the last deployment of it to each environment named by the profile's optional key
    `deployments` (`"deployments": ["staging"]`), and each line of "Done when" with the evidence that the pull request gives for it, or `not shown by this command`. The evidence is read in the
    table `| Done when | Evidence |` that `fix-issue` writes under `### Done when`, at the end of "Verification", where a row names its line by its text, word for word; nothing is guessed from the rest. The proof is not posted while a run or a deployment has failed, is not
-   finished or cannot be read, nor in the three minutes after the merge or the last run, since a workflow may start another.
+   finished or cannot be read, nor in the three minutes after the merge or the last run, since a workflow may start another. GitHub gives a run that another workflow started the last commit of the default branch, not the
+   one that it is for ([`workflow_run`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)): one that began as a run of another commit ended, and at no such time for this commit, is left aside with its deployments, and named in the proof. In doubt it counts.
 2. **The maintainer's minutes**, one comment per `--time`, in the form `Maintainer time: <minutes> min, <kind>` of the product's issues convention, which names the kinds. Two times of the day in place of the minutes,
    or a `~` before them, mark the comment `Estimated.`.
 3. **The clean-up** of that clone: back to an up-to-date default branch, the merged branch deleted. It is refused, with nothing changed, when there is uncommitted work, an ignored file that the default branch now holds, a commit that neither the
@@ -301,6 +304,25 @@ From a terminal, once the runs of the merge have ended:
 
 A second run posts nothing twice, and a proof that a login of the profile wrote by hand counts as posted; minutes noted by hand are not recognised. It merges, approves, closes and creates nothing. It runs with the identity of the
 clone: with an App's token, the runs of a private repository cannot be read, so that its proof is shown, and not posted.
+
+## Start the next piece of work
+
+```bash
+claude-agent next <name>
+```
+
+It opens, after a yes, a session in a free workspace with the command of the first item that the board says can start: see
+[the launcher's README](plugins/agent-delivery/identity/README.md#start-the-next-piece-of-work). A product may bound what is under way, in the optional key `launch_limits` of its profile, with one of these or both:
+
+```json
+"launch_limits": { "in_progress": 3, "exclusive": ["staging"] }
+```
+
+- `in_progress`: how many issues may be under way at once. An issue is under way while a session works on it on this computer, and as long as an open pull request closes it.
+- `exclusive`: names of `shared_resources` that one issue at a time may take, by the line `Shared resources (forecast)` of each issue. One that lacks the line is said, and holds nothing back.
+
+Protected paths are read in the line `Code areas (forecast)`: a file, or a directory of which every path is protected, needs the maintainer's [approval](#what-opens-a-protected-path) before the launch. Anything finer is
+left to the check that `fix-issue` makes at its plan.
 
 ## See a run while it runs
 
@@ -697,7 +719,7 @@ One pull request in the product's repository.
 
 2. `.claude/agent-profile.json`, the product's profile, format `agent-profile/1`: the repository, the
    agent's and the maintainer's logins, the decisions index, the issues convention, the protected
-   paths, the verification rules and the run bounds; `business_process`, for `design-bp`, `sensitive_areas`, for the [security pass](#security-in-a-delivery), `critical_areas`, for the [levels of the calls to Codex](#the-levels-of-the-calls-to-codex), `shared_resources`, for the [code areas](#the-code-areas-of-an-issue), `review_topics`, for the [quality rules and the topics of a review](#the-quality-rules-a-diff-touches), `risk_classes`, for the [daily sheets](#see-each-day-what-is-ready-to-merge), and `deployments`, for the [proof of a merge](#after-a-merge), are optional. The header of
+   paths, the verification rules and the run bounds; `business_process`, for `design-bp`, `sensitive_areas`, for the [security pass](#security-in-a-delivery), `critical_areas`, for the [levels of the calls to Codex](#the-levels-of-the-calls-to-codex), `shared_resources`, for the [code areas](#the-code-areas-of-an-issue), `review_topics`, for the [quality rules and the topics of a review](#the-quality-rules-a-diff-touches), `risk_classes`, for the [daily sheets](#see-each-day-what-is-ready-to-merge), `deployments`, for the [proof of a merge](#after-a-merge), and `launch_limits`, for the [next piece of work](#start-the-next-piece-of-work), are optional. The header of
    [`profile.sh`](plugins/agent-delivery/skills/fix-issue/profile.sh) describes every key;
    `profile.sh check`, run in the product's work tree, names each key at fault. A run stops at
    step 1 when the profile is missing or invalid.
@@ -784,6 +806,7 @@ fixes the repository.
 | Nothing. In the second cycle of the diff review, Codex reads the correction, or the whole diff when a rule asks for it: see [The second cycle of the diff review](#the-second-cycle-of-the-diff-review). In the run record, each entry of `codex.calls` has two more keys | 1.21.0 |
 | Nothing. **The text of the skills moved**: a skill of the product that applies the "Agreement review" section now reads `skills/fix-issue/agreement-review.md` of the plugin, and `agreement-exits.md` at an exit code other than `0`; "What is never published" is in `withheld.md`. `SKILL.md` keeps both headings, with the files' names. The run record has one more key, `claude_tokens`, and the status line shows the size of the context | 1.23.0 |
 | Nothing: `risk_classes` and `deployments` are optional. Without the first, no sheet of `daily.sh` is enough for a path that is not protected; without the second, a proof reports no deployment. **An earlier version refuses a profile that has one of them**: add them in the pull request that moves the pin to 1.24.0 or later, never before, and take them out in one that moves the pin back. A `Run stopped:` comment counts as an attempt only from a login of the profile | 1.24.0 |
+| Nothing: `launch_limits` is optional, and without it nothing limits `claude-agent next`. **An earlier version refuses a profile that has it**: add it in the pull request that moves the pin to 1.25.0 or later, never before, and take it out in one that moves the pin back. In the workspaces table of a computer, `next`, `board`, `daily` and `after-merge` can no longer name a workspace. A run record tells a stop only when a login of the profile declared it | 1.25.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`

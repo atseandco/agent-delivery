@@ -11,10 +11,13 @@ repository where agent sessions run.
   the commit author to the App's bot account (`setup`). Usage and behaviour: its header.
 - `bin/gh`: runs `gh` with a fresh token at each call.
 - `claude-agent.sh`: launches a session in an agent workspace with that workspace's identity, from
-  the stable copy, reading the workspaces table; `workspaces.example` is that table's format.
+  the stable copy, reading the workspaces table; `workspaces.example` is that table's format. It also starts the
+  next piece of work (`next.sh`), and runs the board, the daily sheets and the proof of a merge with that identity.
 - `claude-agent-update.sh`: brings every clone of a product, and the stable copy, to the version that the
   product pins; `workspaces.sh` reads the table for it and for the launcher.
-- `github-app-token.test.sh`, `claude-agent.test.sh` and `claude-agent-update.test.sh`: their tests,
+- `sessions.sh` tells whether a Claude Code session is open in a clone, `clone.sh` brings a clone back to an up-to-date default
+  branch, and `no-identity.sh` gives the command to type where `gh` has no login: they are sourced, never run.
+- `github-app-token.test.sh`, `claude-agent.test.sh`, `claude-agent-next.test.sh` and `claude-agent-update.test.sh`: their tests,
   against a fake Doppler, a fake GitHub and a fake `claude`.
 
 In the commands below:
@@ -81,7 +84,7 @@ Local to the workstation, outside every repository: `~/.config/agent-delivery/wo
 (`${XDG_CONFIG_HOME}` if set), or the path in `AGENT_DELIVERY_WORKSPACES`. Start from
 [`workspaces.example`](workspaces.example): one line per workspace, its name, its directory (`<n>`
 for numbered workspaces) and its identity, `app` or `doppler-run` with a Doppler project and config.
-Names only, never a secret value. The launcher refuses a table it cannot read, a line it cannot
+Names only, never a secret value. `next`, `board`, `daily` and `after-merge` are commands, and name no workspace. The launcher refuses a table it cannot read, a line it cannot
 parse and a field shaped like a Doppler token, naming the line.
 
 ## Launch a session
@@ -114,6 +117,41 @@ never runs then.
 
 Snapshots written before: `doppler run clean --all --dry-run` lists them, `doppler run clean --all`
 deletes them, then `ls -A ~/.doppler/fallback` prints nothing.
+
+## Start the next piece of work
+
+```bash
+claude-agent next <name>                 # the first item that the board says can start
+claude-agent next <name> --issue <n>     # that one
+```
+
+It finds a free workspace of `<name>`, brings it to an up-to-date `main`, takes the item, shows both, and asks. Only `yes` opens the session,
+with the item's command as its first prompt. It needs a terminal: nothing is started without a person.
+
+- A workspace is free when it is on `main`, clean, without a commit of its own, when no session is open in it, no launch holds it, and none of its
+  branches has an open pull request. Why each other one is not is said.
+- An item is refused, or passed over for the next one when none was chosen, when it is blocked, at its attempts, or closed by an open pull request; when
+  it is taken, by another launch or by a run open in a workspace of this computer; when its forecast names a protected path that is not approved; or
+  beyond the [limits of the profile](../../../README.md#start-the-next-piece-of-work).
+- The lock of an issue is a file under `~/.local/state/agent-delivery/locks/` (`$XDG_STATE_HOME` if set), written before the session opens and removed when it
+  ends. One left by a session that died is said before the question, with its workspace: only the `yes` takes its place.
+
+It does not see a session on another computer, nor one opened by hand in which no run has started. The first prompt is Claude Code's own: `claude "query"`, "Start interactive session with
+initial prompt" ([CLI reference](https://code.claude.com/docs/en/cli-reference)). A skill given that way starts at once, and its hooks run: seen with
+`/agent-delivery:board` on Claude Code 2.1.358. The documentation names one case where a prompt that begins with `/` waits in the input box: when invisible characters were
+removed from it ([Invisible characters in prompts](https://code.claude.com/docs/en/interactive-mode#invisible-characters-in-prompts)). The launcher's prompts are made of
+letters, digits, `-` and `:` alone.
+
+## The board, the daily sheets and the proof of a merge
+
+```bash
+claude-agent board <name> [<n>] [item <issue>]
+claude-agent daily <name> [<n>]
+claude-agent after-merge <name> [<n>] [--post] <pull request>
+```
+
+Each runs the script of `skills/board/` of that name, from the stable copy, in the workspace and with its identity; what follows the workspace goes to the script. From inside a
+workspace, its name may be left out. A computer where agents work keeps no login of the maintainer (ADR-ORG-008): a script called alone stops there, and gives the command to type.
 
 ## Update the clones of a product
 
