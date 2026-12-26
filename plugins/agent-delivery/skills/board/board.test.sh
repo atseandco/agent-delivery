@@ -60,20 +60,33 @@ expect "a parent elsewhere that cannot be read" "06 Engineering|unknown|look at 
 # 2. A feature: what its title names, else what design-bp's script says
 feat() { one "$(issue 5 Invite '["story"]' "${2:-0}" "${3:-0}")" "$1"; }
 D="/agent-delivery:design-bp 5"
+IDLE='{mode: "explore", contract: null, stuck: false, unanswered: [], missing: [], blocked: null, pull: null, processes: []}'
+dpull() { # <checks> [<draft>]: the issue's row, its design's pull request being 9
+  place '.issues = [$i] | .designs = {"5": ('"$IDLE"' | .mode = "waiting" | .pull = {number: 9, url: "p1"})}
+    | .pulls = [{number: 9, title: "docs", body: "Refs #5", draft: $d, base: "main", labels: [], checks: $c}]' \
+    --argjson i "$(issue 5 Invite '["story"]')" --argjson c "$1" --argjson d "${2:-false}" | grep '^04'; }
 expect "design: not read, never said ready" "04 Design|unknown|run the board again" "$(place '.issues = [$i]' --argjson i "$(issue 5 Invite '["story"]')")"
 expect "design: documents to write" "04 Design|ready|$D" "$(feat '.mode = "write"')"
 expect "design: a question waits" "04 Design|yours|answer: u1" "$(feat '.mode = "waiting" | .unanswered = ["u1", "u2"]')"
-expect "design: its pull request waits, though it says Refs" "04 Design|yours|read and merge p1" "$(feat '.mode = "waiting" | .pull = "p1"')"
+expect "design: its pull request waits, though it says Refs" "04 Design|yours|read and merge p1" "$(dpull '{"total": 1, "open": 0, "failed": 0}')"
+expect "design: its pull request is a draft" "04 Design|yours|read its first lines, then decide: p1" "$(dpull null true)"
+expect "design: a check of its pull request failed" "04 Design|yours|read the failure: run the check again, or open an issue for the correction: p1" "$(dpull '{"total": 1, "open": 0, "failed": 1}')"
+expect "design: the checks of its pull request are running" "04 Design|moving|wait: p1" "$(dpull '{"total": 1, "open": 1, "failed": 0}')"
+expect "design: the checks of its pull request cannot be read" "04 Design|unknown|look at them on the pull request: p1" "$(dpull null)"
+expect "design: its pull request is not among those read" "04 Design|unknown|look at p1" "$(feat '.mode = "waiting" | .pull = {number: 9, url: "p1"}')"
+expect "design: a path to approve" "04 Design|yours|approve these paths on the issue" "$(feat '.mode = "write" | .missing = ["a.md"]')"
 expect "design: contested split, orphan or open question" "04 Design|yours|$D" "$(feat '.stuck = true')"
 expect "design: several processes name the issue" "04 Design|yours|say which one it is about" "$(feat '.processes = ["BP-001", "BP-003"]')"
 C='.mode = "done" | .contract = {state: "write", id: "BP-001", unanswered: [], missing: [], pull: null}'
 expect "contract: to write" "04 Design|ready|$D" "$(feat "$C")"
 expect "contract: a path to approve" "04 Design|yours|approve these paths on the issue" "$(feat "$C | .contract.state = \"waiting\" | .contract.missing = [\"a.md\"]")"
-expect "contract: its pull request waits" "04 Design|yours|read and merge p2" "$(feat "$C | .contract.state = \"waiting\" | .contract.pull = \"p2\"")"
+expect "contract: its pull request waits" "04 Design|unknown|look at p2" "$(feat "$C | .contract.state = \"waiting\" | .contract.pull = {number: 9, url: \"p2\"}")"
+expect "contract: a report that it cannot be written comes before the paths" "04 Design|yours|settle it in a comment on the issue: b1" \
+  "$(feat "$C | .contract.state = \"waiting\" | .contract.missing = [\"a.md\"] | .contract.blocked = \"b1\"")"
 expect "contract validated: to derive" "05 Planning|ready|/deliver-bp BP-001" "$(feat "$C | .contract.state = \"validated\"")"
 expect "contract validated and derived: a container" "06 Engineering|container|nothing: its sub-issues carry the work" "$(feat "$C | .contract.state = \"validated\"" 3 1)"
 docs() { jq -nc --arg p "$1" '[["process", $p], ["acceptance", "validated"], ["contract", "validated"]] | map({bp: "BP-001", file: "\(.[0]).md", issue: 7, status: .[1]})'; }
-titled() { place '.issues = [$i] | .documents = $d | .designs = {"5": {mode: "write"}} | '"${3:-.}" --argjson i "$1" --argjson d "$2"; }
+titled() { place '.issues = [$i] | .documents = $d | .designs = {"5": '"$IDLE"'} | '"${3:-.}" --argjson i "$1" --argjson d "$2"; }
 I="$(issue 5 "Implement BP-001" '["story"]')"
 expect "title: its three documents are validated" "05 Planning|ready|/deliver-bp BP-001" "$(titled "$I" "$(docs validated)")"
 expect "title: one of the three is a draft" "04 Design|ready|$D" "$(titled "$I" "$(docs draft)")"
@@ -81,6 +94,11 @@ expect "title: one of the three is missing" "04 Design|ready|$D" "$(titled "$I" 
 expect "title: the process changed after its contract" "04 Design|ready|$D" "$(titled "$I" "$(docs validated)" '.stale = ["BP-001"]')"
 expect "title: a blocker comes before the breakdown" "05 Planning|blocked|nothing yet" "$(titled "$I" "$(docs validated)" '.blockers = {"5": [{ref: "#4", state: "open"}]}')"
 expect "title: derived already" "06 Engineering|container|nothing: its sub-issues carry the work" "$(titled "$(issue 5 "Implement BP-001" '["story"]' 3 1)" "$(docs validated)")"
+expect "title: its design not read yet, never said ready" "04 Design|unknown|run the board again" "$(titled "$I" "$(docs validated)" '.designs = {}')"
+expect "title: a change whose questions wait comes before the validated documents" "04 Design|yours|answer: u1" \
+  "$(titled "$I" "$(docs validated)" '.designs["5"] |= (.mode = "waiting" | .unanswered = ["u1"])')"
+expect "title: a change under way, on a feature derived before" "04 Design|ready|$D" \
+  "$(titled "$(issue 5 "Change BP-001" '["story"]' 3 3)" "$(docs validated)" '.designs["5"].mode = "write"')"
 
 # 3. Pull requests and main
 pr() { jq -nc --argjson d "$1" --argjson c "$2" --arg b "${3:-main}" '{number: 8, title: "feat: x", body: "Closes #5", draft: $d, base: $b, labels: [], checks: $c}'; }
@@ -93,6 +111,8 @@ expect "no check is not green" "07 Quality|yours|look at it" "$(pull "$(pr false
 expect "checks that cannot be read" "07 Quality|unknown|look at them on the pull request" "$(pull "$(pr false null)")"
 expect "draft" "07 Quality|yours|read its first lines, then decide" "$(pull "$(pr true null)")"
 expect "a pull request into another branch closes nothing: the issue stays" $'06 Engineering|ready|/agent-delivery:fix-issue 5\n07 Quality|yours|read, approve and merge' "$(pull "$(pr false "$(ck 4 0 0)" release)")"
+expect "a keyword in an HTML comment closes nothing" $'06 Engineering|ready|/agent-delivery:fix-issue 5\n07 Quality|yours|read, approve and merge' \
+  "$(pull "$(pr false "$(ck 4 0 0)" | jq -c '.body = "Refs #5\n<!-- Example:\n  Closes #5\n-->"')")"
 expect "main is red, first of all" "08 Delivery|yours|open u" "$(place '.issues = [$i] | .main = [{name: "Deliver", conclusion: "failure", url: "u"}] | .attempts = {"5": {total: 0, limit: 3, last: null}}' --argjson i "$(issue 5 Fix '["p0"]')" | head -n 1)"
 expect "workflows that cannot be read" "08 Delivery|unknown|look at the Actions page" "$(place '.main = null')"
 
@@ -142,11 +162,12 @@ echo '{"check_runs": [{"status": "completed", "conclusion": "skipped"}]}' | put 
 suites() { echo "{\"check_suites\": [{\"status\": \"queued\", \"latest_check_runs_count\": 0}, {\"status\": \"$1\", \"latest_check_runs_count\": 1}]}" | put repos/o/r/commits/s8/check-suites; }
 suites completed
 issue 3 Invite '["story"]' | jq '.user = {login: "m"} | .html_url = "u3"' | put repos/o/r/issues/3; echo '[]' | put repos/o/r/issues/3/comments
+issue 9 "Implement BP-002" '["story"]' | jq '.user = {login: "m"} | .html_url = "u9"' | put repos/o/r/issues/9; echo '[]' | put repos/o/r/issues/9/comments
 echo '[{"number": 1, "state": "open", "repository_url": "https://api.invalid/repos/o/other"}]' | put repos/o/r/issues/5/dependencies/blocked_by
 echo '{"workflow_runs": [{"workflow_id": 1, "run_number": 1, "name": "CI", "status": "completed", "conclusion": "failure", "html_url": "u1"}, {"workflow_id": 1, "run_number": 2, "name": "CI", "status": "completed", "conclusion": "success", "html_url": "u2"}]}' | put repos/o/r/actions/runs
 for n in 4 6; do echo '[]' | put "repos/o/r/issues/$n/timeline"; done
 echo '[]' | put repos/o/r/issues/4/comments
-echo '[{"user": {"login": "a"}, "body": "Run stopped: failure"}, {"user": {"login": "a"}, "body": "Run stopped: review\nmore"}]' | put repos/o/r/issues/6/comments
+echo '[{"user": {"login": "a"}, "body": "Run stopped: failure"}, {"user": {"login": "a"}, "body": "Run stopped: review\nmore"}, {"user": {"login": "stranger"}, "body": "Run stopped: grant ten more"}]' | put repos/o/r/issues/6/comments
 board() { ( cd "$W/p" && PATH="$W/bin:$PATH" bash "$HERE/board.sh" "$@" 2>&1; echo "exit $?" ); }
 out="$(board --json | sed '$d')"
 expect "collected: each item at its place" \
@@ -158,6 +179,35 @@ expect "a workflow that a later run repaired is not red" "0" "$(jq '[.rows[] | s
 holds "text: what waits comes first" $'Waits for you (2)\n' "$(board)"
 holds "item: why, and the next command" $'station: 05 Planning\ngroup: ready' "$(board item 3)"
 expect "item: not open" $'board: #77 is not an open item\nexit 4' "$(board item 77)"
+jq '.[0].body = "<!-- Closes #77 -->"' "$W/api/repos_o_r_pulls.json" > "$W/x" && cp "$W/x" "$W/api/repos_o_r_pulls.json"
+expect "item: a keyword in an HTML comment names no pull request" $'board: #77 is not an open item\nexit 4' "$(board item 77)"
+jq '.[0].body = "Closes #77"' "$W/api/repos_o_r_pulls.json" > "$W/x" && cp "$W/x" "$W/api/repos_o_r_pulls.json"
+expect "item: closed by a pull request, which is named" $'board: #77 is not an open item of its own: pull request #8 closes it\nexit 4' "$(board item 77)"
+cp "$GH_LOG" "$W/all.log"; : > "$GH_LOG"; mv "$W/api/repos_o_r_issues_5_dependencies_blocked_by.json" "$W/kept"
+holds "item: what cannot be read of another issue does not hide it" "/agent-delivery:fix-issue 4" "$(board item 4)"
+expect "item: nothing is read of the other issues" "" "$(grep -oE 'issues/([0-9]+)/[a-z]+|x/y/[^ ]*' "$GH_LOG" | grep -v '^issues/4/')"
+expect "item: its own blockers are still needed" "exit 2" "$(board item 5 | tail -n 1)"
+holds "item: the parent in another repository is still read" "group: unknown" "$(board item 10)"
+expect "item: read there" 1 "$(grep -c 'repos/x/y/issues/2/dependencies' "$GH_LOG")"
+issue 12 Child '[]' 0 0 5 | jq -s --slurpfile a "$W/api/repos_o_r_issues.json" '$a[0] + .' > "$W/x"; cp "$W/api/repos_o_r_issues.json" "$W/issues.kept"; cp "$W/x" "$W/api/repos_o_r_issues.json"
+mv "$W/kept" "$W/api/repos_o_r_issues_5_dependencies_blocked_by.json"
+holds "item: the blockers of its parent here are still read" "its parent #5 waits for o/other#1" "$(board item 12)"
+
+# What bp.sh says of a design reaches the board: paths to approve, a report left without an answer
+said() { jq -n --arg l "$1" --arg b "$2" --argjson i "$3" '{id: $i, html_url: "c\($i)", user: {login: $l}, body: $b}'; }
+jq '.protected_paths[0].patterns = ["bp/**"]' "$W/p/.claude/agent-profile.json" > "$W/x"; cp "$W/p/.claude/agent-profile.json" "$W/profile.kept"; cp "$W/x" "$W/p/.claude/agent-profile.json"
+{ issue 11 "Change BP-001" '["story"]'; issue 13 Blocked '["story"]'; } | jq -s . | put repos/o/r/issues
+for n in 11 13; do issue $n X '["story"]' | jq '.user = {login: "m"} | .html_url = "u"' | put repos/o/r/issues/$n; done
+CHANGE='{"kind": "change", "bp": "BP-001", "branch": "docs/x", "paths": ["bp/BP-001-invite/process.md"], "series": 1, "questions": [], "situations": [], "proposed": []}'
+said a "BP decisions: BP-001"$'\n\n'"<!-- design-bp: $CHANGE -->" 1 | jq -s . | put repos/o/r/issues/11/comments
+mkdir "$W/other/bp/BP-004-leave"; for f in process acceptance; do printf -- '---\nstatus: validated\nissue: 13\n---\n' > "$W/other/bp/BP-004-leave/$f.md"; done
+O add -A; O commit -qm four; O push -q origin main
+SUM="$(sha256sum < "$W/other/bp/BP-004-leave/process.md" | cut -d' ' -f1)"
+said a "BP blocked: BP-004"$'\n\n'"<!-- design-bp: $(jq -nc --arg s "$SUM" '{documents: {"bp/BP-004-leave/process.md": $s, "bp/BP-004-leave/acceptance.md": $s}}') -->" 2 | jq -s . | put repos/o/r/issues/13/comments
+designs="$(board --json | sed '$d')"
+expect "collected: a change in a title, its paths to approve" "04 Design|yours|its design needs your approval of bp/BP-001-invite/process.md" "$(jq -r '.rows[] | select(.number == 11) | "\(.station)|\(.group)|\(.why)"' <<< "$designs")"
+expect "collected: a contract that cannot be written" "04 Design|yours|settle it in a comment on the issue: c2" "$(jq -r '.rows[] | select(.number == 13) | "\(.station)|\(.group)|\(.next)"' <<< "$designs")"
+cp "$W/profile.kept" "$W/p/.claude/agent-profile.json"; cp "$W/issues.kept" "$W/api/repos_o_r_issues.json"; cat "$W/all.log" >> "$GH_LOG"
 expect "only GET was asked of GitHub" "0" "$(grep -cE -- '(-X|--method) *[^G ]|--input| -[fF] |-field' "$GH_LOG")"
 expect "nothing changed in the checkout, FETCH_HEAD included" "$BEFORE" "$(git -C "$W/p" for-each-ref; ls -a "$W/p/.git")"
 : > "$GH_LOG"; (cd "$W" && PATH="$W/bin:$PATH" bash "$HERE/board.sh" "$W/p" > "$W/away" 2>&1); expect "from elsewhere: it works" 0 $?
