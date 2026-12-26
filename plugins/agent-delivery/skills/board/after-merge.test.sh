@@ -152,6 +152,12 @@ two_merges; edit repos/o/r/actions/runs '.workflow_runs[0].updated_at = "2026-01
 two_merges; edit repos/o/r/actions/runs '.workflow_runs[0].run_attempt = 2'; blocked "a run of this commit was run again, its first end is lost: it counts" "failed: Deliver (failure)"
 two_merges; edit repos/o/r/actions/runs 'del(.workflow_runs[1])'; blocked "this commit has no other delivery: it may be its own, started late" "failed: Deliver (failure)"
 two_merges; jq '.workflow_runs[0].workflow_id = 7' "$W/api/window.json" > "$W/x" && cp "$W/x" "$W/api/window.json"; blocked "a run of a workflow that is not known to start deliveries ended then" "failed: Deliver (failure)"
+late() { two_merges; edit repos/o/r/actions/runs '.workflow_runs[1] += {created_at: "2026-01-01T10:09:00Z", conclusion: "failure"} | .workflow_runs[2] += {created_at: "'"$1"'", conclusion: "success"}'
+  jq --arg e "$2" '.workflow_runs[0].updated_at = $e' "$W/api/window.json" > "$W/x" && cp "$W/x" "$W/api/window.json"; }
+late 2026-01-01T10:10:21Z 2026-01-01T10:10:20Z; blocked "its own delivery started late and failed: a later one that may be of another commit does not hide it" "failed: Deliver (failure)"
+late 2026-01-01T10:09:21Z 2026-01-01T10:09:20Z; blocked "the same, both within the same seconds" "failed: Deliver (failure)"
+two_merges; edit repos/o/r/actions/runs '.workflow_runs[0].updated_at = "2026-01-01T10:09:20Z" | .workflow_runs[1].conclusion = "failure" | .workflow_runs[2].conclusion = "success"'; echo '{"workflow_runs": []}' > "$W/api/window.json"
+out="$(am --post 8)"; expect "a delivery that this commit's own run started repairs an earlier one" "1 exit 0" "$(posted) $(tail1 "$out")"
 two_merges; edit repos/o/r/actions/runs '.workflow_runs[2].event = "push"'; blocked "a run that no workflow started counts" "failed: Deliver (failure)"
 two_merges; echo '[{"id": 71, "created_at": "2026-01-01T10:09:55Z"}, {"id": 72, "created_at": "2026-01-01T10:10:47Z"}]' > "$W/api/repos_o_r_deployments.staging.json"
 echo '[{"id": 2, "state": "failure", "log_url": "https://x.invalid/o/r/actions/runs/178"}, {"id": 1, "state": "in_progress", "log_url": ""}]' | put repos/o/r/deployments/72/statuses

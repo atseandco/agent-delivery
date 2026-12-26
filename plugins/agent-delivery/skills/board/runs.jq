@@ -1,9 +1,11 @@
 # The workflow runs of a commit, from the pages of "List workflow runs for a repository"
 # (https://docs.github.com/en/rest/actions/workflow-runs). Used by board.sh for the default branch and by after-merge.sh for a merge.
 
-# The last run of each workflow: one that a later run repaired is not red.
-def latest_runs: [[.[].workflow_runs[]] | group_by(.workflow_id)[] | max_by(.run_number)];
 def run_state: if .status != "completed" then "running" elif .conclusion | IN("success", "neutral", "skipped") then "passed" else "failed" end;
+# The last run of each workflow: one that a later run repaired is not red. A run marked "doubt" (told_apart), which may be of another commit,
+# repairs nothing: what has failed, or is not finished, since the last run without doubt is given with it.
+def latest_runs: [[.[].workflow_runs[]] | group_by(.workflow_id)[] | sort_by(.run_number)
+  | .[([to_entries[] | select(.value.doubt | not) | .key] | last // 0):] | (.[:-1][] | select(run_state != "passed")), .[-1]];
 
 # The runs that GitHub lists under a commit, told apart: {own: [runs], aside: [runs, each with "for", the commit whose run started it]}.
 #
@@ -16,6 +18,7 @@ def run_state: if .status != "completed" then "running" elif .conclusion | IN("s
 #   - this commit's own run of that same workflow has ended too, and another run of the same workflow as this one began then: the run that
 #     this commit had to get from it is there already.
 # In doubt it counts: when a run of this commit was run again, too, since only the times of the last attempt are kept.
+# One that counts is marked "doubt" unless a run of this commit, and none of another, began or ended then.
 # $others: the runs of the other commits, around that time.
 def told_apart($others):
   def at: strings | fromdateiso8601;
@@ -26,8 +29,10 @@ def told_apart($others):
   | reduce .[] as $r ({own: [], aside: []};
       if $r.event != "workflow_run" or $r.created_at == null then .own += [$r]
       else ($r.created_at | at) as $t | .own as $own
-        | any($own[]; (.run_attempt // 1) > 1 or any((.created_at, .run_started_at, .updated_at) | at; around($t))) as $mine
+        | any($own[]; any((.created_at, .run_started_at, .updated_at) | at; around($t))) as $near
+        | ($near or any($own[]; (.run_attempt // 1) > 1)) as $mine
+        | any(($others[], .aside[]) | ended; .at | around($t)) as $elsewhere
         | [ ($others[], .aside[]) | ended | select(.at | around($t)) | . as $e
             | select(any($own[]; .workflow_id == $e.workflow_id and .status == "completed" and ((.updated_at | at) as $end
                 | any($all[]; .workflow_id == $r.workflow_id and .id != $r.id and (.created_at | at | . as $began | $end | around($began)))))) ] as $by
-        | if $mine or $by == [] then .own += [$r] else .aside += [$r + {for: ($by | min_by($t - .at | fabs) | .for)}] end end);
+        | if $mine or $by == [] then .own += [$r + {doubt: ($near and ($elsewhere | not) | not)}] else .aside += [$r + {for: ($by | min_by($t - .at | fabs) | .for)}] end end);

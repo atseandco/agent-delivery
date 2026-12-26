@@ -86,6 +86,8 @@ read_session() {
   done
 }
 
+read_pulls() { pages "repos/$1/pulls?state=open&per_page=100" > "$TMP/pulls"; }
+
 # free <clone>: fails, with ERR, when it is not. The first clone whose identity is right gives the repository, its default branch and its pull requests
 free() {
   local n
@@ -95,19 +97,19 @@ free() {
   identity "$I" "$1" || return 1
   if [ -z "$REPO" ]; then
     n="$(jq -er .repository "$1/.claude/agent-profile.json" 2> /dev/null)" && [[ "$n" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { ERR="it holds no profile that names its repository"; return 1; }
-    DEFAULT="$(as gh api --method GET "repos/$n" --jq .default_branch)" && [ -n "$DEFAULT" ] && pages "repos/$n/pulls?state=open&per_page=100" > "$TMP/pulls" \
+    DEFAULT="$(as gh api --method GET "repos/$n" --jq .default_branch)" && [ -n "$DEFAULT" ] && read_pulls "$n" \
       || { ERR="GitHub cannot be read with its identity"; return 1; }
     REPO="$n" LOCKS="${XDG_STATE_HOME:-$HOME/.local/state}/agent-delivery/locks/${n/\//--}"
   fi
   # From here to the update, no other launch may take it: main would move beneath its session
   guard || { ERR="the locks in $LOCKS cannot be taken"; return 1; }
   read_locks; read_session "$1"
-  if [ -n "${OPEN[$1]}" ]; then ERR="${OPEN[$1]}"; elif ready_to_use "$1"; then unguard; return 0; fi
+  if [ -n "${OPEN[$1]}" ]; then ERR="${OPEN[$1]}"; elif unused "$1" && update "$1"; then unguard; return 0; fi
   unguard; return 1
 }
 
-# ready_to_use <clone>: the rest of free, under the guard
-ready_to_use() {
+# unused <clone>: whether nothing is under way in it, by what was read of the locks and of the pull requests, and by its own state now
+unused() {
   local at changes branch n
   [ -z "${HELD[$1]:-}" ] || { ERR="the launch of #${HELD[$1]} holds it"; return 1; }
   waits() { jq -r --arg b "$1" --arg r "$REPO" 'first(.[] | select(.head.ref == $b and (.head.repo.full_name // "" | ascii_downcase) == ($r | ascii_downcase)) | "#\(.number)") // empty' "$TMP/pulls"; }
@@ -120,6 +122,8 @@ ready_to_use() {
   while IFS= read -r branch; do
     n="$(waits "$branch")"; [ -z "$n" ] || { ERR="its branch $branch has an open pull request, $n"; return 1; }
   done < <(git -C "$1" for-each-ref --format='%(refname:short)' refs/heads)
+}
+update() { # <clone>
   to_default "$1" "$DEFAULT" "$TMP" "${AS[@]}" || return 1
   [ "$(git -C "$1" rev-parse HEAD)" = "$(git -C "$1" rev-parse "refs/remotes/origin/$DEFAULT")" ] || { ERR="its $DEFAULT holds commits of its own"; return 1; }
 }
@@ -185,7 +189,7 @@ paths_open() {
     fi
     re="$(in_clone bash "$FIX/profile.sh" regex "$area")"
     # What it holds, and a new file of it, at its first level and below: a pattern may protect one and not the other
-    { grep -E -- "$re" "$TMP/tracked" || true; sed 's#\*\*/##g; s#\*\*#x#g; s#\*#x#g' <<< "$area"; sed 's#\*\*#x/x#g; s#\*#x#g' <<< "$area"; } | sort -u > "$TMP/holds"
+    { cat "$TMP/tracked"; sed 's#\*\*/##g; s#\*\*#x#g; s#\*#x#g' <<< "$area"; sed 's#\*\*#x/x#g; s#\*#x#g' <<< "$area"; } | { grep -E -- "$re" || true; } | sort -u > "$TMP/holds"
     in_clone bash "$FIX/protected-paths.sh" - < "$TMP/holds" > "$TMP/protected" || { ERR="the protected paths cannot be told"; return 1; }
     [ -s "$TMP/protected" ] || continue
     total="$(grep -c . "$TMP/holds")"
@@ -282,14 +286,16 @@ next() {
   read_locks; rm -f "$TMP"/issue.*
   [ -z "${TAKEN[$N]:-}" ] || die 1 "#$N is taken: ${TAKEN[$N]}"
   [ "${DEAD[$N]:-}" = "$was" ] || die 1 "the lock of #$N has changed: run this command again"
-  [ -z "${HELD[$DIR]:-}" ] || die 1 "$(shown "$DIR") is no longer free: the launch of #${HELD[$DIR]} holds it. Run this command again"
-  [ -z "${OPEN[$DIR]}" ] && [ -z "$(git -C "$DIR" status --porcelain)" ] && [ "$(git -C "$DIR" symbolic-ref -q --short HEAD)" = "$DEFAULT" ] && [ "$(git -C "$DIR" rev-parse HEAD)" = "$tip" ] \
-    || die 1 "$(shown "$DIR") is no longer free, or no longer as shown: run this command again"
   as bash "$BOARD" item --json "$N" > "$TMP/board" || die 1 "nothing started: #$N can no longer start"
   read_links || die 1 "$ERR"
   again="$(jq -c '.rows[0]' "$TMP/board")"
   can_start "$again" || die 1 "$ERR"
   [ "$COMMAND_OF" = "$command" ] || die 1 "the next command of #$N is now $COMMAND_OF: run this command again"
+  read_pulls "$REPO" || die 1 "the open pull requests cannot be read"
+  # The workspace last, since the guard holds no command of git that a person types meanwhile
+  read_session "$DIR"; ERR="${OPEN[$DIR]}"
+  [ -z "$ERR" ] && unused "$DIR" || die 1 "$(shown "$DIR") is no longer free: $ERR. Run this command again"
+  [ "$(git -C "$DIR" rev-parse HEAD)" = "$tip" ] || die 1 "$(shown "$DIR") is no longer free: its $DEFAULT has moved since it was shown. Run this command again"
   jq -n --arg r "$REPO" --argjson i "$N" --arg w "$DIR" --argjson p "$$" --arg s "$(started_of $$)" --arg b "$(cat /proc/sys/kernel/random/boot_id)" --arg at "$(date -u +%FT%TZ)" \
     '{repository: $r, issue: $i, workspace: $w, pid: $p, started: $s, boot: $b, at: $at}' > "$LOCKS/.$N.new" && mv -f "$LOCKS/.$N.new" "$LOCKS/$N.json" || die 1 "the lock of #$N cannot be written"
   MINE="$LOCKS/$N.json"

@@ -37,7 +37,7 @@ echo "$*" >> "$W/gh.log"
 slurp=0; q=""; path=""
 while [ $# -gt 0 ]; do case "$1" in --method) [ "$2" = GET ] || exit 1; shift 2 ;; --paginate) shift ;; --slurp) slurp=1; shift ;; --jq) q="$2"; shift 2 ;; -F|-f) shift 2 ;; -*) exit 1 ;; *) path="$1"; shift ;; esac; done
 f="$W/api/$(sed -E 's/\?.*//; s#/#_#g' <<< "$path").json"
-[[ "$path$ARGS" != graphql*closingIssuesReferences* ]] || f="$W/api/linked.json"
+[[ "$path$ARGS" != graphql*closingIssuesReferences* ]] || { f="$W/api/linked.json"; [ ! -e "$W/then" ] || { mv "$W/then" "$W/now"; bash "$W/now" > /dev/null 2>&1; }; }   # what a person does meanwhile
 [ -f "$f" ] || { echo "gh: HTTP 404: $path" >&2; exit 1; }
 if [ "$slurp" = 1 ]; then jq '[.]' "$f"; elif [ -n "$q" ]; then jq -r "$q" "$f"; else cat "$f"; fi
 G
@@ -77,7 +77,7 @@ profile() { # <jq edit>: the profile that main holds; the clones are behind
     shared_resources: [{name: "staging", what: "the one staging"}, {name: "port", what: "a port"}], board: {headings: ["Goal"]}}' | jq "$1" > "$W/src/.claude/agent-profile.json"
   git -C "$W/src" add -A; git -C "$W/src" commit -q --allow-empty -m profile; git -C "$W/src" push -q "$W/origin.git" main; }
 fresh() { # two workspaces, two issues that can start: 4, then 5
-  rm -rf "${W:?}/api" "$W/src" "$W/origin.git" "${P:?}" "$HOME/.local" "$W/hold" "$W/claude.exit" "$W/token-fails" "$W/doppler.calls" "$W/claude.runs"; mkdir -p "$W/api" "$P"; : > "$W/claude.runs"; echo '[]' > "$W/agents.json"
+  rm -rf "${W:?}/api" "$W/src" "$W/origin.git" "${P:?}" "$HOME/.local" "$W/hold" "$W/then" "$W/claude.exit" "$W/token-fails" "$W/doppler.calls" "$W/claude.runs"; mkdir -p "$W/api" "$P"; : > "$W/claude.runs"; echo '[]' > "$W/agents.json"
   git init -q -b main "$W/src"; mkdir -p "$W/src/.claude" "$W/src/src/db" "$W/src/infra"; echo .claude/logs/ > "$W/src/.gitignore"; touch "$W/src/src/a.ts" "$W/src/src/db/1.sql" "$W/src/infra/m.tf"
   git -C "$W/src" add -A; git -C "$W/src" commit -qm one; git clone -q --bare "$W/src" "$W/origin.git"; profile .; clone shop-dv1; clone shop-dv2; mkdir "$P/shop-dvx"
   profile "${1:-.}"
@@ -162,6 +162,8 @@ no "a protected file, though the line of the resources is missing" 4 "not open: 
 fresh '.protected_paths[0].patterns = ["infra/*"]'; { issue 4 First '- Code areas (forecast): `infra/**`
 - Shared resources (forecast): none'; } | issues; approve ""
 expect "a directory of which only the first level is protected starts" "0 shop-dv1|/agent-delivery:fix-issue 4" "$(nx yes shop) $(ran)"; holds "and it is said" "infra/** holds protected paths too"
+fresh '.protected_paths[0].patterns = ["infra/m*.tf"]'; { issue 4 First '- Code areas (forecast): `infra/m**.tf`
+- Shared resources (forecast): none'; } | issues; approve ""; no "a glob of which every path is protected" 4 "all of infra/m**.tf is protected"
 fresh; { issue 4 First "no forecast"; } | issues; expect "an issue without a forecast starts" "0 shop-dv1|/agent-delivery:fix-issue 4" "$(nx yes shop) $(ran)"; holds "and it is said" "does not say its code areas"
 }
 
@@ -206,6 +208,9 @@ fresh; meanwhile "a pull request closes the issue" 'pull "Closes #4" feat/x' "#8
 fresh; meanwhile "the issue is blocked" '{ issue 4 First "$AREA"none ".issue_dependencies_summary = {blocked_by: 1}"; } | issues; echo "[{\"number\": 3, \"state\": \"open\", \"repository_url\": \"https://x.invalid/repos/o/r\"}]" | put repos/o/r/issues/4/dependencies/blocked_by' "waits for #3"
 fresh '.launch_limits = {in_progress: 1}'; meanwhile "another issue reaches the limit" 'pull "Closes #9" feat/x' "1 of 1 under way: #9"
 fresh; meanwhile "a commit on main" 'git -C "$P/shop-dv1" commit -q --allow-empty -m own' "shop-dv1 is no longer free"
+fresh; git -C "$P/shop-dv1" branch feat/y; meanwhile "a pull request is opened from another of its branches" 'pull "Refs #9" feat/y' "its branch feat/y has an open pull request, #80"
+fresh; meanwhile "a file is changed while GitHub is read" 'echo "echo x > $P/shop-dv1/new" > "$W/then"' "its work tree is not clean: new"
+fresh; meanwhile "a commit is made while GitHub is read" 'echo "git -C $P/shop-dv1 commit -q --allow-empty -m own" > "$W/then"' "shop-dv1 is no longer free"
 fresh; mkdir -p "$LOCKS"; (exec 8> "$LOCKS/.guard"; flock 8; touch "$W/guarded"; while [ -e "$W/guarded" ]; do sleep 0.1; done) & for _ in $(seq 50); do [ ! -e "$W/guarded" ] || break; sleep 0.1; done
 old="$(git -C "$P/shop-dv1" rev-parse HEAD)"; (nx yes shop --issue 5 > "$W/rc") & A=$!; sleep 3; lock 4 shop-dv1 $SL; rm "$W/guarded"; wait $A
 expect "a workspace that another launch takes meanwhile is not brought up to date beneath it" "$old 0 shop-dv2|/agent-delivery:fix-issue 5" "$(git -C "$P/shop-dv1" rev-parse HEAD) $(cat "$W/rc") $(ran)"
