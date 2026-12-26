@@ -37,6 +37,8 @@ exit "$(cat "$W/claude.exit" 2> /dev/null || echo 0)"
 C
 cat > "$W/bin/doppler" <<'D'
 #!/usr/bin/env bash
+# As the real one: a token is stored for a directory, and serves from there and below only
+case "$PWD/" in "$HOME/products/till-dv1/"*) ;; *) echo "Doppler Error: you must provide a token" >&2; exit 1 ;; esac
 echo "${*//$'\n'/ }" >> "$W/doppler.calls"; while [ "$1" != -- ]; do shift; done; shift; exec "$@"
 D
 chmod +x "$W/bin"/* "$SID"/*.sh "$SID/bin/gh"; export PATH="$W/bin:$PATH"

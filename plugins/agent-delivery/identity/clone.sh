@@ -16,7 +16,8 @@ ignored_and_held() {
 to_default() {
   local clone="$1" default="$2" tmp="$3" hidden; shift 3
   said() { head -n 1 "$tmp/err" | tr -d '[:cntrl:]' | cut -c 1-200; }
-  "$@" git -C "$clone" fetch -q --prune origin 2> "$tmp/err" || { ERR="refused, nothing could be fetched: $(said)"; return 1; }
+  # From the clone: Doppler finds the token of a workspace by the directory that it is called from
+  (cd "$clone" && "$@" git fetch -q --prune origin) 2> "$tmp/err" || { ERR="refused, nothing could be fetched: $(said)"; return 1; }
   hidden="$(ignored_and_held "$clone" "$default" "$tmp")" || { ERR="refused, whether $default holds a file that this clone ignores cannot be told"; return 1; }
   [ -z "$hidden" ] || { ERR="refused, $default holds files that this clone ignores and has: $(head -n 8 <<< "$hidden" | paste -sd ' ' -)"; return 1; }
   git -C "$clone" switch -q --no-overwrite-ignore "$default" 2> "$tmp/err" && git -C "$clone" merge -q --ff-only --no-overwrite-ignore "refs/remotes/origin/$default" 2> "$tmp/err" \
