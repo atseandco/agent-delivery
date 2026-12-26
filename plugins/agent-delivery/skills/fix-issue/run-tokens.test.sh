@@ -84,17 +84,24 @@ req p1 1 10 0 0 1 Bash "$(bash_in 'tools/publish.sh private-customer')" Bash "$(
 for i in 1 2 3 4; do res "p1-$i" "x"; done; WITHIN="$((1767225600 + n))"; req p2 1 11 0 0 1; WINDOW="$((1767225600 + n))"; req p3 1 12 0 0 1; req p4 1 13 0 0 1
 is "an argument is never taken for a subcommand: only the known ones are printed" '["Bash git","Bash pnpm","Bash publish.sh","Bash review.sh check"]' "$(bash "$T" --json "$F" | jq -c '[.tools[].tool] | sort')"
 is "a window: what carried a result is counted in it alone" '1 3' "$(bash "$T" --json --to "$WINDOW" "$F" | jq '.largest[0].carried') $(bash "$T" --json "$F" | jq '.largest[0].carried')"
+F="$P/s6.jsonl"; : > "$F"
+req q1 1 10 0 0 1 Bash "$(bash_in 'git clone x')" Bash "$(bash_in 'git config y')" Bash "$(bash_in './deploy.sh pending')" Bash "$(bash_in 'git decide')" Bash "$(bash_in '/p/bp.sh mode 9')" Bash "$(bash_in 'dotnet test')" Bash "$(bash_in '/p/withheld.sh add x')"
+is "a subcommand is one of its own program, a script's one of a script of the plugin" '["Bash bp.sh mode","Bash deploy.sh","Bash dotnet test","Bash git","Bash git clone","Bash git config","Bash withheld.sh add"]' \
+  "$(for i in 1 2 3 4 5 6 7; do res "q1-$i" x; done; bash "$T" --json "$F" | jq -c '[.tools[].tool] | sort')"
 mkdir "$W/tmp"; F="$P/s1.jsonl"; cat > "$W/spy.sh" <<'SPY'
 cd "$1" && while [ ! -e stop ]; do grep -rlq SECRET . 2>/dev/null && : > ../leaked; done
 SPY
 bash "$W/spy.sh" "$W/tmp" & SPY=$!; TMPDIR="$W/tmp" bash "$T" "$F" > /dev/null; : > "$W/tmp/stop"; wait "$SPY"
-ok "no text of the transcript in a temporary file, not even for a moment" '[ ! -e "$W/leaked" ] && ! grep -qE "mktemp|> *\"\$W" "$T"'
+ok "no text of the transcript in a temporary file, not even for a moment" '[ ! -e "$W/leaked" ] && ! grep -qE "mktemp|<<" "$T"'
 echo '{"type": "assistant", "message": {"id": 1, "usage": {}}, "timestamp": 5}' > "$P/s5.jsonl"
 
 bad() { local out rc; out="$(CLAUDE_CONFIG_DIR="$W" bash "$T" "${@:3}" 2>&1)"; rc=$?; is "$1" "$2 no text" "$rc $(grep -q 'SECRET' <<<"$out" && echo text || echo 'no text')"; }
 bad "no such session" 1 s9
 bad "no request in the window: nothing is said to cost zero" 1 --json --from 1 --to 2 "$F"
 bad "another format of the transcript: said, never counted" 1 --json "$P/s5.jsonl"
+# A subagent whose lines were not all read: jq fails for it alone, and the rest would look whole
+mkdir "$W/bin"; printf '#!/bin/sh\ncase " $* " in *" --arg a "*) exit 5 ;; esac\nexec "%s" "$@"\n' "$(command -v jq)" > "$W/bin/jq"; chmod +x "$W/bin/jq"
+PATH="$W/bin:$PATH" bad "a subagent that could not be read: said, never left out of the totals" 1 --json "$F"
 bad "a usage error" 2
 bad "  an identifier that is a pattern" 2 '*'
 bad "  a window that is not a number" 2 --from x "$F"

@@ -55,22 +55,26 @@ CUT='
     elif .type == "system" and .subtype == "compact_boundary" then {kind: "compaction", at: when}
     else empty end'
 cut_lines() { jq -cR "$CUT" "$1" 2> /dev/null && echo '{"kind":"end"}'; }
+# One object a subagent, then the end, once each of them was read whole: a subagent that is missing would make the totals look right
 subagents() {
   local s agent
-  [ -d "${f%.jsonl}/subagents" ] || return 0
-  while IFS= read -r -d '' s; do
-    agent="$(jq -r '.skillName // empty' "${s%.jsonl}.forked-skill.json" 2> /dev/null)"
-    [ -n "$agent" ] || agent="$(jq -r '.agentType // empty' "${s%.jsonl}.meta.json" 2> /dev/null)"
-    [[ "$agent" =~ ^[A-Za-z0-9:_-]{1,80}$ ]] || agent=other
-    cut_lines "$s" | jq -sc --arg a "$agent" '{agent: $a, whole: any(.[]; .kind == "end"), lines: map(select(.kind == "assistant") | del(.calls[].input))}'
-  done < <(find "${f%.jsonl}/subagents" -name 'agent-*.jsonl' -type f -print0 | sort -z)
+  if [ -d "${f%.jsonl}/subagents" ]; then
+    while IFS= read -r -d '' s; do
+      agent="$(jq -r '.skillName // empty' "${s%.jsonl}.forked-skill.json" 2> /dev/null)"
+      [ -n "$agent" ] || agent="$(jq -r '.agentType // empty' "${s%.jsonl}.meta.json" 2> /dev/null)"
+      [[ "$agent" =~ ^[A-Za-z0-9:_-]{1,80}$ ]] || agent=other
+      cut_lines "$s" | jq -sc --arg a "$agent" '{agent: $a, whole: any(.[]; .kind == "end"), lines: map(select(.kind == "assistant") | del(.calls[].input))}' || return 1
+    done < <(find "${f%.jsonl}/subagents" -name 'agent-*.jsonl' -type f -print0 | sort -z)
+    wait "$!" || return 1
+  fi
+  echo '{"end": true}'
 }
 
 out="$(jq -n -c -L "$HERE" -L "$HERE/../../hooks" --slurpfile main <(cut_lines "$f") --slurpfile subs <(subagents) --arg session "$(basename "$f" .jsonl)" \
   --argjson from "$from" --argjson to "$to" --argjson top "$top" 'include "run-tokens";
-  if any($main[]; .kind == "end") and all($subs[]; .whole) then
-    {session: $session, main: $main, subagents: $subs, from: $from, to: $to, top: $top, unreadable: ([ $main[] | select(.kind == "unreadable") ] | length)} | report
+  if any($main[]; .kind == "end") and $subs[-1].end == true and all($subs[:-1][]; .whole) then
+    {session: $session, main: $main, subagents: $subs[:-1], from: $from, to: $to, top: $top, unreadable: ([ $main[] | select(.kind == "unreadable") ] | length)} | report
   else error("not whole") end' 2> /dev/null)" \
   || { echo "run-tokens: this transcript cannot be read: its format is not the one known" >&2; exit 1; }
 [ "$out" != null ] || { echo "run-tokens: no request to count" >&2; exit 1; }
-if $json; then printf '%s\n' "$out"; else jq -r -L "$HERE" -L "$HERE/../../hooks" 'include "run-tokens"; page' <<< "$out"; fi
+if $json; then printf '%s\n' "$out"; else printf '%s\n' "$out" | jq -r -L "$HERE" -L "$HERE/../../hooks" 'include "run-tokens"; page'; fi

@@ -3,20 +3,33 @@
 include "run-watch";
 
 # ---- names ----------------------------------------------------------------------------------------------------------
-# A program is named only when it is known, or is a script; its first word, only when it is a subcommand known here, those of the plugin's scripts included. A
+# A program is named only when it is known, or is a script; its first word, only when it is one of that program's subcommands listed here, or of that script's of the plugin. A
 # word that is not is an argument, whatever it looks like, and nothing says it
 def KNOWN: ["awk", "cat", "cd", "cp", "curl", "docker", "dotnet", "echo", "find", "gh", "git", "grep", "head", "jq", "ls", "make", "mkdir", "node", "npm", "npx", "openssl", "pnpm", "python3", "rg", "rm", "sed",
   "sleep", "tail", "terraform", "wc", "xargs"];
-def SUBCOMMANDS: ["docker", "dotnet", "gh", "git", "pnpm"];
-def WORDS: ["accept", "add", "any", "api", "approved", "ask", "brief", "build", "calls", "check", "checkout", "cherry-pick", "codex", "commit", "commits", "compare", "compose", "decide",
-  "decisions", "diff", "dlx", "exec", "facts", "fetch", "files", "format", "get", "guard", "ids", "idsfile", "install", "issue", "issues", "latest", "list", "log", "ls-files", "mark", "merge", "merge-base",
-  "mode", "next", "noids", "obligations", "patterns", "pending", "post", "pr", "prepare", "publish", "pull", "push", "ran", "rebase", "record", "repeat", "repo", "report", "reset", "restore", "resume",
-  "review", "rev-parse", "run", "scan", "search", "second", "settle", "show", "split", "stash", "status", "switch", "targeted", "test", "validate", "verify", "version", "visibility", "worktree"];
+def SUBCOMMANDS: {
+  docker: "build compose cp exec images inspect logs network ps pull push rm run start stop volume",
+  dotnet: "add build clean ef format list new nuget pack publish remove restore run sln test tool watch",
+  gh: "api issue label pr project release repo run search workflow",
+  git: "add apply blame branch cat-file check-ignore checkout cherry-pick clean clone commit config describe diff fetch for-each-ref grep init log ls-files ls-remote ls-tree merge merge-base mv pull push rebase reflog remote reset restore rev-list rev-parse rm show stash status submodule switch symbolic-ref tag worktree",
+  pnpm: "add audit build dlx exec format install lint list remove run test typecheck update why",
+  "board.sh": "item render",
+  "bp.sh": "accept blocked brief calls codex contract decisions design issues mode next numbers open post prepare push ran review revised settle split",
+  "design.sh": "accept brief codex dir facts post prepare record resume",
+  "issue-areas.sh": "check conflicts",
+  "profile.sh": "check files get patterns regex verify",
+  "protected-paths.sh": "approved listed",
+  "review.sh": "ask check codex compare decide guard ids idsfile mark noids obligations pending repeat scan second settle targeted validate version",
+  "run-plan.sh": "latest post",
+  "run-report.sh": "fetch report",
+  "security-pass.sh": "accept prepare",
+  "verified-diff.sh": "check record",
+  "withheld.sh": "add any check commits list visibility"} | map_values(split(" "));
 def command_name:
   ([ .[] | select(test(READS) | not) ] + [ .[] | select(test("^(cd|echo|printf|set|export|true|for|case)\\b") | not) ] + . | first // "") | [ splits("\\s+") ]
-  | (.[0] // "" | split("/") | last // "") as $p | (.[1] // "" | if IN(WORDS[]) then . else "" end) as $w
-  | if $p | test("^[A-Za-z0-9][A-Za-z0-9_-]{0,40}(\\.test)?\\.sh$") then $p + (if $w == "" then "" else " " + $w end)
-    elif $p | IN(KNOWN[]) then $p + (if ($p | IN(SUBCOMMANDS[])) and $w != "" then " " + $w else "" end)
+  | (.[0] // "" | split("/") | last // "") as $p | (.[1] // "" | if IN((SUBCOMMANDS[$p] // [])[]) then " " + . else "" end) as $w
+  | if $p | test("^[A-Za-z0-9][A-Za-z0-9_-]{0,40}(\\.test)?\\.sh$") then $p + $w
+    elif $p | IN(KNOWN[]) then $p + $w
     else "other" end;
 def tool_name: if .name == "Bash" then "Bash " + (.input.command // "" | segments | command_name) else .name | if test("^[A-Za-z0-9_-]{1,120}$") then . else "other" end end;
 
