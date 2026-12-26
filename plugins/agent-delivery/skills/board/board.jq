@@ -2,66 +2,97 @@
 # network: the same snapshot always gives the same rows. board.sh's header says what the stations and the
 # groups are.
 #
-# In: {repository, profile, head, issues, pulls, blockers: {"<n>": [{ref, state}]}, documents: [{bp, file,
-#      issue, status}], attempts: {"<n>": {total, limit, last}}, main: [{name, conclusion, url}]}
+# In: {repository, default, head, profile, issues, main: [{name, conclusion, url}] | null when unread,
+#      pulls: [{number, title, body, draft, base, labels, checks: {total, open, failed} | null when unread}],
+#      blockers: {"<n>" or "<owner>/<name>#<n>": [{ref, state}] | null when unread},
+#      documents: [{bp, file, issue, status}], stale: [bp whose process changed after its contract],
+#      designs: {"<n>": {mode, contract, stuck, unanswered, missing, pull, processes}}, what design-bp's own script says,
+#      attempts: {"<n>": {total, limit, last}}}
 # Out: {repository, head, rows: [{kind, number, title, station, group, why, next, priority, rank}], totals}
 
 def names: [.labels[]?.name, .type.name?, (.issue_field_values[]? | .single_select_option.name?)] | map(strings);
-def sub_open: (.sub_issues_summary.total // 0) - (.sub_issues_summary.completed // 0);
-def parent: (.parent_issue_url // "") | capture("/(?<n>[0-9]+)$").n? // null | if . then tonumber else null end;
+def sub_total: .sub_issues_summary.total // 0;
+def sub_open: sub_total - (.sub_issues_summary.completed // 0);
 def closes: [(.body // "") | scan("(?i)\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) #([0-9]+)\\b")[0] | tonumber] | unique;
 
 . as $s
 | ($s.profile.board // {}) as $b
 | ($s.profile.business_process != null) as $has_bp
-| ($s.issues | map({key: (.number | tostring), value: .}) | from_entries) as $open
-| [$s.pulls[] | closes[]] as $taken
+# GitHub closes an issue by a keyword only from a pull request into the default branch.
+| [$s.pulls[] | select(.base == $s.default) | closes[]] as $taken
 | def row($k; $st; $g; $why; $next): {kind: $k, number, title, station: $st, group: $g, why: $why, next: $next,
     priority: (names as $n | [($b.priorities // [])[] | select(. as $v | $n | index($v))] | first // null)}
     | .rank = (.priority as $v | if $v then ($b.priorities | index($v)) else 99 end);
-  def docs($id): [$s.documents[] | select(.bp == $id)];
-  def valid($d; $f): any($d[]; .file == $f and .status == "validated");
-  def open_blockers($n): [($s.blockers[$n | tostring] // [])[] | select(.state != "closed") | .ref];
+  def complete($id): $id != null and all("process.md", "acceptance.md", "contract.md"; . as $f | any($s.documents[]; .bp == $id and .file == $f and .status == "validated"));
   def marked($m): $m != null and (names | index($m)) != null;
+  def refs: [.[]? | select(.state != "closed") | .ref];
+  # The parent, as a key of blockers: a number in this repository, "<owner>/<name>#<n>" in another.
+  def parent: (.parent_issue_url // "") | (capture("/repos/(?<r>[^/]+/[^/]+)/issues/(?<n>[0-9]+)$") // null)
+    | if . == null then null elif (.r | ascii_downcase) == ($s.repository | ascii_downcase) then .n else "\(.r)#\(.n)" end;
 
   def pull:
     if .draft then row("pull"; "07 Quality"; "yours"; "a draft that waits for your arbitration"; "read its first lines, then decide")
-    elif .checks.failed > 0 then row("pull"; "07 Quality"; "moving"; "\(.checks.failed) check(s) failed"; "the run that opened it corrects it")
-    elif .checks.pending > 0 then row("pull"; "07 Quality"; "moving"; "\(.checks.pending) check(s) still running"; "wait")
-    elif .checks.passed == 0 then row("pull"; "07 Quality"; "moving"; "no check has reported yet"; "wait")
-    else row("pull"; "07 Quality"; "yours"; "every check passed"; "read, approve and merge") end;
+    elif .checks == null then row("pull"; "07 Quality"; "unknown"; "its checks could not be read with this identity"; "look at them on the pull request")
+    elif .checks.failed > 0 then row("pull"; "07 Quality"; "yours"; "\(.checks.failed) check(s) failed, and the run that opened it has ended"; "read the failure: run the check again, or open an issue for the correction")
+    elif .checks.open > 0 then row("pull"; "07 Quality"; "moving"; "its checks are still running"; "wait")
+    elif .checks.total == 0 then row("pull"; "07 Quality"; "yours"; "no check has reported: a commit just pushed, or nothing runs on it"; "look at it")
+    else row("pull"; "07 Quality"; "yours"; "every check has ended, none failed"; "read, approve and merge") end;
 
-  # A process in the title, "BP-nnn", ties an issue to its documents; so does "issue: <n>" in their header.
-  def process: . as $i | ((.title | capture("\\b(?<id>BP-[0-9]{3})\\b").id?) // ([$s.documents[] | select(.issue == $i.number) | .bp] | first));
+  def container: row("issue"; "06 Engineering"; "container"; "\(sub_open) of \(sub_total) sub-issues open"; "nothing: its sub-issues carry the work");
+  def to_close: row("issue"; "09 Validation"; "yours"; "every sub-issue is closed"; "check its proof, then close it");
+  def by_hand($st): row("issue"; $st; "yours"; "marked \"\($b.by_hand)\": no agent can do it"; "do what its Scope says");
+  def design($g; $why): row("issue"; "04 Design"; $g; $why; "/agent-delivery:design-bp \(.number)");
+  def deliver($id): if sub_open > 0 then container elif sub_total > 0 then to_close
+    else row("issue"; "05 Planning"; "ready"; "the three documents of \($id) are validated, no issue derived"; "/deliver-bp \($id)") end;
+  # What waits for the maintainer in a design, or in the contract that follows it.
+  def asked($d; $what):
+    if ($d.unanswered | length) > 0 then row("issue"; "04 Design"; "yours"; "\($d.unanswered | length) question(s) of \($what) wait for your answer"; "answer: \($d.unanswered[0])")
+    elif $d.pull then row("issue"; "04 Design"; "yours"; "the pull request of \($what) waits for you"; "read and merge \($d.pull)")
+    elif ($d.missing | length) > 0 then row("issue"; "04 Design"; "yours"; "\($what) needs your approval of \($d.missing | join(", "))"; "approve these paths on the issue")
+    else design("yours"; "\($what) waits for a word of yours") end;
+
+  # A feature: its title may name a process, "BP-nnn"; otherwise design-bp's own script says where it stands.
+  def feature($blk):
+    ((.title | capture("\\b(?<id>BP-[0-9]{3})\\b").id?) // null) as $id | complete($id) as $whole
+    | ($s.designs[.number | tostring] // null) as $d
+    | if $whole and sub_total > 0 then deliver($id)
+      elif ($blk | length) > 0 then row("issue"; (if $whole then "05 Planning" else "04 Design" end); "blocked"; "waits for \($blk | join(", "))"; "nothing yet")
+      elif marked($b.by_hand) then by_hand(if $whole then "05 Planning" else "04 Design" end)
+      elif $whole and any($s.stale[]; . == $id) then design("ready"; "the process of \($id) changed after its contract")
+      elif $whole then deliver($id)
+      elif $d == null then row("issue"; "04 Design"; "unknown"; "where its design stands could not be read"; "run the board again")
+      elif $d.stuck then design("yours"; "its split is contested or left without it, or a question stays open")
+      elif $d.mode == "waiting" then asked($d; "its design")
+      elif $d.mode == "explore" and ($d.processes | length) > 1 then row("issue"; "04 Design"; "yours"; "\($d.processes | join(", ")) all name this issue"; "say which one it is about")
+      elif $d.mode == "explore" then design("ready"; "no design has started")
+      elif $d.mode != "done" then design("ready"; "its documents are to \($d.mode)")
+      elif $d.contract == null then design("ready"; "its two documents are validated")
+      elif $d.contract.state == "validated" then deliver($d.contract.id)
+      elif $d.contract.state == "waiting" then asked($d.contract; "the contract of \($d.contract.id)")
+      else design("ready"; "the contract of \($d.contract.id) is to \($d.contract.state)") end;
 
   def issue:
-    . as $i | process as $id | docs($id) as $d
-    | open_blockers(.number) as $blk
-    | parent as $p | (if $p then open_blockers($p) else [] end) as $pblk
-    | ($has_bp and $p == null and marked($b.feature)) as $feature
+    . as $i | parent as $p
+    | ($s.blockers[.number | tostring] | refs) as $blk
+    | (if $p then $s.blockers[$p] | refs else [] end) as $pblk
+    | ($p != null and ($s.blockers | has($p)) and $s.blockers[$p] == null) as $unread
     | ($s.attempts[.number | tostring] // null) as $a
     | [($b.headings // [])[] | . as $h | select(($i.body // "") | split("\n") | map(sub("[ \t\r]+$"; "")) | index("## " + $h) | not)] as $missing
-    | if $feature and (valid($d; "contract.md")) then
-        if sub_open > 0 then row("issue"; "06 Engineering"; "container"; "\(sub_open) of \(.sub_issues_summary.total) sub-issues open"; "nothing: its sub-issues carry the work")
-        elif (.sub_issues_summary.total // 0) == 0 then row("issue"; "05 Planning"; "ready"; "the three documents of \($id) are validated, no issue derived"; "/deliver-bp \($id)")
-        else row("issue"; "09 Validation"; "yours"; "every sub-issue is closed"; "check its proof, then close it") end
-      elif $feature and ($blk | length) > 0 then row("issue"; "04 Design"; "blocked"; "waits for \($blk | join(", "))"; "nothing yet")
-      elif $feature then
-        row("issue"; "04 Design"; "ready";
-          (if ($d | length) == 0 then "a feature with no validated document"
-           else "its documents are not all validated: \([$d[] | "\(.file) \(.status)"] | join(", "))" end);
-          "/agent-delivery:design-bp \(.number)")
-      elif sub_open > 0 then row("issue"; "06 Engineering"; "container"; "\(sub_open) of \(.sub_issues_summary.total) sub-issues open"; "nothing: its sub-issues carry the work")
+    | if $has_bp and $p == null and marked($b.feature) then feature($blk)
+      elif sub_open > 0 then container
       elif ($blk | length) > 0 then row("issue"; "06 Engineering"; "blocked"; "waits for \($blk | join(", "))"; "nothing yet")
-      elif (.sub_issues_summary.total // 0) > 0 then row("issue"; "09 Validation"; "yours"; "every sub-issue is closed"; "check its proof, then close it")
-      elif ($pblk | length) > 0 then row("issue"; "06 Engineering"; "blocked"; "its parent #\($p) waits for \($pblk | join(", "))"; "nothing yet")
-      elif marked($b.by_hand) then row("issue"; "06 Engineering"; "yours"; "marked \"\($b.by_hand)\": no agent can do it"; "do what its Scope says")
+      elif sub_total > 0 then to_close
+      elif $unread then row("issue"; "06 Engineering"; "unknown"; "what blocks its parent \($p) could not be read"; "look at \($p)")
+      elif ($pblk | length) > 0 then row("issue"; "06 Engineering"; "blocked"; "its parent \(if $p | contains("#") then $p else "#" + $p end) waits for \($pblk | join(", "))"; "nothing yet")
+      elif marked($b.by_hand) then by_hand("06 Engineering")
       elif ($missing | length) > 0 then row("issue"; "05 Planning"; "yours"; "not ready: no \($missing | map("\"## \(.)\"") | join(", "))"; "complete the issue")
       elif $a == null then row("issue"; "06 Engineering"; "unknown"; "its earlier attempts could not be read"; "run the board again")
       elif $a.total >= $a.limit then row("issue"; "06 Engineering"; "yours"; "\($a.total) attempts out of \($a.limit), last stop: \($a.last // "none declared")"; "settle the cause, then comment \"Run attempts granted: <n>\"")
       else row("issue"; "06 Engineering"; "ready"; "no open blocker" + (if $a.last then ", last run stopped: \($a.last)" else "" end); "/agent-delivery:fix-issue \(.number)") end;
 
-  [ ($s.main[] | {kind: "main", number: null, title: .name, station: "08 Delivery", group: "yours", why: "\(.conclusion) on \($s.head[0:7])", next: "open \(.url)", priority: null, rank: -1}),
+  def main($g; $t; $why; $next): {kind: "main", number: null, title: $t, station: "08 Delivery", group: $g, why: $why, next: $next, priority: null, rank: -1};
+  [ (if $s.main == null then main("unknown"; "workflows of \($s.default)"; "they could not be read with this identity"; "look at the Actions page")
+     else $s.main[] | main("yours"; .name; "\(.conclusion) on \($s.head[0:7])"; "open \(.url)") end),
     ($s.pulls[] | pull),
     ($s.issues[] | select(.number as $n | $taken | index($n) | not) | issue) ]
   | sort_by([.rank, .number // 0]) as $rows

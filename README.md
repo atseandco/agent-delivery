@@ -229,7 +229,8 @@ station the request enters and what comes next. From a terminal, one command sho
 <plugin>/skills/board/board.sh <clone of a product> <clone of another>
 ```
 
-It only reads: GitHub by GET, and the Business Process documents of the default branch. It starts and posts nothing, and a script decides, not a model, except for a request
+It only reads: GitHub by GET, and the default branch, fetched into a temporary repository, so that no clone changes. What the identity cannot read, such as the checks
+of a private repository with an App's token, is said to be unknown, never green. It starts and posts nothing, and a script decides, not a model, except for a request
 in plain words. The state is GitHub's alone: a run in progress shows only once its pull request is open. The rules are at the top of `board.sh`, and in `board.jq`.
 
 A product tells how it marks its issues in the optional key `board` of its profile. A mark is a label, an issue type or a value of a
