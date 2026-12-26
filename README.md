@@ -36,7 +36,7 @@ CLI, and the identity needs `curl`, `openssl`, `flock` and the Doppler CLI.
 ## Commands on the Bash tool's PATH
 
 Claude Code puts a plugin's top-level `bin/` on the Bash tool's `PATH` while the plugin is enabled
-([Executables](https://code.claude.com/docs/en/plugins/components#executables)). This plugin has five
+([Executables](https://code.claude.com/docs/en/plugins/components#executables)). This plugin has six
 commands there:
 
 | Command | Runs |
@@ -46,6 +46,7 @@ commands there:
 | `agent-delivery-withheld` | `skills/fix-issue/withheld.sh` |
 | `agent-delivery-areas` | `skills/fix-issue/issue-areas.sh` |
 | `agent-delivery-report` | `skills/fix-issue/run-report.sh` |
+| `agent-delivery-board` | `skills/board/board.sh` |
 
 A product's own skill calls them by name, with the script's arguments, never through a path to the
 plugin:
@@ -217,6 +218,34 @@ An agent whose token can write may edit a text of the maintainer. GitHub's Graph
 check names it. Post a new comment then. What the check cannot see: an earlier edit that the maintainer's own later one covers, and what the words around a path
 say. "Approved, except" followed by a path opens that path, and an approval of one section opens the whole file for the check; the reviewers judge the rest.
 `design-bp` keeps its own approval, `Paths: yes`.
+
+## See where the work stands
+
+`/agent-delivery:board` says, for the current repository, what waits for the maintainer, what can start now with its command, and what is
+blocked. `/agent-delivery:board <n>` says it for one issue or pull request, and why; followed by a request in plain words, it says at which
+station the request enters and what comes next. From a terminal, one command shows several products:
+
+```bash
+<plugin>/skills/board/board.sh <clone of a product> <clone of another>
+```
+
+It only reads: GitHub by GET, and the Business Process documents of the default branch. It starts and posts nothing, and a script decides, not a model, except for a request
+in plain words. The state is GitHub's alone: a run in progress shows only once its pull request is open. The rules are at the top of `board.sh`, and in `board.jq`.
+
+A product tells how it marks its issues in the optional key `board` of its profile. A mark is a label, an issue type or a value of a
+single-select field, so that a repository classified by labels and one classified by native types use the same key:
+
+```json
+"board": {
+  "feature": "<mark of a feature a Business Process is designed from>",
+  "priorities": ["<the most urgent>", "<the next>"],
+  "by_hand": "<mark of an issue no agent can do>",
+  "headings": ["Goal", "Done when"]
+}
+```
+
+Without the key, every item is still listed, none is ranked, and no feature is told from other work. Versions before 1.22.0 refuse a profile that has it: the key
+and the pin go in the same pull request.
 
 ## See a run while it runs
 

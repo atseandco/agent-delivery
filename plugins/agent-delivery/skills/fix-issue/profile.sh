@@ -20,7 +20,7 @@
 #   profile.sh regex <glob>...  prints the anchored ERE of each glob, one per line, as the other commands match it
 #
 # The profile is AGENT_PROFILE, or else .claude/agent-profile.json at the root of the git work
-# tree. Its format is "agent-profile/1"; every key but business_process, sensitive_areas, critical_areas, shared_resources and review_topics is required, no
+# tree. Its format is "agent-profile/1"; every key but business_process, sensitive_areas, critical_areas, shared_resources, review_topics and board is required, no
 # other is accepted, and "$comment" is allowed at its top level and in each table entry:
 #   repository          "<owner>/<name>"
 #   logins              { agent, maintainer }: the GitHub logins whose comments the tooling trusts
@@ -46,6 +46,8 @@
 #   review_topics       optional, read by diff-focus.sh (issue #14): { <topic>: [glob] }, at least one, among "quality-rules" (the
 #                         files that hold quality rules), "silent-failures", "tests", "database" and "accessibility". A changed
 #                         path picks each topic that names it. Without it no topic is picked, and no file is one of rules
+#   board               optional, read by skills/board/board.sh: { feature, priorities: [mark], by_hand, headings: [heading] },
+#                         at least one of them; a mark is a label, an issue type or a value of a single-select field
 # Paths are relative to the work tree's root, never absolute and never through "..". In a glob,
 # "**" alone is any path, "**/" any number of directories, a trailing "/**" anything below the
 # directory, "*" anything within one path segment.
@@ -75,7 +77,7 @@ problems() {
     def need($k; $at): ($k - keys)[] | "\($at)\(.): missing";
     if type != "object" then "(root): not an object" else
     ["schema","repository","logins","decisions_index","issues","protected_paths","verification","run_bounds"] as $top
-    | only($top + ["business_process", "sensitive_areas", "critical_areas", "shared_resources", "review_topics"]; ""), need($top; ""),
+    | only($top + ["business_process", "sensitive_areas", "critical_areas", "shared_resources", "review_topics", "board"]; ""), need($top; ""),
       (if has("schema") and .schema != "agent-profile/1" then "schema: \(.schema | tojson), expected \"agent-profile/1\"" else empty end),
       (if has("repository") and (.repository | type == "string" and test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$") | not) then "repository: not \"<owner>/<name>\"" else empty end),
       (.logins // null | if . == null then empty elif type != "object" then "logins: not an object" else
@@ -144,7 +146,12 @@ problems() {
          | if type != "object" or (keys - ["$comment"]) == [] then "review_topics: not an object with at least one topic" else
              ((keys - $t - ["$comment"])[] | "review_topics.\(.): unknown topic, expected one of \($t | join(", "))"),
              ($t[] as $k | select(has($k) and (.[$k] | strs and length > 0 | not)) | "review_topics.\($k): not a non-empty list of globs")
-           end end)
+           end end),
+      (if has("board") | not then empty else .board | if type != "object" or (keys - ["$comment"]) == [] then "board: not an object with at least one key" else
+         only(["feature","priorities","by_hand","headings"]; "board."),
+         (("feature","by_hand") as $k | select(has($k) and (.[$k] | str | not)) | "board.\($k): not a non-empty string"),
+         (("priorities","headings") as $k | select(has($k) and (.[$k] | strs and length > 0 | not)) | "board.\($k): not a non-empty list of strings")
+         end end)
     end' "$1"
 }
 

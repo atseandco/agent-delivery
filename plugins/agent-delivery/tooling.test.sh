@@ -218,7 +218,7 @@ ok "SKILL.md: same: decide takes the first output" 'deciding | grep -F "\`same\`
 ok "SKILL.md: the pull request names the input given and the rule" 'section 10 11 | flat | grep -qF "the \`second:\` line"'
 ok "design-bp and design: nothing of it" '! grep -rqE "review.sh (version|second)|second-input" "$PLUG/skills/design-bp" "$PLUG/skills/design"'
 ok "README: 1.21.0, the three words and the rules" 'grep -qF "| 1.21.0 |" "$ROOT/README.md" && grep -qF "## The second cycle of the diff review" "$ROOT/README.md" && grep -qF "second-input.sh" "$ROOT/README.md"'
-ok "plugin.json: 1.21.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.21.0 ]'
+ok "plugin.json: 1.22.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.22.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

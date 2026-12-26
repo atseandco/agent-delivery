@@ -248,6 +248,16 @@ bad "review_topics: an unknown topic"    '.review_topics = {"speed": ["**"]}'   
 bad "review_topics: no path"             "$RTK | .review_topics.tests = []"               'review_topics.tests'
 bad "review_topics: paths not a list"    "$RTK | .review_topics.database = \"db/**\""     'review_topics.database'
 bad "review_topics: a path not a string" "$RTK | .review_topics.accessibility = [1]"      'review_topics.accessibility'
+# 15. board: optional, and checked when it is there
+BDK='.board = {"$comment": "kept", "feature": "story", "priorities": ["urgent", "low"], "by_hand": "by-hand", "headings": ["Goal"]}'
+variant "$BDK"; expect "board: valid, with every key" 0 "$(run check)"
+variant '.board = {"priorities": ["urgent"]}'; expect "board: one key is enough" 0 "$(run check)"
+bad "board: not an object"               '.board = ["story"]'                             'board: not'
+bad "board: only a comment"              '.board = {"$comment": "x"}'                     'board: not'
+bad "board: an unknown key"              "$BDK | .board.owner = \"x\""                    'board.owner'
+bad "board: an empty mark"               "$BDK | .board.feature = \"\""                   'board.feature'
+bad "board: no priority"                 "$BDK | .board.priorities = []"                  'board.priorities'
+bad "board: headings not a list"         "$BDK | .board.headings = \"Goal\""              'board.headings'
 cp "$W/valid.json" "$W/p.json"; run regex 'a/**' 'b/*.cs' > /dev/null
 ok "regex: several globs, one per line" '[ "$(cat "$W/out")" = "^a/.*$"$'"'\\n'"'"^b/[^/]*\\.cs$" ]'
 
