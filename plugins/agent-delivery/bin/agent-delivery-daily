@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#
+# skills/board/daily.sh as a command: Claude Code puts this directory on the Bash tool's PATH while
+# the plugin is enabled (https://code.claude.com/docs/en/plugins/components#executables), so that the sheets
+# are read by name, wherever the plugin is installed. Arguments and exit codes are daily.sh's.
+
+set -euo pipefail
+
+root="$(dirname "$(dirname "$(realpath "$0")")")"
+exec "$root/skills/board/daily.sh" "$@"

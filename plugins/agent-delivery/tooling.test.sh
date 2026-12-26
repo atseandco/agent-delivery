@@ -143,6 +143,8 @@ ok "SKILL.md: settle is step 2's alone, said in the section that other skills ap
 ok "SKILL.md: an earlier P1 is settled by the scripts" 'deciding | grep -qF "\`settle\`" && open_p1 | grep -F "review.sh targeted" | grep -F "review.sh settle" | grep -qF -- "--settled"'
 ok "SKILL.md: a P1 disputed at the plan's first cycle goes to the second" 'deciding | grep -qF "goes to the second cycle with the author'"'"'s evidence"'
 ok "SKILL.md: a held point gives one question, its options and a recommendation" 'open_p1 | grep -F "## Question" | grep -F "both positions" | grep -F "options" | grep -qF "recommendation"'
+ok "SKILL.md: step 9 gives the evidence of each line of Done when, in the table that after-merge.sh reads" 'section 9 10 | flat | grep -F "| Done when | Evidence |" | grep -F "its number" | grep -qF "not shown by this command"'
+ok "README: 1.24.0, the two commands and the two keys" 'grep -qF "| 1.24.0 |" "$ROOT/README.md" && grep -qF "agent-delivery-after-merge" "$ROOT/README.md" && grep -qF "agent-delivery-daily" "$ROOT/README.md" && grep -qF "\"risk_classes\"" "$ROOT/README.md" && grep -qF "\"deployments\"" "$ROOT/README.md"'
 ok "SKILL.md: step 9 says a disagreement first" 'section 9 10 | flat | grep -F "one line per disagreement" | grep -qF "repeats none"'
 ok "design-bp: applies decide diff, which settles nothing" 'grep -qF "decide diff" "$BS"'
 ok "README: 1.11.0 and what it needs of a product" 'grep -qF "| 1.11.0 |" "$ROOT/README.md"'
@@ -162,7 +164,7 @@ ok "design-bp: a misuse says what is refused and what stays unchanged, or is out
 # only reads takes the same options as a post: it counts as one when its script holds a mutation
 posting() { local l; l="$(grep -E '^[^#]*gh api .*(-F|-f|-X) ' "$1")" || return 1; grep -qv 'gh api graphql ' <<<"$l" || grep -qw mutation "$1"; }
 posts="$(cd "$PLUG" && git ls-files -co --exclude-standard . | grep -E '\.sh$' | grep -v -E '(\.test|gh-stub|run-guards)\.sh$' | while IFS= read -r f; do if posting "$f"; then echo "$f"; fi; done | sort | paste -sd' ' -)"
-ok "the scripts that post are those known" '[ "$posts" = "hooks/run-record.sh skills/design-bp/bp.sh skills/design-bp/split.sh skills/design/design.sh skills/fix-issue/declare-stop.sh skills/fix-issue/run-plan.sh" ]'
+ok "the scripts that post are those known" '[ "$posts" = "hooks/run-record.sh skills/board/after-merge.sh skills/design-bp/bp.sh skills/design-bp/split.sh skills/design/design.sh skills/fix-issue/declare-stop.sh skills/fix-issue/run-plan.sh" ]'
 M="$(mktemp)"; echo 'gh api graphql -f query="mutation { x }"' > "$M"
 ok "  a mutation is a post, a query is not" 'posting "$M" && ! posting "$PLUG/skills/fix-issue/protected-paths.sh"'; rm -f "$M"
 ok "each checks what is withheld" '(for f in $posts; do grep -qE "withheld.sh\" check|WITHHELD\" check|unwithheld \"" "$PLUG/$f" || exit 1; done)'
@@ -251,7 +253,7 @@ ok "fix-issue: SKILL.md holds the rules of the whole run" '(for h in "What is ne
 ok "fix-issue: an exit code other than 0 of a review is read in its file" 'flat < "$FX/agreement-review.md" | grep -qE "other than .0.*agreement-exits.md"'
 ok "design-bp: SKILL.md gives the file of each mode" '(for r in "explore explore" "write write" "revise deliver"; do set -- $r; grep -E "^- \`$1\`" "$BK" | grep -qF "steps/$2.md" || { echo "  no file for $1"; exit 1; }; done)'
 ok "README: 1.23.0, the tokens of a session, and the record's key" 'grep -qF "| 1.23.0 |" "$ROOT/README.md" && grep -qF "agent-delivery-tokens" "$ROOT/README.md" && grep -qF "\`claude_tokens\`" "$ROOT/README.md"'
-ok "plugin.json: 1.23.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.23.0 ]'
+ok "plugin.json: 1.24.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.24.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

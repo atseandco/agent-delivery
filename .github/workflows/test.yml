@@ -70,6 +70,12 @@ jobs:
           - name: Production board
             run: bash plugins/agent-delivery/skills/board/board.test.sh
 
+          - name: Proof of a merge
+            run: bash plugins/agent-delivery/skills/board/after-merge.test.sh
+
+          - name: Daily sheets
+            run: bash plugins/agent-delivery/skills/board/daily.test.sh
+
           - name: Run plans
             run: bash plugins/agent-delivery/skills/fix-issue/run-plan.test.sh
 

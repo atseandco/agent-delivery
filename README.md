@@ -36,7 +36,7 @@ CLI, and the identity needs `curl`, `openssl`, `flock` and the Doppler CLI.
 ## Commands on the Bash tool's PATH
 
 Claude Code puts a plugin's top-level `bin/` on the Bash tool's `PATH` while the plugin is enabled
-([Executables](https://code.claude.com/docs/en/plugins/components#executables)). This plugin has seven
+([Executables](https://code.claude.com/docs/en/plugins/components#executables)). This plugin has nine
 commands there:
 
 | Command | Runs |
@@ -48,6 +48,8 @@ commands there:
 | `agent-delivery-report` | `skills/fix-issue/run-report.sh` |
 | `agent-delivery-tokens` | `skills/fix-issue/run-tokens.sh` |
 | `agent-delivery-board` | `skills/board/board.sh` |
+| `agent-delivery-daily` | `skills/board/daily.sh` |
+| `agent-delivery-after-merge` | `skills/board/after-merge.sh` |
 
 A product's own skill calls them by name, with the script's arguments, never through a path to the
 plugin:
@@ -248,6 +250,57 @@ single-select field, so that a repository classified by labels and one classifie
 
 Without the key, every item is still listed, none is ranked, and no feature is told from other work. Versions before 1.22.0 refuse a profile that has it: the key
 and the pin go in the same pull request.
+
+## See each day what is ready to merge
+
+```bash
+<plugin>/skills/board/daily.sh <clone of a product> <clone of another>    # agent-delivery-daily in a session
+```
+
+It prints the board, then one sheet for each open pull request that waits for the maintainer. No model takes part, and it only reads. A sheet gives its issue, the risk
+class of the paths, the checks, what the record of the run says of both reviews, and what is under "To weigh before merging". It ends with `You may merge on this sheet`,
+only when all of these hold (ADR-ORG-020, michaelatsey/saas-btp#548), or with `Read the diff` and each reason:
+
+- the class is 1, 2 or 3, and no path, former names included, is in a sensitive or critical area of the profile;
+- every check has passed, among them each one that the base branch requires;
+- the second reviewer's last review of the diff left nothing open, the first one read that cycle too, the run declared no stop, and the pull request holds
+  one commit, made before the run ended;
+- its body carries no open point, and says `Nothing.` under "To weigh before merging"; it is not a draft.
+
+What cannot be read counts against the sheet: with an App's token, that is every check of a private repository. The run record does not hold what the first reviewer left
+open: the sheet says that it deduces it from a run that opened no draft and declared no stop. Dependabot's exception to the class of `.github/` (ADR-ORG-009 §3) is not applied.
+
+The profile's `protected_paths` give the classes of the protected paths alone. The optional key `risk_classes`, of the same form, gives the others; a path that neither names is then
+code, class 3. Without the key, the class of such a path is not known, and its diff is to be read:
+
+```json
+"risk_classes": [
+  { "class": 4, "patterns": ["<the API contract>", "<the database scripts>/**"] },
+  { "class": 2, "patterns": ["package.json"] },
+  { "class": 1, "patterns": ["docs/**", "README.md"] }
+]
+```
+
+## After a merge
+
+From a terminal, once the runs of the merge have ended:
+
+```bash
+<plugin>/skills/board/after-merge.sh 123 <clone of the product>           # shows what it would do, and writes nothing
+<plugin>/skills/board/after-merge.sh --post --time "2 review" --time "17:23-17:32 gesture: <what>" 123 <clone of the product>
+```
+
+1. **The proof**, a comment on each issue that the merge closes: the merge commit, the last run of each workflow on it, the last deployment of it to each environment named by the profile's optional key
+   `deployments` (`"deployments": ["staging"]`), and each line of "Done when" with the evidence that the pull request gives for it, or `not shown by this command`. The evidence is read in the
+   table `| Done when | Evidence |` that `fix-issue` writes at the end of "Verification", and nothing is guessed from the rest. The proof is not posted while a run or a deployment has failed, is not
+   finished or cannot be read, nor in the three minutes after the merge or the last run, since a workflow may start another.
+2. **The maintainer's minutes**, one comment per `--time`, in the form `Maintainer time: <minutes> min, <kind>` of the product's issues convention, which names the kinds. Two times of the day in place of the minutes,
+   or a `~` before them, mark the comment `Estimated.`.
+3. **The clean-up** of that clone: back to an up-to-date default branch, the merged branch deleted. It is refused, with nothing changed, when there is uncommitted work, a commit that neither the
+   pull request nor the default branch holds, or an open Claude Code session: the one that would run it counts, hence the terminal.
+
+A second run posts nothing twice, and a proof that a login of the profile wrote by hand counts as posted; minutes noted by hand are not recognised. It merges, approves, closes and creates nothing. It runs with the identity of the
+clone: with an App's token, the runs of a private repository cannot be read, so that its proof is shown, and not posted.
 
 ## See a run while it runs
 
@@ -644,7 +697,7 @@ One pull request in the product's repository.
 
 2. `.claude/agent-profile.json`, the product's profile, format `agent-profile/1`: the repository, the
    agent's and the maintainer's logins, the decisions index, the issues convention, the protected
-   paths, the verification rules and the run bounds; `business_process`, for `design-bp`, `sensitive_areas`, for the [security pass](#security-in-a-delivery), `critical_areas`, for the [levels of the calls to Codex](#the-levels-of-the-calls-to-codex), `shared_resources`, for the [code areas](#the-code-areas-of-an-issue), and `review_topics`, for the [quality rules and the topics of a review](#the-quality-rules-a-diff-touches), are optional. The header of
+   paths, the verification rules and the run bounds; `business_process`, for `design-bp`, `sensitive_areas`, for the [security pass](#security-in-a-delivery), `critical_areas`, for the [levels of the calls to Codex](#the-levels-of-the-calls-to-codex), `shared_resources`, for the [code areas](#the-code-areas-of-an-issue), `review_topics`, for the [quality rules and the topics of a review](#the-quality-rules-a-diff-touches), `risk_classes`, for the [daily sheets](#see-each-day-what-is-ready-to-merge), and `deployments`, for the [proof of a merge](#after-a-merge), are optional. The header of
    [`profile.sh`](plugins/agent-delivery/skills/fix-issue/profile.sh) describes every key;
    `profile.sh check`, run in the product's work tree, names each key at fault. A run stops at
    step 1 when the profile is missing or invalid.
@@ -730,6 +783,7 @@ fixes the repository.
 | Nothing: `critical_areas` is optional, and without it the sensitive areas are read as critical. **An earlier version refuses a profile that has it**: add the key in the pull request that moves the pin to 1.20.0 or later, never before, and take it out in one that moves the pin back. The Codex CLI of each computer needs `codex exec --effort`, and an account that may use the models of [the levels](#the-levels-of-the-calls-to-codex). In the run record, each entry of `codex.calls` has four more keys | 1.20.0 |
 | Nothing. In the second cycle of the diff review, Codex reads the correction, or the whole diff when a rule asks for it: see [The second cycle of the diff review](#the-second-cycle-of-the-diff-review). In the run record, each entry of `codex.calls` has two more keys | 1.21.0 |
 | Nothing. **The text of the skills moved**: a skill of the product that applies the "Agreement review" section now reads `skills/fix-issue/agreement-review.md` of the plugin, and `agreement-exits.md` at an exit code other than `0`; "What is never published" is in `withheld.md`. `SKILL.md` keeps both headings, with the files' names. The run record has one more key, `claude_tokens`, and the status line shows the size of the context | 1.23.0 |
+| Nothing: `risk_classes` and `deployments` are optional. Without the first, no sheet of `daily.sh` is enough for a path that is not protected; without the second, a proof reports no deployment. **An earlier version refuses a profile that has one of them**: add them in the pull request that moves the pin to 1.24.0 or later, never before, and take them out in one that moves the pin back. A `Run stopped:` comment counts as an attempt only from a login of the profile | 1.24.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`

@@ -54,6 +54,11 @@ report of step 10, so that the maintainer reviews without re-running anything; "
 merging" is described below; "Review" keeps its box unticked, since it is the maintainer's to
 tick once they have read the full diff; "Closing" ends with `Closes #<issue>`.
 
+"Verification" ends with `### Done when` and a table `| Done when | Evidence |`, one row per line of the issue's "Done when" that this
+session proved: its number, from 1 in the order of the issue, then the evidence, in one sentence: the test's name, the file, or the
+command and what it printed. Leave out a line that nothing here proves, or that only the merge or a person can show: `after-merge.sh`,
+which writes the proof after the merge, says of it "not shown by this command".
+
 "To weigh before merging" is what the maintainer reads to decide, in ten lines at most:
 
 - the findings left unresolved and the trade-offs accepted;
