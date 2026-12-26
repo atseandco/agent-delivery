@@ -23,6 +23,11 @@ Decide from these sources, naming them, which one the feature is:
 - **Anything else**: go on. Whether it is one Business Process or several, new or existing, is not yours to decide,
   nor the maintainer's: two models decide it below, on evidence, and always reach a result. Ask nobody.
 
+### The foundations
+
+Read `${CLAUDE_PLUGIN_ROOT}/skills/design-bp/steps/foundations.md` and do what it says, before the split. The split and the explorations are refused without
+its answer in their `<dir>`: a process of a split that is taken up in a new one gets its own, before its brief.
+
 ### The split
 
 Write `split-brief.md`, with exactly these sections:
@@ -143,7 +148,7 @@ and each `dropped:` one: an issue that the split no longer has, which only the m
 ${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh next <issue> <dir>
 ```
 
-Go on with the process it names, in this same session. When it is another issue than the one given, say its number, take that
+Go on with the process it names, in this same session. Whether it is this issue or another, do "The foundations" before its brief when `<dir>` holds no `foundations.json`. When it is another issue than the one given, say its number, take that
 number in place of <issue> and a new `<dir>` in every command that follows, and start with step 1 there.
 
 A maintainer who wants another split says so without being asked: a comment on the issue that was split, before its decision file,

@@ -108,6 +108,9 @@ jobs:
           - name: Software contract of a Business Process
             run: bash plugins/agent-delivery/skills/design-bp/contract.test.sh
 
+          - name: Foundations of a feature
+            run: bash plugins/agent-delivery/skills/design-bp/foundations.test.sh
+
           - name: Check of a software contract
             run: bash plugins/agent-delivery/skills/design-bp/check-contract.test.sh
 

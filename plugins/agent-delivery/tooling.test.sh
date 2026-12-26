@@ -256,7 +256,15 @@ ok "fix-issue: SKILL.md holds the rules of the whole run" '(for h in "What is ne
 ok "fix-issue: an exit code other than 0 of a review is read in its file" 'flat < "$FX/agreement-review.md" | grep -qE "other than .0.*agreement-exits.md"'
 ok "design-bp: SKILL.md gives the file of each mode" '(for r in "explore explore" "write write" "revise deliver"; do set -- $r; grep -E "^- \`$1\`" "$BK" | grep -qF "steps/$2.md" || { echo "  no file for $1"; exit 1; }; done)'
 ok "README: 1.23.0, the tokens of a session, and the record's key" 'grep -qF "| 1.23.0 |" "$ROOT/README.md" && grep -qF "agent-delivery-tokens" "$ROOT/README.md" && grep -qF "\`claude_tokens\`" "$ROOT/README.md"'
-ok "plugin.json: 1.27.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.27.0 ]'
+# Whether the foundations are enough, before a design (atseandco/agent-delivery#52)
+FO="$PLUG/skills/design-bp/steps/foundations.md"; fo() { flat < "$FO" 2>/dev/null; }
+ok "design-bp: the foundations come after the triage and before the split" 'part "## 2" "## 3" | flat | grep -qE "### Triage.*### The foundations.*foundations.md.*### The split"'
+ok "foundations: no model, no question, nothing designed, no issue opened" 'fo | grep -F "call no model, ask the maintainer nothing" | grep -F "Never design what is missing" | grep -qF "Open no issue"'
+ok "foundations: reuse first, and an absent rule is a question" 'fo | grep -E "Reuse first.*Extend.*only when reuse does not do" | grep -F "absent business rule" | grep -qF "is no foundation"'
+ok "foundations: any later step comes back to it, and the next run goes on from there" 'flat < "$BK" | grep -F "whatever the step, go to" | grep -qF "foundations: to look at again" && fo | grep -F "Found missing later" | grep -qF "takes up the same mode"'
+ok "design-bp: a recorded split taken up in a new directory gets its foundations before the brief" 'part "### The issues" "### Brief" | flat | grep -F "Whether it is this issue or another" | grep -qF "The foundations"'
+ok "README: 1.28.0, the step, its record and the board" 'grep -qF "| 1.28.0 |" "$ROOT/README.md" && grep -qF "### The foundations" "$ROOT/README.md" && grep -qF "BP foundations" "$ROOT/README.md" && grep -qF "waits for a foundation" "$ROOT/README.md"'
+ok "plugin.json: 1.28.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.28.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

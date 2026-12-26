@@ -40,7 +40,7 @@ bad_brief "a classification" '1i ## Triage\nTwo processes.\n' "Triage"
 bad_brief "nothing touched" '/^- docs/d' "Touched"
 bad_brief "another commit" 's/^[0-9a-f]\{40\}$/0000/' "Commit"
 B prepare "$W/b" proposal; expect "no call before the brief" 12 $?
-B split 7 "$W/s0" "$W/brief3.md"; expect "the brief" 0 $?
+enough "$W/s0"; B split 7 "$W/s0" "$W/brief3.md"; expect "the brief" 0 $?
 ok "and what comes next" '[ "$(next_)" = "proposal, Claude" ]'
 B brief 7 "$W/s0" "$W/brief.md"; expect "no exploration before the split" 12 $?
 
@@ -251,7 +251,7 @@ ok "the maintainer's words there are a source" '[ "$(parent "[.parent.trusted, (
 db '.issues["7"].user.login = "bot"'; ok "not when the agent wrote that issue" '[ "$(parent .parent.trusted)" = false ]'
 jq '.comments["7"] = []' "$W/opened.json" > "$GH_STUB"; ok "nor when no split comment names the new issue" '[ "$(parent .parent)" = null ]'
 jq '.comments["7"][0].user.login = "stranger"' "$W/opened.json" > "$GH_STUB"; ok "nor when a stranger posted it" '[ "$(parent .parent)" = null ]'
-cp "$W/opened.json" "$GH_STUB"; HEAD2="$W/kid"; B brief "$NEW" "$HEAD2" "$W/brief.md"; expect "the new issue is explored, in its own directory" 0 $?
+cp "$W/opened.json" "$GH_STUB"; HEAD2="$W/kid"; B brief "$NEW" "$HEAD2" "$W/brief.md"; expect "a process of a split has its own foundations" 12 $?; enough "$HEAD2" "$NEW"; B brief "$NEW" "$HEAD2" "$W/brief.md"; expect "the new issue is explored, in its own directory" 0 $?
 exploration | claude "$HEAD2"; exploration > "$W/codex.json"; B codex "$HEAD2"
 ok "each explorer reads the process, and the maintainer's own words" 'grep -qF "the outcome of Remove" "$W/stdin" && grep -qF "The person joins the company." "$W/stdin" && ! grep -qF "its titles" "$W/stdin"'
 B decisions "$NEW" "$HEAD2" "$W/dec1.json"; expect "its decision file" 0 $?
@@ -260,7 +260,7 @@ jq '.comments["7"][0].body |= sub("\"how\":\"[^\"]*\""; "\"how\":\"It is the com
 B decisions "$NEW" "$HEAD2" "$W/dec1.json"; ok "and when a model did not take part, that too" 'sed -n 3p "$HEAD2/decisions-1.md" | grep -qF "Codex did not take part" && sed -n 3p "$HEAD2/decisions-1.md" | grep -qF "https://github.invalid/issues/7#issuecomment"'
 cp "$W/opened.json" "$GH_STUB"; B decisions "$NEW" "$HEAD2" "$W/dec1.json"
 ok "and the defect that is not established, for its reviewers" '[ "$(jq -r "[.place.data.unestablished[].processes[]] | join(\",\")" "$HEAD2/view.json")" = 1 ] && ! grep -qF "X1" "$HEAD2/decisions-1.md"'
-B brief 7 "$W/kept" "$W/brief.md"; exploration | claude "$W/kept"; exploration > "$W/codex.json"; B codex "$W/kept"; B decisions 7 "$W/kept" "$W/dec1.json"
+enough "$W/kept"; B brief 7 "$W/kept" "$W/brief.md"; exploration | claude "$W/kept"; exploration > "$W/codex.json"; B codex "$W/kept"; B decisions 7 "$W/kept" "$W/dec1.json"
 ok "listed in the file of the process concerned" 'grep -qE "X1.*what is wrong" "$W/kept/decisions-1.md"'
 B post 7 "$W/kept" decisions; cp "$GH_STUB" "$W/decided.json"
 
@@ -284,7 +284,7 @@ ok "with its decision file posted: it goes on, and mode says it" 'says "mode: wa
 say maint "Q1 a" "$NEW"
 B mode "$NEW" "$W/p"; ok "answered: it is written" 'says "mode: write" && says "contests the split of #7"'
 cp "$W/contested.json" "$GH_STUB"
-B split 7 "$W/con" "$W/brief3.md"; expect "split again" 0 $?
+enough "$W/con"; B split 7 "$W/con" "$W/brief3.md"; expect "split again" 0 $?
 two '.left_out = [{need: "N4", reason: "no"}]' | codex con proposal; expect "his words are a need that cannot be left out" 5 $?
 ok "named" 'says N4 && grep -qF "joining is part of inviting" "$W/stdin"'
 two '.processes[0].needs += ["N4"] | .processes[1].title = "Suspend" | .processes[1].actor = "x"' > "$W/con.json"
@@ -301,7 +301,7 @@ copy one late; feature; say maint "Split: two processes."; B brief 7 "$W/late" "
 feature; say bot $'BP split: 2 processes\n\n**Q0** Do we split it this way?\n\n<!-- design-bp: {"first":1} -->'
 ok "a former split, with Q0: explore, nobody is waited for" '[ "$(mode)" = explore ] && ! grep -q "^unanswered" "$W/log"'
 say maint "Q0 a"; ok "answered too" '[ "$(mode)" = explore ]'
-B split 7 "$W/former" "$W/brief3.md"; expect "and the split is made" 0 $?
+enough "$W/former"; B split 7 "$W/former" "$W/brief3.md"; expect "and the split is made" 0 $?
 
 # ---- 15. an issue that already exists for a process (issue #26) ---------------------------------------------------------
 exists() { # a feature whose split is recorded, and #30, which the maintainer opened before any split
@@ -350,7 +350,7 @@ at30() { B mode 30 "$W/p30"; jq -c "$1" "$W/p30/view.json"; }
 ok "run, it finds its place in the split" '[ "$(at30 "[.place.here, .place.from, .parent.number]")" = "[2,7,7]" ] && says "split: process 2 of 2 of #7"'
 ok "its own words are a source, the maintainer wrote them" '[ "$(at30 "[.issue.trusted, .parent.trusted]")" = "[true,true]" ]'
 B split 30 "$W/p31" "$W/brief3.md"; expect "it is not split again" 12 $?
-B brief 30 "$W/kid30" "$W/brief.md"; expect "it is explored" 0 $?
+enough "$W/kid30" 30; B brief 30 "$W/kid30" "$W/brief.md"; expect "it is explored" 0 $?
 exploration > "$W/codex.json"; B codex "$W/kid30"; ok "as that process" 'grep -qF "the outcome of Remove" "$W/stdin" && grep -qF "Whoever leaves the company" "$W/stdin"'
 db '.issues["30"].user.login = "bot"'; ok "not a source when the agent wrote it" '[ "$(at30 .issue.trusted)" = false ]'
 jq '.comments["30"][0].user.login = "stranger"' "$W/given.json" > "$GH_STUB"; ok "a stranger's comment gives no place" '[ "$(at30 "[.parent, .orphan]")" = "[null,null]" ] && says "split: none yet"'
@@ -384,7 +384,7 @@ say maint "Q1 a" "$NEW"; B mode "$NEW" "$W/p"; ok "answered: it is written" 'say
 cp "$W/left.json" "$GH_STUB"; say maint "Split: remove, after all."; again Remove; issue_; B issues 7 "$W/o4" "$W/issues.json"; expect "named again by issues" 0 $?
 ok "the issue it had" 'says "process 2: #$NEW, already opened"'
 B mode "$NEW" "$W/p"; ok "and its place is back" 'says "split: process 2 of 2 of #7" && ! says "does not name"'
-rm -rf "$W/o5"; B brief "$NEW" "$W/o5" "$W/brief.md"; expect "it is explored" 0 $?
+rm -rf "$W/o5"; enough "$W/o5" "$NEW"; B brief "$NEW" "$W/o5" "$W/brief.md"; expect "it is explored" 0 $?
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

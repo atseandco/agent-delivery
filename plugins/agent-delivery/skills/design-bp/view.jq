@@ -1,6 +1,6 @@
 # What an issue's comments say of a Business Process's design (issue #12), without inference.
 # Input: the comments, as GitHub gives them, in order. Arguments: $agent, $maintainer.
-# Output: {split, former, contests, contested, series, questions, situations, proposed, bp, answers, said,
+# Output: {foundations, split, former, contests, contested, series, questions, situations, proposed, bp, answers, said,
 # words, opens, open, approval, trace, named, origins}.
 #
 # An answer is read from the maintainer's comments that follow the question, the last one counts:
@@ -31,6 +31,10 @@
 # paths, which covers the paths named before it, by the decision file, contract.md included when it names it, or
 # by a request; the last report that the contract cannot be written, with the comment that settles it; the
 # last design record posted after the decision file, with the outcome of each of its choices; the last trace.
+#
+# "foundations" is the last record of what is missing before the feature can be designed, with the first later comment of the
+# maintainer that settles it: a line of theirs begins with "Foundations:", and their own words follow, up to an empty line or another
+# answer (Q1, P1, Paths, Split), and hold no question.
 #
 # "words" are what the maintainer wrote on the issue after the first decision file, one entry for each
 # comment, a quoted line replaced by U+0001 so that nothing reads across it: a source, word for word.
@@ -96,6 +100,10 @@ def cut:
 def words: lines | map(if test("^[[:space:]]*>") then "\u0001" else . end) | join("\n");
 def settles: gsub("\u0001"; "") | lines | map(select(test("^[[:space:]*`+•-]*paths?[[:space:]]*[:=]"; "i") | not)) | join("\n") | trim
   | test("[\\p{L}\\p{N}]") and (endswith("?") | not);
+# After "Foundations:", the maintainer's own words on what is missing
+def founds: gsub("\u0001"; "") | lines | (map(test("^[[:space:]*_]*foundations?[*_]*[[:space:]]*:"; "i")) | index(true)) as $at
+  | $at != null and (.[$at:] | (.[1:] | map(test("^[[:space:]]*$|^[[:space:]*_+•-]*(?:[QP][0-9]|paths?[[:space:]]*[*_]*[:=]|split[[:space:]]*[*_]*:)"; "i")) | index(true)) as $end
+    | .[:(if $end == null then length else $end + 1 end)] | join("\n") | sub("^[^:]*:"; "") | test("[\\p{L}\\p{N}]") and (contains("?") | not));
 
 def interpret($letters):
   . as $rest
@@ -127,7 +135,7 @@ def own: "^[[:space:]:=.)–—-]*" as $start | "[[:space:].,;!]*" as $stop
         else {text: $text} end end;
 
 [to_entries[] | {i: .key, id: .value.id, url: .value.html_url, login: (.value.user.login // ""), body: (.value.body // "")}
-  | .ours = (.body | lines[0] | test("^(?:BP (?:decisions|split|open|trace|revision|origin|contract|contract trace|blocked): |Design record(?:: | details$))"))] as $c
+  | .ours = (.body | lines[0] | test("^(?:BP (?:foundations|decisions|split|open|trace|revision|origin|contract|contract trace|blocked): |Design record(?:: | details$))"))] as $c
 | [$c[] | select(.ours and (.login == $agent or .login == $maintainer))] as $posts
 | [$c[] | select(.login == $maintainer and (.ours | not))] as $said
 | def posted($kind): [$posts[] | select(.body | startswith("BP \($kind): ")) | . + {data: (.body | data)}];
@@ -140,6 +148,8 @@ def own: "^[[:space:]:=.)–—-]*" as $start | "[[:space:].,;!]*" as $stop
 | def answer($id; $letters; $after): ([$spoken[] | select(.key == $id and .i > $after)] | last) as $a
     | if $a == null then null elif $a.range then {reason: "\($a.range) is a range, which answers nothing: answer one by one", url: $a.url} else ($a.rest | interpret($letters)) + {url: $a.url} end;
   {
+    foundations: (posted("foundations") | last // null | if . == null then . else . as $f
+      | {id: .data.id, url, missing: .data.missing, settled: ([$said[] | select(.i > $f.i and (.body | words | founds))][0].url // null)} end),
     split: ($splits[-1] // null | if . then {id, url, body, data} else . end),
     named: ([$splits[] | .data.processes[] | select(.issue != null) | {number: .issue, process: {title, actor, trigger, outcome, changes}}] | reverse | unique_by(.number)),
     origins: (posted("origin") | map(.data.split_from) | reverse),

@@ -21,7 +21,7 @@ In `plugins/agent-delivery/`:
 | --- | --- |
 | `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. `SKILL.md` holds the rules of the whole run and the map of the steps; the files of `steps/`, and those beside it, are read at the step that needs them: see [What enters the context](#what-enters-the-context). Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths, and check that the maintainer has approved them (`protected-paths.sh`, with `protected-paths.jq`: see [What opens a protected path](#what-opens-a-protected-path)), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`, and `codex-level.sh`, which finds the level of each call to Codex among those of `codex-levels.json`: see [The levels of the calls to Codex](#the-levels-of-the-calls-to-codex); and `second-input.sh`, which builds what Codex reads in the second cycle of a diff: see [The second cycle of the diff review](#the-second-cycle-of-the-diff-review); an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). `security-pass.sh`, with `security-output.schema.json`, bounds the security pass, and `withheld.sh`, with `withheld.jq`, keeps a weakness out of public texts: see [Security in a delivery](#security-in-a-delivery). `run-tokens.sh`, with `run-tokens.jq`, says where the tokens of a session went: see [Measure what a session spent](#measure-what-a-session-spent). `run-report.sh`, with `run-report.jq`, measures how runs follow the skill: see [Measure how runs follow the skill](#measure-how-runs-follow-the-skill). `diff-focus.sh`, with the texts of `topics/`, lists the quality rules that a diff touches and picks what its reviewers look at: see [The quality rules a diff touches](#the-quality-rules-a-diff-touches). `issue-areas.sh`, with `issue-areas.jq`, reads where an issue is expected to work, and names the pairs that overlap: see [The code areas of an issue](#the-code-areas-of-an-issue). |
 | `skills/design/` | The skill `/agent-delivery:design <issue or brief file> [local\|structural]`: Claude and Codex design one decision together, before any plan. See [Design a decision](#design-a-decision). Its script, `design.sh`, builds what each designer is given, refuses what they may not answer, computes the version they sign, the outcome of each choice and the record; its three `*.schema.json` are the forms of an answer, a proposal and a verdict. |
-| `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process, then to its software contract. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `split.sh`, with `split.jq` and the three `split*.schema.json`, holds the split of a feature by two models, its record and its issues; `check.sh` checks the documents and their trace without a model; `contract.sh` holds the states and the request of the software contract, `check-contract.sh` checks it, `software-contract.md` gives its steps, and `check-common.sh` is what both checks share; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
+| `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process, then to its software contract. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `foundations.sh` checks the answer that says whether what the product has is enough to carry the feature; `split.sh`, with `split.jq` and the three `split*.schema.json`, holds the split of a feature by two models, its record and its issues; `check.sh` checks the documents and their trace without a model; `contract.sh` holds the states and the request of the software contract, `check-contract.sh` checks it, `software-contract.md` gives its steps, and `check-common.sh` is what both checks share; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
 | `agents/security.md` | The security pass, the subagent `agent-delivery:security`, read-only. |
 | `agents/designer.md` | The Claude designer, the subagent `agent-delivery:designer`, read-only. The other is Codex, run by `review.sh ask`. |
@@ -496,8 +496,8 @@ answer: a script reads GitHub and `main`, and prints the mode.
 
 | Mode | When | What the run does |
 | --- | --- | --- |
-| `explore` | No decision file is posted | Triage; the split (below); two independent explorations, Claude's and Codex's; one decision file on the issue, with at most eight questions |
-| `waiting` | A question has no answer, a proposed choice is refused or questioned without other words, or the pull request waits to be read | Names it, and ends |
+| `explore` | No decision file is posted | Triage; [the foundations](#the-foundations); the split (below); two independent explorations, Claude's and Codex's; one decision file on the issue, with at most eight questions |
+| `waiting` | A foundation is missing, a question has no answer, a proposed choice is refused or questioned without other words, or the pull request waits to be read | Names it, and ends |
 | `write` | Every question of the series is answered, no pull request is open | Ends at once if a question left is still unanswered (below). Otherwise the documents and their trace, a check without a model, at most two review cycles, one pull request |
 | `revise` | The maintainer asked for a change on the pull request | Those changes, one review cycle, one commit |
 | `done` | Both documents are validated on `main` | Goes on to the software contract (below) |
@@ -547,6 +547,25 @@ and names it. An example, with invented values:
 `situations` are examined by both explorations of every feature, besides five misuses: acting for somebody else, outside one's right, after
 a right was withdrawn, on another company's data, by repetition. A misuse that is kept is a situation like the others, whose scenario says what
 is refused and what stays unchanged; one that brings no new behaviour is out, with its reason. `forbidden_terms` may not appear in the business documents, whatever their case.
+
+### The foundations
+
+After the triage and before any design, the run says whether what the product has is enough to carry the feature: a provider, storage, security, cost, a
+quota, a shared component. The session answers alone: no model is called, and nothing is asked. A script checks the form of the answer, and that `main` holds each
+path. The answer is one of two:
+
+- **What exists is enough**: each foundation that the feature needs, reused, or extended with why reuse does not do, with its paths. Nothing is posted; the
+  decision file shows it under "What it stands on".
+- **Something is missing**: the run posts `BP foundations: <n> missing, the design waits`, and ends. Each line says what is missing, what was looked at, and the one thing that
+  it needs: an issue, by its number or by the title of one to open, or a decision. How to make it is not said there: `/agent-delivery:design` designs it. GitHub marks the
+  feature as blocked by each issue named.
+
+An absent business rule is no foundation: it is a question of the decision file. A later step that finds a foundation missing, in the documents or in the contract, comes back to this one,
+and its record makes that mode wait too. A line that names an issue by its number waits until that issue is closed. A comment of the maintainer with a line that begins with
+`Foundations:` and their own words, without a question, settles the whole record: what was decided, which issue carries it, or that the feature goes without. No other comment does. Start the command again then: it looks at the foundations again, and goes on where it was. The agents never take a blocked-by link off: to do without
+an issue named, say so on the feature and take off its link.
+
+The [board](#see-where-the-work-stands) shows it, from the record and without a model: `waits for a foundation: storage, #12`, under "Blocked", or under "Waits for you" when a line has no issue.
 
 ### The software contract
 
@@ -815,6 +834,7 @@ fixes the repository.
 | Nothing: `launch_limits` is optional, and without it nothing limits `claude-agent next`. **An earlier version refuses a profile that has it**: add it in the pull request that moves the pin to 1.25.0 or later, never before, and take it out in one that moves the pin back. In the workspaces table of a computer, `next`, `board`, `daily` and `after-merge` can no longer name a workspace. A run record tells a stop only when a login of the profile declared it | 1.25.0 |
 | Nothing. In the workspaces table of a computer, `dispatch` can no longer name a workspace. `claude-agent dispatch` needs a machine of its own: see [Go on without anyone watching](#go-on-without-anyone-watching) | 1.26.0 |
 | Nothing. On the machine of the dispatcher, the stable copy and the product's pin move together: an item [comes back by itself](plugins/agent-delivery/identity/README.md#go-on-without-anyone-watching) only with both at 1.27.0 or later. Its user leaves the groups that `machine.md` lists | 1.27.0 |
+| Nothing: the profile does not change. For `design-bp`, each issue is asked for its [foundations](#the-foundations) before its split or its exploration; one whose decision file is posted goes on as before. The agent's token sets a blocked-by link, with the permission that a split already uses; without it, the link is named as refused, and the record still makes the design wait | 1.28.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`

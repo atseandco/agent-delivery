@@ -17,7 +17,7 @@ printf 'You are a reviewer.\n' > "$P/AGENTS.md"; printf '.claude/logs/\n' > "$P/
 printf '| ADR | Title | Status |\n| --- | --- | --- |\n| ADR-1 | One | accepted |\n' > "$P/docs/decisions.md"
 doc() { printf -- '---\nid: %s\ntitle: T\nstatus: %s\nvalidated_by: maint\nvalidated_on: 2026-01-01\napplies: []\n---\n\n# T\n\n%s\n' "$1" "$2" "${3:-}"; }
 doc BP-001 validated 'Inviting belongs to BP-004.' > "$P/docs/bp/BP-001-found/process.md"; doc BP-001-acceptance validated > "$P/docs/bp/BP-001-found/acceptance.md"
-doc BP-002 validated > "$P/docs/bp/BP-002-old/process.md"
+doc BP-002 validated > "$P/docs/bp/BP-002-old/process.md"; echo '# Access' > "$P/docs/domain/access.md"
 G add -A; G commit -qm one; G rm -rq docs/bp/BP-002-old; G commit -qm two
 G remote add origin "$W/origin.git"; G push -q origin main
 jq -n '{schema: "agent-profile/1", repository: "o/r", logins: {agent: "bot", maintainer: "maint"},
@@ -83,6 +83,10 @@ proposal() { # [<jq filter>], the processes on stdin
   jq -s '{processes: ., goal: 1, left_out: [], questions: [], read_markers: ["@MARKERS"]}' | jq "${1:-.}"; }
 common() { jq '. + {taken: [{from: "A", took: "its titles", left: "its order", why_left: "N1 says otherwise"}, {from: "B", took: "its outcomes", left: null, why_left: null}], answers: []}' | jq "${1:-.}"; }
 holds='{verdict: "holds", resolutions: [], defects: [], remarks: [], split: null, read_markers: ["@MARKERS"]}'
+# ---- fixtures: the foundations ---------------------------------------------------------------------
+foundations() { jq -n '{answer: "enough", stands_on: [{kind: "security", need: "who may invite", use: "reuse", paths: ["docs/domain/access.md"], why: null}],
+  not_needed: (["provider", "storage", "cost", "quota", "shared component"] | map({kind: ., why: "nothing in the feature calls for it"})), missing: []}' | jq "${1:-.}"; }
+enough() { foundations > "$W/enough.json"; B foundations "${2:-7}" "$1" "$W/enough.json"; } # <dir> [<issue>]: what exists is enough
 one_process() { # <dir>: a split where both see one process
-  B split 7 "$1" "$W/one.md" && proc Invite N1 | proposal | claude "$1" proposal && proc Invite N1 | proposal > "$W/codex.json" && B codex "$1" proposal; }
+  enough "$1" && B split 7 "$1" "$W/one.md" && proc Invite N1 | proposal | claude "$1" proposal && proc Invite N1 | proposal > "$W/codex.json" && B codex "$1" proposal; }
 split_brief "An owner invites someone." > "$W/one.md"
