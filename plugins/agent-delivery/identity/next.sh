@@ -127,7 +127,7 @@ unused() {
   fi
   while IFS= read -r branch; do
     n="$(waits "$branch")"; [ -z "$n" ] || { ERR="its branch $branch has an open pull request, $n"; return 1; }
-  done < <(git -C "$1" for-each-ref --format='%(refname:short)' refs/heads)
+  done < <(if [ -n "$BACK" ]; then git -C "$1" symbolic-ref -q --short HEAD; else git -C "$1" for-each-ref --format='%(refname:short)' refs/heads; fi)
   [ -z "$BACK" ] || as_left "$1"
 }
 update() { # <clone>

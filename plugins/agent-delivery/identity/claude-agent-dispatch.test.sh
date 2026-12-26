@@ -6,7 +6,7 @@
 #   bash plugins/agent-delivery/identity/claude-agent-dispatch.test.sh   # from the repository root
 set -u
 # Each section has a world of its own and runs beside the others: this file starts itself once for each
-SECTIONS=23
+SECTIONS=24
 if [ $# -eq 0 ]; then
   all="$(mktemp -d)"; trap 'rm -rf "${all:?}"' EXIT
   # As many at once as there are processors: beyond that they only wait for each other
@@ -370,10 +370,28 @@ section_23() {
 stays() { world; back "$2"; go shop; upto 'finished 4'; eval "${3:-:}"; due_in 4 0; settled; expect "$1: it does not come back" 0 "$(grep -c back "$W/starts")"; }
 stays "the profile of main has changed since" "$FIRST" 'profile ".run_bounds.minutes_per_run = 8"'; daily; holds "the profile of main has changed since: said" "its profile is not that of main"
 stays "other work staged since, under the same files" "${FIRST/echo work > new.ts/echo staged > new.ts; git add new.ts; echo work > new.ts}" 'git -C "$P/shop-dv1" update-index --cacheinfo "100644,$(echo mine | git -C "$P/shop-dv1" hash-object -w --stdin),new.ts"'
-stays "its branch has an open pull request that does not name the item" "$FIRST" 'pull "x" feat/x'; daily; holds "its branch has an open pull request: daily says it" "has an open pull request, #80"; holds "its branch has an open pull request: for the person" "Set aside by the dispatcher (1)"
-world; back; go shop; upto 'grep -q "#4: its session ended" "$W/out"'; f="$(ls "$REC"/4-*.json)"; jq '.waited = 9999' "$f" > "$W/x"; cp "$W/x" "$f"; due_in 4 0; expect "the time left out is changed before the return: everything stops" "1 4" "$(ended) $(starts)"; holds "the time left out is changed: said" "its record was changed"
+stays "its branch has an open pull request that does not name the item" "$FIRST" 'pull "x" feat/x'; daily; holds "its branch has an open pull request: daily says it" "has an open pull request, #80"; holds "its branch has an open pull request: tried again" "Could not come back yet (1)"; expect "its branch has an open pull request: no advice to clear it" 0 "$(grep -c "Set aside" "$W/out")"
+world; back; go shop; upto 'grep -q "#4: its session ended" "$W/out"'; f="$(ls "$REC"/4-*.json)"; jq '.waited = 9999' "$f" > "$W/x"; cp "$W/x" "$f"; due_in 4 0; expect "the time left out is changed before the return: everything stops" "1 4" "$(ended) $(starts)"; holds "the time left out is changed: said" "its record was changed"; expect "the time left out is changed: no other worker is started" 0 "$(grep -c "shop: nothing starts" "$W/out")"
 world; back; go shop; upto 'finished 4'; stop > /dev/null; due_in 4 0; was="$(cat "$REC"/4-*.json | sha256sum) $(git -C "$P/shop-dv1" status --porcelain | sha256sum)"; go --dry-run shop; expect "the simulation of a return" 0 "$(ended)"
 holds "the simulation of a return: the item, first" "#4 comes back: its session would be taken up again"; holds "the simulation of a return: its workspace" "shop-dv1, on feat/x"; expect "the simulation of a return: nothing is changed or started" "$was 1" "$(cat "$REC"/4-*.json | sha256sum) $(git -C "$P/shop-dv1" status --porcelain | sha256sum) $(sessions)"
+}
+
+# 24. What the second review found
+section_24() {
+world; back; go shop; upto 'grep -q "#4: its session ended" "$W/out"'; echo 'f="$(ls "$HOME"/.local/state/agent-delivery/dispatch/o--r/4-*.json)"; jq ".waited = 9999" "$f" > "$W/x"; cp "$W/x" "$f"' > "$W/then"; due_in 4 0; upto 'finished 5'
+expect "a record that changes while its return is prepared: the time is that of the record that was checked" "4 4back 5 yes" "$(starts) $(jq -n --argjson w "$(latest 4 waited)" '$w < 200' | sed 's/true/yes/')"
+world; back; git -C "$P/shop-dv1" branch feat/old; go shop; upto 'finished 4'; pull "x" feat/old; due_in 4 0; upto '[ "$(grep -c back "$W/starts")" = 1 ]'; expect "an open pull request of another branch of the workspace does not hold it back" "4 4back" "$(starts | cut -d ' ' -f 1,2)"
+world; back; echo 'start; init; turn; tool; hold' > "$W/play.5"; git -C "$P/shop-dv1" branch feat/old; pull "x" none; go shop; upto 'finished 4'; stop > /dev/null; echo mine >> "$P/shop-dv1/new.ts"; due_in 4 0; go --dry-run shop; ended > /dev/null
+expect "the simulation of a return that is refused does not announce it" 0 "$(grep -c 'would be taken up again' "$W/out")"; holds "the simulation of a return that is refused: said" "#4 does not come back"; holds "the simulation of a return that is refused: why" "its workspace has changed since"
+# bash can lose a signal that comes while it expands a command substitution: a dispatcher that did not hear is asked again
+world; mkdir -p "$STATE"; cat > "$W/deaf.sh" <<'DEAF'
+n=0; trap 'n=$((n + 1)); echo "$n" > "$W/heard"; [ "$n" -lt 2 ] || exit 0' TERM
+exec 8> "$1/.one"; flock 8
+jq -n --argjson p "$$" --arg s "$(sed 's/.*) //' "/proc/$$/stat" | cut -d ' ' -f 20)" --arg b "$(cat /proc/sys/kernel/random/boot_id)" '{pid: $p, started: $s, boot: $b}' > "$1/dispatcher.json"
+while :; do sleep 0.2 8>&-; done
+DEAF
+W="$W" bash "$W/deaf.sh" "$STATE" & BG+=($!); upto '[ -s "$STATE/dispatcher.json" ]'
+at=$(date +%s); stop > /dev/null; expect "stop: a dispatcher that lost the first request is asked again, long before it is killed" "2 yes" "$(cat "$W/heard") $([ $(($(date +%s) - at)) -le 10 ] && echo yes)"
 }
 
 "section_$1"

@@ -154,7 +154,7 @@ dispatcher_alive() { # PID, of the dispatcher of this user
 }
 
 stop_command() {
-  local n asked="" end=$(($(now) + 2 * GRACE + 30))
+  local n asked="" again=0 end=$(($(now) + 2 * GRACE + 30))
   [ -d "$DISPATCH" ] || { echo "nothing runs"; return 0; }
   n="$(every_record -exec cat {} + | jq -s 'map(select(.state == "started")) | length')"
   # .stop first, which a dispatcher reads as it starts; then the lock of the one that runs. Both are kept until all is done
@@ -162,7 +162,9 @@ stop_command() {
   flock -w $((2 * GRACE + 60)) 7 || die 1 "another stop is under way"
   until flock -n 8; do
     if dispatcher_alive; then
-      if [ "$asked" != "$PID" ]; then kill -TERM "$PID"; asked="$PID"; elif [ "$(now)" -ge "$end" ]; then kill -KILL "$PID"; fi
+      # Asked again every 3 seconds: bash can lose a signal that comes while it expands a command substitution. One that has heard ignores the others
+      if [ "$asked" = "$PID" ] && [ "$(now)" -ge "$end" ]; then kill -KILL "$PID"
+      elif [ "$asked" != "$PID" ] || [ "$(now)" -ge "$again" ]; then kill -TERM "$PID"; asked="$PID" again=$(($(now) + 3)); fi
     elif [ "$(now)" -ge $((end + 30)) ]; then die 1 "another process holds $DISPATCH/.one"; fi
     sleep 0.2
   done
@@ -322,7 +324,7 @@ conclude() { # <exit code>: how the session ended, in its record
 # What a session is told when it is taken up again. The words are in agreement-exits.md too
 GO_ON="The quota of the second reviewer is back. The dispatcher takes this same session up again, as agreement-exits.md says: go on from the refused call, in the same cycle, on the work that is in the workspace, and do not start the item over."
 
-worker() { # <name> [<issue>]: with it, that item comes back
+worker() { # <name> [<issue> <account>]: with them, that item comes back, counted from what the dispatcher checked
   local rc mask how words base
   dispatcher_alive && [ "$PID" = "$PPID" ] || die 1 "only a running dispatcher starts a session"
   trap 'exit 143' TERM INT HUP
@@ -336,15 +338,15 @@ worker() { # <name> [<issue>]: with it, that item comes back
   mask="$(umask)"; umask 077
   NOTED="" LIMIT=0 GAP=0
   if [ -n "$BACK" ]; then
-    SESSION="$(jq -r .session "$BACK")"; base="$N-$SESSION.$(($(jq .returns "$BACK") + 1))" how=(--resume "$SESSION") words="$GO_ON"
+    SESSION="$(jq -r .session "$BACK")"; base="$N-$SESSION.$(($(jq '.[2]' <<< "$3") + 1))" how=(--resume "$SESSION") words="$GO_ON"
     # What was left out so far, and the time since its session ended
-    GAP="$(jq --argjson now "$(now)" '.waited + ([$now - (.ended_at | fromdateiso8601), 0] | max)' "$BACK")" || die 1 "the record of #$N cannot be read"
+    GAP="$(jq --argjson now "$(now)" '.[0] + ([$now - (.[1] | fromdateiso8601), 0] | max)' <<< "$3")" || die 1 "the record of #$N cannot be read"
     rm -f "$DIR/.claude/logs/runs/$SESSION.reviewer"   # the words of the last time
   else SESSION="$(cat /proc/sys/kernel/random/uuid)"; base="$N-$SESSION" how=(--session-id "$SESSION") words="$COMMAND_OF"; fi
   WAITED="$GAP" RECORD="$DISPATCH/${REPO/\//--}/$base.json" STREAM="${DISPATCH:?}/${REPO/\//--}/$base.stream" SEEN="$TMP/seen"; : > "$SEEN"; touch "$TMP/before"
-  mkdir -p "${RECORD%/*}" && jq -n --slurpfile l "$MINE" --arg name "$1" --arg c "$COMMAND_OF" --arg s "$SESSION" --arg lock "$MINE" --argjson usd "$USD_SESSION" --argjson waited "$WAITED" --slurpfile was <([ -z "$BACK" ] || cat "$BACK") --arg w "its session is at work, or died" \
+  mkdir -p "${RECORD%/*}" && jq -n --slurpfile l "$MINE" --arg name "$1" --arg c "$COMMAND_OF" --arg s "$SESSION" --arg lock "$MINE" --argjson usd "$USD_SESSION" --argjson waited "$WAITED" --argjson was "${3:-null}" --arg w "its session is at work, or died" \
     '$l[0] + {name: $name, command: $c, session: $s, lock: $lock, state: "started", budget: $usd, cost: null, why: $w, waited: $waited,
-      returns: (if $was == [] then 0 else $was[0].returns + 1 end), before: $was[0].total}' > "$RECORD.new" && mv -f "$RECORD.new" "$RECORD" || die 1 "the record of #$N cannot be written"
+      returns: (if $was == null then 0 else $was[2] + 1 end), before: $was[3]}' > "$RECORD.new" && mv -f "$RECORD.new" "$RECORD" || die 1 "the record of #$N cannot be written"
   echo "$RECORD" > "$DISPATCH/.began.$$.new" && mv -f "$DISPATCH/.began.$$.new" "$DISPATCH/.began.$$"
   trap interrupted TERM INT HUP
   dispatcher_alive || interrupted
@@ -427,13 +429,14 @@ reap() { # the workers that have ended, and what they say
 }
 
 begin() { # <name> [<issue>]: one worker; succeeds once its session is on its way
-  local pid f="" out="$DISPATCH/.said"
+  local pid f="" was="" out="$DISPATCH/.said"
   if [ -n "${2:-}" ]; then
     f="$(due "$1" "$2" | cut -d ' ' -f 2-)"; [ -n "$f" ] || return 1
     # Of a session that this very process saw end, as for the counts of the day
-    [ -z "${KEPT[$f]:-}" ] || [ "${KEPT[$f]}" = "$(account "$f")" ] || { halt hard "#$2: its record was changed since its session ended"; return 1; }
+    was="$(account "$f")"; [ -n "$was" ] || return 1
+    [ -z "${KEPT[$f]:-}" ] || [ "${KEPT[$f]}" = "$was" ] || { halt hard "#$2: its record was changed since its session ended"; return 1; }
   fi
-  setsid env AGENT_DELIVERY_DISPATCH="$DISPATCH" bash "$SELF" dispatch --session "$@" < /dev/null > "$out" 2>&1 8>&- &
+  setsid env AGENT_DELIVERY_DISPATCH="$DISPATCH" bash "$SELF" dispatch --session "$@" ${was:+"$was"} < /dev/null > "$out" 2>&1 8>&- &
   pid=$!
   while [ "$HALT" != hard ] && [ ! -e "$DISPATCH/.began.$pid" ] && running "$pid"; do nap "$TICK"; reap; done
   if [ -e "$DISPATCH/.began.$pid" ]; then
@@ -449,15 +452,15 @@ begin() { # <name> [<issue>]: one worker; succeeds once its session is on its wa
 }
 
 simulate() { # <name>...
-  local reasons n i
+  local reasons n i said
   reasons="$(not_isolated)"
   if [ -n "$reasons" ]; then echo "A real run is refused here:"; sed 's/^/  - /' <<< "$reasons"; else echo "This environment is declared isolated."; fi
   if bounds; then echo "Bounds: $AT_ONCE session(s) at once, $PER_DAY a day, est. \$$USD_DAY a day, \$$USD_SESSION a session"; else echo "Bounds: $ERR; a real run would stop there"; fi
   for n in "$@"; do
     echo; echo "== $n"
     for i in $(due "$n" | cut -d ' ' -f 1); do
-      echo "#$i comes back: its session would be taken up again, before any other item"
-      (ALONE=1 DRY=1 NAME="$n"; BACK="$(due "$n" "$i" | cut -d ' ' -f 2-)"; line_of "$n"; product "$n"; choose "$n" "$i"; show; echo "Simulated : nothing was started, locked or written") 2>&1
+      if said="$(exec 2>&1; ALONE=1 DRY=1 NAME="$n"; BACK="$(due "$n" "$i" | cut -d ' ' -f 2-)"; line_of "$n"; product "$n"; choose "$n" "$i"; show)"; then echo "#$i comes back: its session would be taken up again, before any other item"; else echo "#$i does not come back now"; fi
+      printf '%s\n' "$said" "Simulated : nothing was started, locked or written"
     done
     (ALONE=1 DRY=1; line_of "$n"; product "$n"; choose "$n"; show; echo "Simulated : nothing was started, locked or written; the clone is read as it is, not brought up to date") 2>&1
   done
@@ -467,7 +470,7 @@ simulate() { # <name>...
 dispatch() {
   local mode=run k n i why names=() turns=()
   case "${1:-}" in
-    --session) [ $# -eq 2 ] || [ $# -eq 3 ] || usage; worker "${@:2}"; return ;;
+    --session) [ $# -eq 2 ] || [ $# -eq 4 ] || usage; worker "${@:2}"; return ;;
     --dry-run) mode=dry; shift ;;
     --clear) [ $# -eq 3 ] && [[ "$3" =~ ^[1-9][0-9]*$ ]] && line_of "$2" || usage; clear_command "$2" "$3"; return ;;
   esac
@@ -506,7 +509,7 @@ dispatch() {
       why=none
       # What comes back goes first: its workspace holds work. Read after the quota, so that what is due when it ends is seen
       turns=(); if room; then mapfile -t turns < <(for n in "${names[@]}"; do due "$n" | sed "s/^\([0-9]*\) .*/$n \1/"; done; printf '%s\n' "${names[@]}"); else why=full; fi
-      for k in "${!turns[@]}"; do read -r n i <<< "${turns[$k]}"; [ "$k" -eq 0 ] || room || { why=full; break; }; ! begin "$n" $i || why=started; done
+      for k in "${!turns[@]}"; do read -r n i <<< "${turns[$k]}"; [ "$k" -eq 0 ] || room || { why=full; break; }; ! begin "$n" $i || why=started; [ -z "$HALT" ] || break; done
       # A quota and a full house are looked at again at the next tick, on this computer alone; GitHub, after POLL
       [ "$why" != none ] || NEXT=$(($(now) + POLL))
     fi
