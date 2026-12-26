@@ -19,7 +19,7 @@ In `plugins/agent-delivery/`:
 
 | Path | Content |
 | --- | --- |
-| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths, and check that the maintainer has approved them (`protected-paths.sh`, with `protected-paths.jq`: see [What opens a protected path](#what-opens-a-protected-path)), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`, and `codex-level.sh`, which finds the level of each call to Codex among those of `codex-levels.json`: see [The levels of the calls to Codex](#the-levels-of-the-calls-to-codex); and `second-input.sh`, which builds what Codex reads in the second cycle of a diff: see [The second cycle of the diff review](#the-second-cycle-of-the-diff-review); an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). `security-pass.sh`, with `security-output.schema.json`, bounds the security pass, and `withheld.sh`, with `withheld.jq`, keeps a weakness out of public texts: see [Security in a delivery](#security-in-a-delivery). `run-report.sh`, with `run-report.jq`, measures how runs follow the skill: see [Measure how runs follow the skill](#measure-how-runs-follow-the-skill). `diff-focus.sh`, with the texts of `topics/`, lists the quality rules that a diff touches and picks what its reviewers look at: see [The quality rules a diff touches](#the-quality-rules-a-diff-touches). `issue-areas.sh`, with `issue-areas.jq`, reads where an issue is expected to work, and names the pairs that overlap: see [The code areas of an issue](#the-code-areas-of-an-issue). |
+| `skills/fix-issue/` | The skill `/agent-delivery:fix-issue <issue>`: plan, change, tests, verification, agreement review, commit, pull request. `SKILL.md` holds the rules of the whole run and the map of the steps; the files of `steps/`, and those beside it, are read at the step that needs them: see [What enters the context](#what-enters-the-context). Its scripts check the profile (`profile.sh`), count attempts and declare stops (`attempts.sh`, `declare-stop.sh`), keep plans (`run-plan.sh`), list protected paths, and check that the maintainer has approved them (`protected-paths.sh`, with `protected-paths.jq`: see [What opens a protected path](#what-opens-a-protected-path)), extract the checks of a design that the issue implements (`design-checks.sh`), tell whether a diff is still the verified one (`verified-diff.sh`), run the agreement review (`review.sh`, with the reviewers' output schema, `review-output.schema.json`, and `codex-level.sh`, which finds the level of each call to Codex among those of `codex-levels.json`: see [The levels of the calls to Codex](#the-levels-of-the-calls-to-codex); and `second-input.sh`, which builds what Codex reads in the second cycle of a diff: see [The second cycle of the diff review](#the-second-cycle-of-the-diff-review); an earlier P1 left open at the plan review is settled there too) and report the checks of the pull request (`pr-checks.sh`). `security-pass.sh`, with `security-output.schema.json`, bounds the security pass, and `withheld.sh`, with `withheld.jq`, keeps a weakness out of public texts: see [Security in a delivery](#security-in-a-delivery). `run-tokens.sh`, with `run-tokens.jq`, says where the tokens of a session went: see [Measure what a session spent](#measure-what-a-session-spent). `run-report.sh`, with `run-report.jq`, measures how runs follow the skill: see [Measure how runs follow the skill](#measure-how-runs-follow-the-skill). `diff-focus.sh`, with the texts of `topics/`, lists the quality rules that a diff touches and picks what its reviewers look at: see [The quality rules a diff touches](#the-quality-rules-a-diff-touches). `issue-areas.sh`, with `issue-areas.jq`, reads where an issue is expected to work, and names the pairs that overlap: see [The code areas of an issue](#the-code-areas-of-an-issue). |
 | `skills/design/` | The skill `/agent-delivery:design <issue or brief file> [local\|structural]`: Claude and Codex design one decision together, before any plan. See [Design a decision](#design-a-decision). Its script, `design.sh`, builds what each designer is given, refuses what they may not answer, computes the version they sign, the outcome of each choice and the record; its three `*.schema.json` are the forms of an answer, a proposal and a verdict. |
 | `skills/design-bp/` | The skill `/agent-delivery:design-bp <issue>`: from a feature to the business documents of a Business Process, then to its software contract. See [Design a Business Process](#design-a-business-process). `bp.sh` computes the mode, bounds the calls, reads the answers and refuses an unapproved push (`view.jq` reads the comments); `split.sh`, with `split.jq` and the three `split*.schema.json`, holds the split of a feature by two models, its record and its issues; `check.sh` checks the documents and their trace without a model; `contract.sh` holds the states and the request of the software contract, `check-contract.sh` checks it, `software-contract.md` gives its steps, and `check-common.sh` is what both checks share; `derivation-rules.md` is given to every explorer, writer and reviewer; `exploration.schema.json` is the form of an exploration; `gh-stub.sh` stands in for GitHub in the tests and in a trial. |
 | `agents/reviewer.md` | The first reviewer, the subagent `agent-delivery:reviewer`. The second is Codex, run by `review.sh codex`. |
@@ -36,7 +36,7 @@ CLI, and the identity needs `curl`, `openssl`, `flock` and the Doppler CLI.
 ## Commands on the Bash tool's PATH
 
 Claude Code puts a plugin's top-level `bin/` on the Bash tool's `PATH` while the plugin is enabled
-([Executables](https://code.claude.com/docs/en/plugins/components#executables)). This plugin has six
+([Executables](https://code.claude.com/docs/en/plugins/components#executables)). This plugin has seven
 commands there:
 
 | Command | Runs |
@@ -46,6 +46,7 @@ commands there:
 | `agent-delivery-withheld` | `skills/fix-issue/withheld.sh` |
 | `agent-delivery-areas` | `skills/fix-issue/issue-areas.sh` |
 | `agent-delivery-report` | `skills/fix-issue/run-report.sh` |
+| `agent-delivery-tokens` | `skills/fix-issue/run-tokens.sh` |
 | `agent-delivery-board` | `skills/board/board.sh` |
 
 A product's own skill calls them by name, with the script's arguments, never through a path to the
@@ -254,9 +255,12 @@ In a `fix-issue` run, the status line begins with the issue, the step, its revie
 began and the attempt out of its limit; then comes what it gives outside a run:
 
 ```
-#289 · 7 review c2 12 min · attempt 1/3 · Opus 5.6 · est. $14.5 · 63 min
-LOOP 3x fails: dotnet test · #289 · 6 verify 25 min · attempt 1/3 · est. $14.5 · 63 min
+#289 · 7 review c2 12 min · attempt 1/3 · context 210k · Opus 5.6 · est. $14.5 · 63 min
+LOOP 3x fails: dotnet test · #289 · 6 verify 25 min · attempt 1/3 · context 210k
 ```
+
+`context` is the size of the conversation at the last request, in tokens, as Claude Code gives it (`context_window.total_input_tokens`,
+[Status line](https://code.claude.com/docs/en/statusline)). It is not shown before the first request, nor just after a compaction. A line that would pass 100 columns loses the model first, then the cost, then this size.
 
 The step is observed, never declared: a hook reads the tool calls of the session once they are done
 ([PostToolBatch](https://code.claude.com/docs/en/hooks)), in the background, so that no call waits for it. The agent is told nothing, and a
@@ -291,6 +295,32 @@ background, a file that a command rewrites, and a run that changes something eac
 The run record holds the steps, each with when it began (`steps`), and the alerts, with their kind and count (`alerts`), never the text of a command. A record without
 these keys was made by a version that did not measure.
 
+## Measure what a session spent
+
+On the computer that ran it, without a model, and without writing anything:
+
+```bash
+agent-delivery-tokens [--json] [--from <epoch>] [--to <epoch>] [--top <n>] <session id | transcript.jsonl>
+```
+
+It reads the session's transcript, in Claude Code's own directory, and gives, for each step of `fix-issue` and for each subagent, the requests and their input,
+cache read, cache write and output tokens; then what entered the context, by tool, and the largest results, with how many requests carried each. It prints numbers, and names of
+tools, known programs, scripts, subagents and models: never a text of the transcript, a path or an argument. A session without `fix-issue` is one step, `session`.
+
+The run record holds the same totals under `claude_tokens`: `models`, `steps`, `subagents`, `context_first`, `context_peak` and `compactions`; `null` when the transcript could not be read,
+never zero. A request counts for the last step that its own commands show, so that a step may begin one request away from its `began_at` in `steps`. Claude Code writes the transcript
+"asynchronously" ([Hooks](https://code.claude.com/docs/en/hooks)): the last request of a run may be missing. Three things to know when reading the numbers: a cache write for an hour costs 2 times an input token, a
+cache read 0.05 times with Opus 5.5 and 5.6, an output token 5 times ([Pricing](https://platform.claude.com/docs/en/about-claude/pricing)).
+
+### What enters the context
+
+"Claude Code sends your full conversation with every request" ([Costs](https://code.claude.com/docs/en/costs#why-usage-climbs-in-a-long-session)), and after a compaction it keeps "the first 5,000 tokens" of a
+skill ([Skills](https://code.claude.com/docs/en/skills#skill-content-lifecycle)). So each `SKILL.md` of this plugin is under 12,000 bytes, the plugin's path written in full: 5,000 tokens at the 2.4 bytes per token
+measured on three sessions. The rest is read at its step, and read again after a compaction. `tooling.test.sh` holds that size, and that each file named exists.
+
+`fix-issue` also sends long outputs to a file. Claude Code's setting `bashOutputMaxChars` does it for every command, but it "sizes the inline ceiling and the read-back window together", and a
+command that fails is shown from that window "with no file path" ([Output limits](https://code.claude.com/docs/en/tools-reference#output-limits)): a low value can hide the failure of a long test run. This plugin does not ask for it.
+
 ## Measure how runs follow the skill
 
 From the product's work tree, without a model, and without writing anything on GitHub:
@@ -301,7 +331,7 @@ agent-delivery-report report [--json] <traces.json>
 ```
 
 `fetch` saves the comments `Run record:`, `Run plan:` and `Run stopped:` of the profile's two logins, and the pull requests that the records name. `report` reads that file
-alone, and the same file gives the same report. For each rule of `SKILL.md` that these traces can prove or refute, it gives its section, how many runs followed it, how many did not
+alone, and the same file gives the same report. For each rule of `fix-issue` that these traces can prove or refute, it gives its section, how many runs followed it, how many did not
 and which ones. What a record lacks is "not measured", never a failure, and a trivial change is not a run without a plan. It lists the rules that no trace shows, with what it
 would take, then gives the runs of the period: outcomes, reasons of the stops, review cycles, the median minutes, Codex tokens and estimated cost, and what each [level](#the-levels-of-the-calls-to-codex) of the calls to Codex cost and gave.
 
@@ -699,6 +729,7 @@ fixes the repository.
 | Nothing. A design of `/agent-delivery:design` is now kept under `~/.local/state/agent-delivery/designs/`, and one whose Codex call got no answer can be taken up: see [A design on hold](#a-design-on-hold) | 1.19.0 |
 | Nothing: `critical_areas` is optional, and without it the sensitive areas are read as critical. **An earlier version refuses a profile that has it**: add the key in the pull request that moves the pin to 1.20.0 or later, never before, and take it out in one that moves the pin back. The Codex CLI of each computer needs `codex exec --effort`, and an account that may use the models of [the levels](#the-levels-of-the-calls-to-codex). In the run record, each entry of `codex.calls` has four more keys | 1.20.0 |
 | Nothing. In the second cycle of the diff review, Codex reads the correction, or the whole diff when a rule asks for it: see [The second cycle of the diff review](#the-second-cycle-of-the-diff-review). In the run record, each entry of `codex.calls` has two more keys | 1.21.0 |
+| Nothing. **The text of the skills moved**: a skill of the product that applies the "Agreement review" section now reads `skills/fix-issue/agreement-review.md` of the plugin, and `agreement-exits.md` at an exit code other than `0`; "What is never published" is in `withheld.md`. `SKILL.md` keeps both headings, with the files' names. The run record has one more key, `claude_tokens`, and the status line shows the size of the context | 1.23.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`

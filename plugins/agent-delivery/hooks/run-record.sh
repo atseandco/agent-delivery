@@ -31,7 +31,9 @@
 # what could not be read is null. The targeted check of the plan (issue #25) is the step "plan-targeted", with a
 # null cycle: it is no cycle, and review_cycles leaves it out. steps {step, name, cycle, began_at} are those that run-watch.sh
 # saw, in order, and alerts {kind, count, repeats} the loops it warned of: alerts raised, and the most repetitions; both are null
-# when its state could not be read. No text of a command is in a record: it is public. Publication is idempotent on run_id; a
+# when its state could not be read. claude_tokens (issue #46) holds, from the session's transcript, the requests and the input, cache_read, cache_write
+# (of it, cache_write_1h) and output tokens of each step and of each subagent, with the size of the context and its compactions: see
+# skills/fix-issue/run-tokens.sh, whose steps are seen in the commands; null when the transcript could not be read. No text of a command is in a record: it is public. Publication is idempotent on run_id; a
 # record that could not be published stays pending and is retried at the next session start.
 #
 # The estimated cost is the run's share of the session's cumulative cost the status line
@@ -47,6 +49,7 @@ BOUNDS="${AGENT_PROFILE:-$ROOT/.claude/agent-profile.json}"
 [ "${1:-}" = statusline ] || HERE="$(dirname "$(realpath "$0")")"   # the status line is run often: it starts no program it can spare
 ATTEMPTS="${HERE:-}/../skills/fix-issue/attempts.sh"
 WITHHELD="${HERE:-}/../skills/fix-issue/withheld.sh"
+TOKENS="${HERE:-}/../skills/fix-issue/run-tokens.sh"
 
 command -v jq >/dev/null 2>&1 || { echo "run-record: jq is required" >&2; exit 1; }
 [ -d "$STATE" ] || mkdir -p "$STATE" 2>/dev/null || { echo "run-record: cannot create $STATE" >&2; exit 1; }
@@ -107,8 +110,15 @@ close_run() { # file end_epoch end_source
       "$STATE/$sess.watch.json" 2>>"$LOG")" || log "unreadable $sess.watch.json"
     [ -z "$w" ] || seen="$w"
   fi
+  # The tokens of the run, from the transcript whose path the run's first hook received
+  local spent="null" transcript
+  transcript="$(jq -r '.transcript // empty' "$f")"
+  if [[ "$transcript" != *.jsonl ]]; then log "no transcript is known for run $(jq -r .run_id "$f")"
+  elif w="$(timeout 15 bash "$TOKENS" --json --from "$start" --to "$end" "$transcript" 2>>"$LOG" \
+      | jq -ce '{models, steps, subagents, context_first, context_peak, compactions}' 2>>"$LOG")"; then spent="$w"
+  else log "the tokens of run $(jq -r .run_id "$f") were not read"; fi
   local tmp; tmp="$(mktemp)"
-  jq --argjson seen "$seen" --argjson end "$end" --arg endiso "$(iso "$end")" --arg src "$src" --argjson share "$share" \
+  jq --argjson spent "$spent" --argjson seen "$seen" --argjson end "$end" --arg endiso "$(iso "$end")" --arg src "$src" --argjson share "$share" \
      --arg status "$status" --argjson calls "$calls" --argjson docker "$docker" --argjson reviews "$reviews" '
     .status = "closed" | .ended_epoch = $end | .ended_at = $endiso | .end_source = $src
     | .duration_seconds = ($end - .started_epoch)
@@ -117,7 +127,7 @@ close_run() { # file end_epoch end_source
     | .review_cycles = ([ $calls[] | select(.step != null and .cycle != null) ] | group_by(.step)
                         | map({ key: .[0].step, value: (map(.cycle) | max) }) | from_entries)
     | .claude_reviews = $reviews
-    | .docker = $docker | . + $seen
+    | .docker = $docker | . + $seen | .claude_tokens = $spent | del(.transcript)
     | .claude_cost = { estimated_usd: $share, status: $status, baseline: .cost_baseline,
                        note: "client-side estimate at list price from the status line; not a billed amount" }' \
      "$f" > "$tmp" && mv "$tmp" "$f"
@@ -175,7 +185,7 @@ publish() {
       | {schema, run_id, repository, issue, workspace, session_id, started_at, ended_at, end_source,
          duration_seconds, outcome, pull_request, stop_reason, attempts_before, attempt_limit,
          review_cycles, codex, claude_reviews, docker, claude_cost}
-        + (if has("steps") then {steps, alerts} else {} end)' "$f" > "$tmp.json"
+        + (if has("steps") then {steps, alerts} else {} end) + (if has("claude_tokens") then {claude_tokens} else {} end)' "$f" > "$tmp.json"
     if [ "$existing" -eq 0 ]; then
       body="$(jq -r '"Run record: \(.outcome)\(if .pull_request then " #\(.pull_request)" elif .stop_reason then " (\(.stop_reason))" else "" end) on #\(.issue), \(.duration_seconds / 60 | floor) min, run \(.run_id)"' "$tmp.json")"
       { printf '%s\n\n```json\n' "$body"; jq . "$tmp.json"; printf '```\n'; } > "$tmp"
@@ -195,11 +205,12 @@ publish() {
 }
 
 # The status line's two outputs, a line each: the cost snapshot, then what is shown, in 100 columns at most. When it is too long, the
-# model goes first, then the cost and the time of the session, then what the loop repeats.
+# model goes first, then the cost and the time of the session, then the size of the context, then what the loop repeats.
 LINE='
   now as $t
   | (.model.display_name // "Claude") as $model
   | "est. $\((.cost.total_cost_usd // 0) * 100 | round / 100) · \((.cost.total_duration_ms // 0) / 60000 | floor) min" as $spent
+  | (.context_window.total_input_tokens? // 0 | if type == "number" and . > 0 then "context \([. / 1000 | round, 1] | max)k" else null end) as $context
   | ((try ($w | fromjson) catch null) as $r
      | try ($r.steps[-1] | [
          "#\($r.issue | numbers) · \(.step | numbers) \(.name | strings)\(if .reason then " (\(.reason))" else "" end)\(if .cycle then " c\(.cycle)" else "" end) \([$t - .began, 0] | max / 60 | floor) min",
@@ -209,8 +220,8 @@ LINE='
   | (if $alert == null then null else "\($alert): \($loop.what)" end) as $full
   | def line: map(select(. != null)) | join(" · ");
     ({cost_usd: (.cost.total_cost_usd // null), duration_ms: (.cost.total_duration_ms // null), measured_epoch: ($t | floor)} | tojson),
-    (if $run == null then [$model, $spent] | line
-     else first((([$full, $run, $model, $spent], [$full, $run, $spent], [$full, $run], [$alert, $run]) | line | select(length <= 100)),
+    (if $run == null then [$model, $context, $spent] | line
+     else first((([$full, $run, $context, $model, $spent], [$full, $run, $context, $spent], [$full, $run, $context], [$full, $run], [$alert, $run]) | line | select(length <= 100)),
                 ([$alert, $run] | line | .[0:100])) end)'
 
 MODE="${1:-}"
@@ -256,12 +267,12 @@ case "$MODE" in
     id="$session-$t"
     jq -n --arg id "$id" --argjson issue "$issue" --arg ws "$(basename "$ROOT")" --arg sess "$session" \
           --argjson t "$t" --arg tiso "$(iso "$t")" --arg before "$before" --arg limit "$limit" \
-          --argjson cstart "$cstart" --arg base "$base" '
+          --argjson cstart "$cstart" --arg base "$base" --arg transcript "$(jq -r '.transcript_path // empty' <<<"$input")" '
       {schema: "run-record/1", run_id: $id, issue: $issue, workspace: $ws, session_id: $sess,
        status: "open", started_epoch: $t, started_at: $tiso,
        attempts_before: (if $before == "" then null else ($before | tonumber) end),
        attempt_limit: (if $limit == "" then null else ($limit | tonumber) end),
-       cost_start_usd: $cstart, cost_baseline: $base}' > "$STATE/run-$id.json"
+       cost_start_usd: $cstart, cost_baseline: $base, transcript: $transcript}' > "$STATE/run-$id.json"
     # What run-watch.sh observes from here on: the event that brought us here is step 1
     jq -c '{run_id, issue, attempt: (if .attempts_before == null then null else .attempts_before + 1 end), limit: .attempt_limit,
             now: 1, steps: [{step: 1, name: "read", cycle: null, began: .started_epoch}],

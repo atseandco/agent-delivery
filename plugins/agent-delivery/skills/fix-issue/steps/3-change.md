@@ -1,0 +1,52 @@
+Read at step 3, and serves steps 3 to 6, of the skill `fix-issue`. In the commands, put the issue's number for `<issue>`,
+and for `${CLAUDE_PLUGIN_ROOT}` the plugin's full path, as SKILL.md shows it: a command holds no variable.
+
+## 3. Create the branch
+
+Start from an up-to-date `main` with a clean working tree. Create the branch before
+changing any file, named as the root `CLAUDE.md` prescribes.
+
+## 4. Change only what the issue lists
+
+Check the decisions index (`${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh get decisions_index`)
+for decisions that bear on the change. Never settle an open decision as a side effect: if the change appears to
+require one, stop and say so.
+
+The lines `- Code areas (forecast): ...` and `- Shared resources (forecast): ...` of an issue's Scope say where its work was expected, so that
+issues that run side by side can be told apart. This forecast is neither a permission nor a limit: it opens no protected path, which still
+needs the maintainer's approval, and a run that needs a file outside it goes on, as the rest of the Scope allows, and names it in the
+pull request. An issue without them is worked on as before.
+
+## 5. Cover the change with tests
+
+For a change in behaviour, write the test first and show it failing against the
+current code; a test that passes before the change tests something else. For a change
+with no behaviour to test (documentation, configuration), name the check that stands
+in for a test.
+
+While writing the tests and the change, run only the test projects they touch, when the
+application's `CLAUDE.md` gives a command for one project: such a run passes the full
+suites waiting for the machine's Docker lock. Step 6 runs the full commands.
+
+A container the run starts by itself mounts only a directory of its scratch directory (SKILL.md), never one
+that a test or a build command deletes: the mount outlives the deleted folder, and the second reviewer's sandbox
+cannot start over it.
+
+## 6. Verify, and show the output
+
+Find the verification rules the change triggers, from the paths it changes:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh verify main
+```
+
+Each line is one rule that the paths of `git diff --name-only main` trigger. A rule with `instructions` names a file: read it and run the build
+and test commands it gives; if the file does not exist, stop and say so. A rule with
+`commands` lists the commands to run, in order, from the repository root. A path that no
+rule covers is verified by the checks named in the issue's Proof.
+
+Send the whole output of each command to a file of the scratch directory, and show its exit code, its counts and each failure
+(SKILL.md, What enters the conversation); do not assert that it passed. If anything fails, fix it and run
+again before going further. Join these files into one: step 7 sends all of it to the reviewers. Once it passes, record what it verified:
+`bash ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/verified-diff.sh record <output>` (it marks every new,
+non-ignored file intent-to-add, as step 7 does).

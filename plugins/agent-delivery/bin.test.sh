@@ -59,6 +59,8 @@ check agent-delivery-areas issue-areas.sh \
   'issue-areas: usage: issue-areas.sh check <breakdown | issues.json>... | conflicts [--json] <breakdown | issues.json>...'
 check agent-delivery-report run-report.sh \
   'run-report: usage: run-report.sh fetch --since <YYYY-MM-DD> [--until <YYYY-MM-DD>] --out <file> | report [--json] <file>'
+check agent-delivery-tokens run-tokens.sh \
+  'run-tokens: usage: run-tokens.sh [--json] [--from <epoch>] [--to <epoch>] [--top <n>] <session id | transcript.jsonl>'
 # The board needs no argument: here it finds a work tree without a profile.
 check agent-delivery-board board.sh "profile: no profile at $(cd "$W/product" && git rev-parse --show-toplevel)/.claude/agent-profile.json" board 3
 

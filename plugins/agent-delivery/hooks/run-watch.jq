@@ -101,6 +101,7 @@ def raise($kind; $n; $what):
 def calm($kind): if .live.kind? == $kind then .live = null else . end;
 
 def REFUSED: "(Run guard: |Run bound reached: |run-guards: |run-bounds: )";
+def denied: test("^PreToolUse:[^\\n]{0,300}?" + REFUSED);
 def refused($out):
   ($out | capture("(?<r>" + REFUSED + "[\\s\\S]*)").r | gsub("`[^`]*`"; "") | gsub("[0-9a-f]{7,40}|[0-9]+"; "N")) as $why
   | ($why | mark) as $k | .refused[$k] += 1
@@ -117,7 +118,7 @@ def moved($path; $sha):
 # ---- one call -------------------------------------------------------------------------------------------------------
 def call($c; $when; $sha; $dirty; $root):
   ($c.tool_response | text) as $out
-  | if $out | test("^PreToolUse:[^\\n]{0,300}?" + REFUSED) then refused($out)
+  | if $out | denied then refused($out)
     else
       ($c.tool_name == "Bash") as $bash | ($c.tool_name | IN("Edit", "Write", "NotebookEdit")) as $edits
       | ($c.tool_input.command? // "") as $cmd | (if $bash then $cmd | segments else [] end) as $segs
