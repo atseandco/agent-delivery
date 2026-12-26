@@ -23,11 +23,13 @@ def path_problem:
   elif test("[?{}\\\\]|^!") then "`\(.)` is not a glob of the profile: it knows only **, **/, /** and *"
   else empty end;
 
-# A body -> {stated: true when it has at least one of the lines, areas: [{path, new}], resources: [name], problems: [text]}
+# A body -> {stated: true when it has at least one of the lines, areas: [{path, new}], resources: [name], problems: [text],
+#            wrong: {areas, resources}: whether the problems are those of that line}
 def parsed:
   (. // "" | stated) as $all
-  | reduce ("areas", "resources") as $k ({stated: ($all | length > 0), areas: [], resources: [], problems: []};
-      [$all[] | select(.key == $k)] as $mine
+  | reduce ("areas", "resources") as $k ({stated: ($all | length > 0), areas: [], resources: [], problems: [], wrong: {}};
+      (.problems | length) as $before
+      | [$all[] | select(.key == $k)] as $mine
       | if ($mine | length) == 0 then .problems += ["no line \"\(begin($k))...\" in ## Scope"]
         elif ($mine | length) > 1 then .problems += ["the line \"\(begin($k))...\" is there twice"]
         elif $mine[0].section != "Scope" then .problems += ["the line \"\(begin($k))...\" is outside ## Scope"]
@@ -42,7 +44,8 @@ def parsed:
             else .resources = ($v | split(", ") | unique)
               | if (.resources | index("none")) != null then .problems += ["\"none\" stands beside a resource"] else . end
             end
-        end);
+        end
+      | .wrong[$k] = ((.problems | length) > $before));
 
 # ---- patterns, as profile.sh reads them: is there a path that both match? The path of a
 # directory is also all that is below it: $dirs holds those paths.

@@ -130,11 +130,12 @@ with the item's command as its first prompt. It needs a terminal: nothing is sta
 
 - A workspace is free when it is on `main`, clean, without a commit of its own, when no session is open in it, no launch holds it, and none of its
   branches has an open pull request. Why each other one is not is said.
-- An item is refused, or passed over for the next one when none was chosen, when it is blocked, at its attempts, or closed by an open pull request; when
+- An item is refused, or passed over for the next one when none was chosen, when it is blocked, at its attempts, or closed by an open pull request, by its text or by a link made by hand; when
   it is taken, by another launch or by a run open in a workspace of this computer; when its forecast names a protected path that is not approved; or
   beyond the [limits of the profile](../../../README.md#start-the-next-piece-of-work).
 - The lock of an issue is a file under `~/.local/state/agent-delivery/locks/` (`$XDG_STATE_HOME` if set), written before the session opens and removed when it
   ends. One left by a session that died is said before the question, with its workspace: only the `yes` takes its place.
+- After the `yes`, the workspace, the item and the limits are read again, on GitHub too: what changed while the question waited stops the launch.
 
 It does not see a session on another computer, nor one opened by hand in which no run has started. The first prompt is Claude Code's own: `claude "query"`, "Start interactive session with
 initial prompt" ([CLI reference](https://code.claude.com/docs/en/cli-reference)). A skill given that way starts at once, and its hooks run: seen with

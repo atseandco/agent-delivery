@@ -11,8 +11,9 @@
 #      whose every path is protected needs one of them open; one that holds others too is said, and left to the check of the plan, as is an issue without
 #      a forecast;
 #    - beyond the profile's `launch_limits`: as many issues under way as `in_progress` says, or an issue under way that names a same resource of `exclusive`.
-#      Under way: taken, as above, or closed by an open pull request.
-# 3. The question. Then, under one guard for the product (flock): the locks and the limits are read again, and the issue's lock is written.
+#      Under way: taken, as above, or closed by an open pull request, by its text or by a link made by hand.
+# 3. The question. Then, under one guard for the product (flock): the workspace, the item and the limits are read again, on GitHub
+#    too, and the issue's lock is written. The workspace is checked and updated under it as well, so that main never moves beneath a session.
 # 4. The session, with the item's command as its first prompt; the lock is removed when it ends.
 #
 # A lock is a file, <state>/agent-delivery/locks/<owner>--<name>/<issue>.json, <state> being $XDG_STATE_HOME or ~/.local/state: the process of this
@@ -62,15 +63,32 @@ read_locks() {
   for n in "${!RUNS[@]}"; do [ -n "${TAKEN[$n]:-}" ] || TAKEN[$n]="${RUNS[$n]}"; done
 }
 
+# One launch at a time, for the product: what is read under the guard holds until it is left
+guard() { mkdir -p "$LOCKS" && exec 9> "$LOCKS/.guard" && flock -w 120 9; }
+unguard() { exec 9>&-; }
+
 release() { # the lock of this very process, and no other
   [ -n "$MINE" ] || return 0
   [ "$(jq -r '"\(.pid) \(.started)"' "$MINE" 2> /dev/null)" != "$$ $(started_of $$)" ] || rm -f "$MINE"
 }
 
 # ---- the workspace -----------------------------------------------------------------------------------------------------
+# read_session <clone>: OPEN[clone], why it is not free, and RUNS[issue] of the runs that are open there
+read_session() {
+  local f n
+  OPEN[$1]=""
+  if ! open_sessions "$1"; then OPEN[$1]="whether a session is open cannot be told: $ERR"; return; fi
+  [ -n "$SESSIONS" ] || return 0
+  OPEN[$1]="a Claude Code session is open in it (process $SESSIONS)"
+  for f in "$1"/.claude/logs/runs/run-*.json; do
+    n="$(jq -r 'select(.status == "open") | .issue | numbers' "$f" 2> /dev/null)"
+    [ -z "$n" ] || RUNS[$n]="a run is open in $(shown "$1")"
+  done
+}
+
 # free <clone>: fails, with ERR, when it is not. The first clone whose identity is right gives the repository, its default branch and its pull requests
 free() {
-  local at changes branch n
+  local n
   DIR="$1"
   [ "$(git -C "$1" rev-parse --show-toplevel 2> /dev/null)" = "$(cd "$1" && pwd -P)" ] || { ERR="it is not a git clone"; return 1; }
   [ "${OPEN[$1]}" = "" ] || { ERR="${OPEN[$1]}"; return 1; }
@@ -80,8 +98,17 @@ free() {
     DEFAULT="$(as gh api --method GET "repos/$n" --jq .default_branch)" && [ -n "$DEFAULT" ] && pages "repos/$n/pulls?state=open&per_page=100" > "$TMP/pulls" \
       || { ERR="GitHub cannot be read with its identity"; return 1; }
     REPO="$n" LOCKS="${XDG_STATE_HOME:-$HOME/.local/state}/agent-delivery/locks/${n/\//--}"
-    read_locks
   fi
+  # From here to the update, no other launch may take it: main would move beneath its session
+  guard || { ERR="the locks in $LOCKS cannot be taken"; return 1; }
+  read_locks; read_session "$1"
+  if [ -n "${OPEN[$1]}" ]; then ERR="${OPEN[$1]}"; elif ready_to_use "$1"; then unguard; return 0; fi
+  unguard; return 1
+}
+
+# ready_to_use <clone>: the rest of free, under the guard
+ready_to_use() {
+  local at changes branch n
   [ -z "${HELD[$1]:-}" ] || { ERR="the launch of #${HELD[$1]} holds it"; return 1; }
   waits() { jq -r --arg b "$1" --arg r "$REPO" 'first(.[] | select(.head.ref == $b and (.head.repo.full_name // "" | ascii_downcase) == ($r | ascii_downcase)) | "#\(.number)") // empty' "$TMP/pulls"; }
   at="$(git -C "$1" symbolic-ref -q --short HEAD)" || { ERR="it is on no branch, not on $DEFAULT"; return 1; }
@@ -102,10 +129,22 @@ issue_file() { # <n>: the issue, read once
   [ ! -s "$TMP/issue.$1" ] || return 0
   as gh api --method GET "repos/$REPO/issues/$1" > "$TMP/issue.new" && mv "$TMP/issue.new" "$TMP/issue.$1"
 }
-forecast() { issue_file "$1" && jq -L "$FIX" 'include "issue-areas"; .body | parsed' "$TMP/issue.$1"; }   # {areas, resources, problems}
+forecast() { issue_file "$1" && jq -L "$FIX" 'include "issue-areas"; .body | parsed' "$TMP/issue.$1"; }   # {areas, resources, wrong}
+
+# The open pull requests that close an issue, those linked by hand included, which no word of their text shows to the board
+LINKS='query($owner: String!, $repo: String!, $endCursor: String) { repository(owner: $owner, name: $repo) { pullRequests(states: OPEN, first: 100, after: $endCursor) {
+  pageInfo { hasNextPage endCursor } nodes { number closingIssuesReferences(first: 100) { pageInfo { hasNextPage } nodes { number repository { nameWithOwner } } } } } } }'
+read_links() { # LINKED[issue], the pull request
+  local n by
+  as gh api graphql --paginate --slurp -f owner="${REPO%%/*}" -f repo="${REPO#*/}" -f query="$LINKS" > "$TMP/links" \
+    && jq -r --arg r "$REPO" 'if (.[-1].data.repository.pullRequests.pageInfo.hasNextPage) or any(.[].data.repository.pullRequests.nodes[]; .closingIssuesReferences.pageInfo.hasNextPage) then error("not whole") else
+      .[].data.repository.pullRequests.nodes[] | .number as $by | .closingIssuesReferences.nodes[] | select((.repository.nameWithOwner | ascii_downcase) == ($r | ascii_downcase)) | "\(.number) \($by)" end' "$TMP/links" > "$TMP/linked" 2> /dev/null \
+    || { ERR="the issues that the open pull requests close cannot be read"; return 1; }
+  LINKED=(); while read -r n by; do LINKED[$n]="$by"; done < "$TMP/linked"
+}
 
 under_way() { # the issues under way, one a line; <n> is left out
-  { printf '%s\n' ${TAKEN[@]+"${!TAKEN[@]}"}; jq -r '.closing | keys[]' "$TMP/board"; } | grep -vx "$1" | grep . | sort -nu
+  { printf '%s\n' ${TAKEN[@]+"${!TAKEN[@]}"} ${LINKED[@]+"${!LINKED[@]}"}; jq -r '.closing | keys[]' "$TMP/board"; } | grep -vx "$1" | grep . | sort -nu
 }
 
 # within_limits <n>: fails, with ERR, beyond the profile's launch_limits
@@ -122,7 +161,7 @@ within_limits() {
   [ "$mine" != "[]" ] || return 0
   for m in $others; do
     r="$(forecast "$m")" || { ERR="#$m is under way, and the resources that it takes cannot be read"; return 1; }
-    r="$(jq -r --argjson mine "$mine" 'if .problems != [] then "?" else [.resources[] | select(IN($mine[]))] | join(", ") end' <<< "$r")"
+    r="$(jq -r --argjson mine "$mine" 'if .wrong.resources then "?" else [.resources[] | select(IN($mine[]))] | join(", ") end' <<< "$r")"
     if [ "$r" = "?" ]; then note "#$m is under way and does not say its resources: whether it takes $(jq -r 'join(", ")' <<< "$mine") is not known"
     elif [ -n "$r" ]; then ERR="$r is taken by #$m (launch_limits.exclusive of the profile)"; return 1; fi
   done
@@ -135,7 +174,7 @@ approved() { (cd "$DIR" && "${AS[@]}" env AGENT_PROFILE="$PROFILE" CLAUDE_PROJEC
 paths_open() {
   local said area re total rc
   said="$(forecast "$1")" || { ERR="#$1 cannot be read"; return 1; }
-  if jq -e '.problems != []' <<< "$said" > /dev/null; then note "the issue does not say its code areas as issue-areas.sh reads them: its protected paths are checked at its plan"; return 0; fi
+  if jq -e '.wrong.areas' <<< "$said" > /dev/null; then note "the issue does not say its code areas as issue-areas.sh reads them: its protected paths are checked at its plan"; return 0; fi
   git -C "$DIR" -c core.quotePath=false ls-files > "$TMP/tracked"; : > "$TMP/files"
   while IFS= read -r area; do
     [ -n "$area" ] || continue
@@ -145,8 +184,8 @@ paths_open() {
       area="$area/**"
     fi
     re="$(in_clone bash "$FIX/profile.sh" regex "$area")"
-    # What it holds, and a new file of it
-    { grep -E -- "$re" "$TMP/tracked" || true; sed 's#\*\*/##g; s#\*\*#x#g; s#\*#x#g' <<< "$area"; } | sort -u > "$TMP/holds"
+    # What it holds, and a new file of it, at its first level and below: a pattern may protect one and not the other
+    { grep -E -- "$re" "$TMP/tracked" || true; sed 's#\*\*/##g; s#\*\*#x#g; s#\*#x#g' <<< "$area"; sed 's#\*\*#x/x#g; s#\*#x#g' <<< "$area"; } | sort -u > "$TMP/holds"
     in_clone bash "$FIX/protected-paths.sh" - < "$TMP/holds" > "$TMP/protected" || { ERR="the protected paths cannot be told"; return 1; }
     [ -s "$TMP/protected" ] || continue
     total="$(grep -c . "$TMP/holds")"
@@ -174,6 +213,7 @@ note() { NOTES+=("$1"); }
 can_start() { # <row>: fails, with ERR, when the item is not to be started. Sets N, COMMAND_OF and NOTES
   N="$(jq -r .number <<< "$1")" COMMAND_OF="$(jq -r .next <<< "$1")"; NOTES=(); rm -f "$TMP/comments"
   [ -z "${TAKEN[$N]:-}" ] || { ERR="#$N is taken: ${TAKEN[$N]}"; return 1; }
+  [ -z "${LINKED[$N]:-}" ] || { ERR="#$N is taken: the open pull request #${LINKED[$N]} closes it"; return 1; }
   [ "$(jq -r .group <<< "$1")" = ready ] || { ERR="#$N cannot start: $(jq -r '.why + "; next: " + .next' <<< "$1")"; return 1; }
   [[ "$COMMAND_OF" =~ ^/[a-z][a-z:-]*\ [A-Za-z0-9-]+$ ]] || { ERR="#$N has no command to start with: $COMMAND_OF"; return 1; }
   within_limits "$N" || { ERR="#$N cannot start: $ERR"; return 1; }
@@ -182,7 +222,7 @@ can_start() { # <row>: fails, with ERR, when the item is not to be started. Sets
 
 # ---- the command -------------------------------------------------------------------------------------------------------
 next() {
-  local name="" chosen="" d f n row rc answer found="" clones=() rows=()
+  local name="" chosen="" d f n row rc answer found="" tip again clones=() rows=()
   while [ $# -gt 0 ]; do case "$1" in
     --issue) [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || usage; chosen="$2"; shift 2 ;;
     -*) usage ;;
@@ -196,23 +236,13 @@ next() {
   mapfile -t clones < <(clones_of "$I")
   [ "${#clones[@]}" -gt 0 ] || die 1 "no workspace of $name on this computer: ${DIRS[$I]}"
 
-  declare -gA TAKEN=() DEAD=() HELD=() RUNS=() OPEN=()
+  declare -gA LINKED=() TAKEN=() DEAD=() HELD=() RUNS=() OPEN=()
   REPO="" DEFAULT="" LOCKS="" MINE="" FULL=0 NOTES=()
   TMP="$(mktemp -d)" || die 1 "no temporary directory"
   trap 'release; rm -rf "$TMP"' EXIT
 
   # The sessions of every workspace, and the runs that are open where there is one
-  for d in "${clones[@]}"; do
-    OPEN[$d]=""
-    if ! open_sessions "$d"; then OPEN[$d]="whether a session is open cannot be told: $ERR"
-    elif [ -n "$SESSIONS" ]; then
-      OPEN[$d]="a Claude Code session is open in it (process $SESSIONS)"
-      for f in "$d"/.claude/logs/runs/run-*.json; do
-        n="$(jq -r 'select(.status == "open") | .issue | numbers' "$f" 2> /dev/null)"
-        [ -z "$n" ] || RUNS[$n]="a run is open in $(shown "$d")"
-      done
-    fi
-  done
+  for d in "${clones[@]}"; do read_session "$d"; done
 
   for d in "${clones[@]}"; do
     if free "$d"; then found="$d"; break; fi
@@ -225,8 +255,9 @@ next() {
   if [ -n "$chosen" ]; then as bash "$BOARD" item --json "$chosen" > "$TMP/board" || rc=$?
   else as bash "$BOARD" --json > "$TMP/board" || rc=$?; fi
   [ "$rc" -eq 0 ] || die 1 "nothing started${chosen:+: #$chosen cannot start}"
+  read_links || die 1 "$ERR"
   mapfile -t rows < <(jq -c --arg n "$chosen" '.rows[] | select($n != "" or .group == "ready")' "$TMP/board")
-  row=""
+  row="" tip="$(git -C "$DIR" rev-parse HEAD)"
   for f in ${rows[@]+"${rows[@]}"}; do
     if can_start "$f"; then row="$f"; break; fi
     [ -z "$chosen" ] || die 1 "$ERR"
@@ -243,20 +274,26 @@ next() {
   read -r -p "Start it? (yes/no) " answer || answer=""
   case "$answer" in y|yes|Y|Yes|YES) ;; *) die 1 "nothing started" ;; esac
 
-  # The person may have taken their time: what another launch could change is read again, and the lock written, by one launch at a time
-  local was="${DEAD[$N]:-}"
-  mkdir -p "$LOCKS" && exec 9> "$LOCKS/.guard" && flock -w 30 9 || die 1 "the locks in $LOCKS cannot be taken"
-  read_locks
+  # The person may have taken their time: all that was said is read again, on GitHub too, and the lock written, by one launch at a time
+  local was="${DEAD[$N]:-}" command="$COMMAND_OF"
+  echo "Checking again..."
+  guard || die 1 "the locks in $LOCKS cannot be taken"
+  RUNS=(); for d in "${clones[@]}"; do read_session "$d"; done
+  read_locks; rm -f "$TMP"/issue.*
   [ -z "${TAKEN[$N]:-}" ] || die 1 "#$N is taken: ${TAKEN[$N]}"
   [ "${DEAD[$N]:-}" = "$was" ] || die 1 "the lock of #$N has changed: run this command again"
   [ -z "${HELD[$DIR]:-}" ] || die 1 "$(shown "$DIR") is no longer free: the launch of #${HELD[$DIR]} holds it. Run this command again"
-  within_limits "$N" || die 1 "#$N cannot start: $ERR"
-  open_sessions "$DIR" && [ -z "$SESSIONS" ] && [ -z "$(git -C "$DIR" status --porcelain)" ] && [ "$(git -C "$DIR" symbolic-ref -q --short HEAD)" = "$DEFAULT" ] \
-    || die 1 "$(shown "$DIR") is no longer free: run this command again"
+  [ -z "${OPEN[$DIR]}" ] && [ -z "$(git -C "$DIR" status --porcelain)" ] && [ "$(git -C "$DIR" symbolic-ref -q --short HEAD)" = "$DEFAULT" ] && [ "$(git -C "$DIR" rev-parse HEAD)" = "$tip" ] \
+    || die 1 "$(shown "$DIR") is no longer free, or no longer as shown: run this command again"
+  as bash "$BOARD" item --json "$N" > "$TMP/board" || die 1 "nothing started: #$N can no longer start"
+  read_links || die 1 "$ERR"
+  again="$(jq -c '.rows[0]' "$TMP/board")"
+  can_start "$again" || die 1 "$ERR"
+  [ "$COMMAND_OF" = "$command" ] || die 1 "the next command of #$N is now $COMMAND_OF: run this command again"
   jq -n --arg r "$REPO" --argjson i "$N" --arg w "$DIR" --argjson p "$$" --arg s "$(started_of $$)" --arg b "$(cat /proc/sys/kernel/random/boot_id)" --arg at "$(date -u +%FT%TZ)" \
     '{repository: $r, issue: $i, workspace: $w, pid: $p, started: $s, boot: $b, at: $at}' > "$LOCKS/.$N.new" && mv -f "$LOCKS/.$N.new" "$LOCKS/$N.json" || die 1 "the lock of #$N cannot be written"
   MINE="$LOCKS/$N.json"
-  exec 9>&-
+  unguard
 
   # A signal that reaches this command alone must not free the lock of a session that goes on: with a handler, bash waits for the session first
   trap : HUP INT TERM

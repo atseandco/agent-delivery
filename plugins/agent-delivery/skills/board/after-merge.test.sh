@@ -140,19 +140,21 @@ two_merges() {
   runs '[{"id": 1, "workflow_id": 1, "run_number": 478, "name": "CI", "event": "push", "head_sha": "'"$M"'", "created_at": "2026-01-01T10:02:05Z", "updated_at": "2026-01-01T10:08:22Z"},
     {"id": 177, "workflow_id": 2, "run_number": 177, "name": "Deliver", "event": "workflow_run", "head_sha": "'"$M"'", "created_at": "2026-01-01T10:08:24Z", "updated_at": "2026-01-01T10:13:49Z"},
     {"id": 178, "workflow_id": 2, "run_number": 178, "name": "Deliver", "event": "workflow_run", "head_sha": "'"$M"'", "created_at": "2026-01-01T10:09:21Z", "updated_at": "2026-01-01T10:12:37Z", "conclusion": "failure"}]'
-  window '[{"id": 9, "name": "CI", "event": "push", "head_sha": "eeeeeee111", "status": "completed", "created_at": "2026-01-01T10:01:02Z", "updated_at": "2026-01-01T10:09:20Z"}]'
+  window '[{"id": 9, "workflow_id": 1, "name": "CI", "event": "push", "head_sha": "eeeeeee111", "status": "completed", "created_at": "2026-01-01T10:01:02Z", "updated_at": "2026-01-01T10:09:20Z"}]'
 }
 window() { jq -n --argjson r "$1" '{workflow_runs: $r}' > "$W/api/window.json"; }
 two_merges; out="$(am --post 8)"; expect "the delivery of an earlier commit is not a run of this merge" "1 exit 0" "$(posted) $(tail1 "$out")"
 holds "its own delivery is" "[Deliver](https://x.invalid/r177): success" "$(said)"
-holds "the run left aside is named, with the commit it was started for" "[Deliver](https://x.invalid/r178), started by a run of \`eeeeeee\`" "$(said)"
+holds "the run left aside is named, with the commit it was started for" "[Deliver](https://x.invalid/r178): failure, started by a run of \`eeeeeee\`" "$(said)"
 two_merges; jq '.workflow_runs = []' "$W/api/window.json" > "$W/x" && cp "$W/x" "$W/api/window.json"; blocked "no run of another commit ended then: it counts" "failed: Deliver (failure)"
 two_merges; rm "$W/api/window.json"; blocked "the runs of the other commits cannot be read: it counts" "failed: Deliver (failure)"
 two_merges; edit repos/o/r/actions/runs '.workflow_runs[0].updated_at = "2026-01-01T10:09:15Z"'; blocked "a run of this commit ended then too: it counts" "failed: Deliver (failure)"
 two_merges; edit repos/o/r/actions/runs '.workflow_runs[0].run_attempt = 2'; blocked "a run of this commit was run again, its first end is lost: it counts" "failed: Deliver (failure)"
+two_merges; edit repos/o/r/actions/runs 'del(.workflow_runs[1])'; blocked "this commit has no other delivery: it may be its own, started late" "failed: Deliver (failure)"
+two_merges; jq '.workflow_runs[0].workflow_id = 7' "$W/api/window.json" > "$W/x" && cp "$W/x" "$W/api/window.json"; blocked "a run of a workflow that is not known to start deliveries ended then" "failed: Deliver (failure)"
 two_merges; edit repos/o/r/actions/runs '.workflow_runs[2].event = "push"'; blocked "a run that no workflow started counts" "failed: Deliver (failure)"
 two_merges; echo '[{"id": 71, "created_at": "2026-01-01T10:09:55Z"}, {"id": 72, "created_at": "2026-01-01T10:10:47Z"}]' > "$W/api/repos_o_r_deployments.staging.json"
-echo '[{"id": 2, "state": "failure", "log_url": "https://x.invalid/o/r/actions/runs/178/job/5"}, {"id": 1, "state": "in_progress", "log_url": "https://x.invalid/o/r/actions/runs/178/job/5"}]' | put repos/o/r/deployments/72/statuses
+echo '[{"id": 2, "state": "failure", "log_url": "https://x.invalid/o/r/actions/runs/178"}, {"id": 1, "state": "in_progress", "log_url": ""}]' | put repos/o/r/deployments/72/statuses
 out="$(am --post 8)"; expect "nor is its deployment one of this merge" "1 exit 0" "$(posted) $(tail1 "$out")"; holds "the deployment of its own delivery is" "staging: success" "$(said)"
 
 # 4. The merge itself

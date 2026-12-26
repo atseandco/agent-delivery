@@ -6,7 +6,7 @@
 #   bash plugins/agent-delivery/identity/claude-agent-next.test.sh   # from the repository root
 set -u
 # Each section has a world of its own and runs beside the others: this file starts itself once for each
-SECTIONS=9
+SECTIONS=10
 if [ $# -eq 0 ]; then
   all="$(mktemp -d)"; trap 'rm -rf "${all:?}"' EXIT
   for ((k = 1; k <= SECTIONS; k++)); do bash "$0" "$k" > "$all/$k" 2>&1 & done; wait
@@ -33,10 +33,11 @@ printf '#!/usr/bin/env bash\n[ ! -e "$W/token-fails" ] || exit 1\necho ghs_fake\
 cat > "$W/bin/gh" <<'G'
 #!/usr/bin/env bash
 echo "$*" >> "$W/gh.log"
-[ "$1" = api ] || exit 1; shift
+[ "$1" = api ] || exit 1; shift; ARGS="$*"
 slurp=0; q=""; path=""
 while [ $# -gt 0 ]; do case "$1" in --method) [ "$2" = GET ] || exit 1; shift 2 ;; --paginate) shift ;; --slurp) slurp=1; shift ;; --jq) q="$2"; shift 2 ;; -F|-f) shift 2 ;; -*) exit 1 ;; *) path="$1"; shift ;; esac; done
 f="$W/api/$(sed -E 's/\?.*//; s#/#_#g' <<< "$path").json"
+[[ "$path$ARGS" != graphql*closingIssuesReferences* ]] || f="$W/api/linked.json"
 [ -f "$f" ] || { echo "gh: HTTP 404: $path" >&2; exit 1; }
 if [ "$slurp" = 1 ]; then jq '[.]' "$f"; elif [ -n "$q" ]; then jq -r "$q" "$f"; else cat "$f"; fi
 G
@@ -45,12 +46,12 @@ cat > "$W/bin/claude" <<'C'
 #!/usr/bin/env bash
 if [ "$*" = "agents --json" ]; then cat "$W/agents.json"; exit; fi
 printf '%s|%s\n' "$PWD" "$*" >> "$W/claude.runs"; ls "$HOME/.local/state/agent-delivery/locks/o--r" > "$W/locks.seen" 2>&1
-[ ! -f "$W/nap" ] || sleep "$(cat "$W/nap")"
+for _ in $(seq 600); do [ -e "$W/hold" ] || break; sleep 0.1; done   # at most a minute
 exit "$(cat "$W/claude.exit" 2> /dev/null || echo 0)"
 C
 cat > "$W/bin/doppler" <<'D'
 #!/usr/bin/env bash
-echo "$*" >> "$W/doppler.calls"; while [ "$1" != -- ]; do shift; done; shift; exec "$@"
+echo "${*//$'\n'/ }" >> "$W/doppler.calls"; while [ "$1" != -- ]; do shift; done; shift; exec "$@"
 D
 chmod +x "$W/bin"/* "$SID"/*.sh "$SID/bin/gh"; export PATH="$W/bin:$PATH"
 git init -q -b main "$ST"; git -C "$ST" add -A; git -C "$ST" commit -qm stable
@@ -65,6 +66,7 @@ issue() { # <n> <title> <scope lines> [<jq edit>]
 issues() { jq -s . | tee "$W/api/repos_o_r_issues.json" | jq -c '.[]' | while IFS= read -r i; do n="$(jq .number <<< "$i")"; put "repos/o/r/issues/$n" <<< "$i"
   for k in timeline comments; do [ -f "$W/api/repos_o_r_issues_${n}_$k.json" ] || echo '[]' | put "repos/o/r/issues/$n/$k"; done; done; }
 pull() { jq -n --arg b "$1" --arg r "$2" '[{number: 80, title: "x", body: $b, draft: false, labels: [], state: "open", html_url: "p80", base: {ref: "main"}, head: {sha: "s80", ref: $r, repo: {full_name: "o/r"}}}]' | put repos/o/r/pulls; }
+linked() { jq -n '{data: {repository: {pullRequests: {pageInfo: {hasNextPage: false, endCursor: null}, nodes: ($ARGS.positional | map({number: 81, closingIssuesReferences: {pageInfo: {hasNextPage: false}, nodes: [{number: tonumber, repository: {nameWithOwner: "o/r"}}]}}))}}}}' --args "$@" > "$W/api/linked.json"; }
 AREA='- Code areas (forecast): `src/a.ts`
 - Shared resources (forecast): '
 clone() { git clone -q "$W/origin.git" "$P/$1"; git -C "$P/$1" config credential.https://github.com.helper "!bash $SID/github-app-token.sh git-credential"; }
@@ -75,16 +77,17 @@ profile() { # <jq edit>: the profile that main holds; the clones are behind
     shared_resources: [{name: "staging", what: "the one staging"}, {name: "port", what: "a port"}], board: {headings: ["Goal"]}}' | jq "$1" > "$W/src/.claude/agent-profile.json"
   git -C "$W/src" add -A; git -C "$W/src" commit -q --allow-empty -m profile; git -C "$W/src" push -q "$W/origin.git" main; }
 fresh() { # two workspaces, two issues that can start: 4, then 5
-  rm -rf "${W:?}/api" "$W/src" "$W/origin.git" "${P:?}" "$HOME/.local" "$W/nap" "$W/claude.exit" "$W/token-fails" "$W/doppler.calls" "$W/claude.runs"; mkdir -p "$W/api" "$P"; : > "$W/claude.runs"; echo '[]' > "$W/agents.json"
+  rm -rf "${W:?}/api" "$W/src" "$W/origin.git" "${P:?}" "$HOME/.local" "$W/hold" "$W/claude.exit" "$W/token-fails" "$W/doppler.calls" "$W/claude.runs"; mkdir -p "$W/api" "$P"; : > "$W/claude.runs"; echo '[]' > "$W/agents.json"
   git init -q -b main "$W/src"; mkdir -p "$W/src/.claude" "$W/src/src/db" "$W/src/infra"; echo .claude/logs/ > "$W/src/.gitignore"; touch "$W/src/src/a.ts" "$W/src/src/db/1.sql" "$W/src/infra/m.tf"
   git -C "$W/src" add -A; git -C "$W/src" commit -qm one; git clone -q --bare "$W/src" "$W/origin.git"; profile .; clone shop-dv1; clone shop-dv2; mkdir "$P/shop-dvx"
   profile "${1:-.}"
-  echo '{"default_branch": "main"}' | put repos/o/r; echo '{"sha": "abcdef1234"}' | put repos/o/r/commits/main; echo '{"workflow_runs": []}' | put repos/o/r/actions/runs; echo '[]' | put repos/o/r/pulls
+  echo '{"default_branch": "main"}' | put repos/o/r; echo '{"sha": "abcdef1234"}' | put repos/o/r/commits/main; echo '{"workflow_runs": []}' | put repos/o/r/actions/runs; echo '[]' | put repos/o/r/pulls; linked
   echo '{"check_runs": []}' | put repos/o/r/commits/s80/check-runs; echo '{"check_suites": []}' | put repos/o/r/commits/s80/check-suites
   { issue 4 "First" "$AREA"none; issue 5 "Second" "$AREA"none; } | issues; }
 nx() { # <answer> <arguments>...: the exit code; what is said is in $W/out
   local rc=0 a="$1" o="${OUT:-$W/out}"; shift
-  printf '%s\n' "$a" | (cd "$W" && script -qec "bash '$LAUNCHER' next $*" /dev/null) > "$o.raw" 2>&1 || rc=$?
+  : > "$o.raw"
+  { if [ -n "${MEANWHILE:-}" ]; then for _ in $(seq 300); do ! grep -q "Start it" "$o.raw" || break; sleep 0.1; done; eval "$MEANWHILE" > /dev/null 2>&1; fi; printf '%s\n' "$a"; } | (cd "$W" && script -qec "bash '$LAUNCHER' next $*" /dev/null) > "$o.raw" 2>&1 || rc=$?
   tr -d '\r' < "$o.raw" > "$o"; echo "$rc"; }
 ran() { sed "s#^$P/##" "$W/claude.runs" | paste -sd ' ' -; }
 lock() { # <issue> <workspace> <pid>: a lock as the command writes it, of that process
@@ -154,6 +157,11 @@ paths '`infra/m.tf`'; approve $'Approved\n- `infra/m.tf`'; expect "a protected f
 paths '`src/db/**`'; no "a protected directory of which nothing is approved" 4 "src/db/**"
 paths '`src/db/`'; approve $'Approved\n- `src/db/2-<name>.sql`'; expect "a protected directory of which a new file is approved" "0 shop-dv1|/agent-delivery:fix-issue 4" "$(nx yes shop --issue 4) $(ran)"
 paths '`src/**`'; expect "an area that holds a protected file among others starts" "0 shop-dv1|/agent-delivery:fix-issue 4" "$(nx yes shop --issue 4) $(ran)"; holds "and it is said" "src/** holds protected paths too"
+paths '`infra/m.tf`'; jq '.body |= sub("\n- Shared resources[^\n]*"; "")' "$W/api/repos_o_r_issues_4.json" > "$W/x" && cp "$W/x" "$W/api/repos_o_r_issues_4.json"
+no "a protected file, though the line of the resources is missing" 4 "not open: infra/m.tf"
+fresh '.protected_paths[0].patterns = ["infra/*"]'; { issue 4 First '- Code areas (forecast): `infra/**`
+- Shared resources (forecast): none'; } | issues; approve ""
+expect "a directory of which only the first level is protected starts" "0 shop-dv1|/agent-delivery:fix-issue 4" "$(nx yes shop) $(ran)"; holds "and it is said" "infra/** holds protected paths too"
 fresh; { issue 4 First "no forecast"; } | issues; expect "an issue without a forecast starts" "0 shop-dv1|/agent-delivery:fix-issue 4" "$(nx yes shop) $(ran)"; holds "and it is said" "does not say its code areas"
 }
 
@@ -165,6 +173,10 @@ fresh '.launch_limits = {in_progress: 2}'; lock 9 shop-dv2 $SL; expect "below th
 shared() { fresh '.launch_limits = {exclusive: ["staging"]}'; { issue 4 First "$AREA$1"; issue 5 Second "$AREA"none; issue 9 Other "$AREA$2"; } | issues; lock 9 shop-dv2 $SL; }
 shared staging "port, staging"; no "an exclusive resource that is taken" 4 "staging is taken by #9" 9.json
 expect "an exclusive resource: the next item is started" "0 shop-dv1|/agent-delivery:fix-issue 5" "$(nx yes shop) $(ran)"
+shared staging staging; jq '.body |= sub("- Code areas[^\n]*\n"; "")' "$W/api/repos_o_r_issues_9.json" > "$W/x" && cp "$W/x" "$W/api/repos_o_r_issues_9.json"
+no "an exclusive resource, though the line of the areas is missing" 4 "staging is taken by #9" 9.json
+fresh '.launch_limits = {in_progress: 1}'; linked 9; expect "a pull request linked by hand counts as work in progress" "1 " "$(nx yes shop) $(ran)"; holds "a pull request linked by hand: said" "1 of 1 under way: #9"
+fresh; linked 4; no "a pull request linked by hand closes it" 4 "#4 is taken: the open pull request #81 closes it"
 shared port port; expect "a shared resource that is not exclusive" "0 shop-dv1|/agent-delivery:fix-issue 4" "$(nx yes shop) $(ran)"
 }
 
@@ -180,17 +192,30 @@ fresh; mkdir -p "$LOCKS"; echo "{" > "$LOCKS/4.json"; no "a lock that cannot be 
 
 # 6b. A signal that reaches the launcher alone
 section_9() {
-fresh; echo 4 > "$W/nap"; (nx yes shop > "$W/rc") & A=$!
+fresh; touch "$W/hold"; (nx yes shop > "$W/rc") & A=$!
 for _ in $(seq 100); do [ ! -s "$W/claude.runs" ] || break; sleep 0.1; done
 kill -TERM "$(jq .pid "$LOCKS/4.json")"; sleep 1
 expect "a signal to the launcher: the lock stays while the session goes on" 4.json "$(ls "$LOCKS")"
-wait $A; expect "a signal to the launcher: the lock is freed when the session ends" "" "$(ls "$LOCKS")"
+rm "$W/hold"; wait $A; expect "a signal to the launcher: the lock is freed when the session ends" "" "$(ls "$LOCKS")"
+}
+
+# 6c. What changes while the question waits
+section_10() {
+meanwhile() { expect "$1: nothing starts" "1 " "$(MEANWHILE="$2" nx yes shop --issue 4) $(ran)"; holds "$1: said" "$3"; expect "$1: no lock" "" "$(ls "$LOCKS")"; }
+fresh; meanwhile "a pull request closes the issue" 'pull "Closes #4" feat/x' "#80"
+fresh; meanwhile "the issue is blocked" '{ issue 4 First "$AREA"none ".issue_dependencies_summary = {blocked_by: 1}"; } | issues; echo "[{\"number\": 3, \"state\": \"open\", \"repository_url\": \"https://x.invalid/repos/o/r\"}]" | put repos/o/r/issues/4/dependencies/blocked_by' "waits for #3"
+fresh '.launch_limits = {in_progress: 1}'; meanwhile "another issue reaches the limit" 'pull "Closes #9" feat/x' "1 of 1 under way: #9"
+fresh; meanwhile "a commit on main" 'git -C "$P/shop-dv1" commit -q --allow-empty -m own' "shop-dv1 is no longer free"
+fresh; mkdir -p "$LOCKS"; (exec 8> "$LOCKS/.guard"; flock 8; touch "$W/guarded"; while [ -e "$W/guarded" ]; do sleep 0.1; done) & for _ in $(seq 50); do [ ! -e "$W/guarded" ] || break; sleep 0.1; done
+old="$(git -C "$P/shop-dv1" rev-parse HEAD)"; (nx yes shop --issue 5 > "$W/rc") & A=$!; sleep 3; lock 4 shop-dv1 $SL; rm "$W/guarded"; wait $A
+expect "a workspace that another launch takes meanwhile is not brought up to date beneath it" "$old 0 shop-dv2|/agent-delivery:fix-issue 5" "$(git -C "$P/shop-dv1" rev-parse HEAD) $(cat "$W/rc") $(ran)"
 }
 
 # 7. Two launches at the same moment, each answered at once
 section_7() {
-fresh; echo 3 > "$W/nap"; issue 4 First "$AREA"none | issues
-(OUT="$W/a" nx yes shop > "$W/a.rc") & A=$!; (OUT="$W/b" nx yes shop > "$W/b.rc") & B=$!; wait $A $B
+fresh; touch "$W/hold"; issue 4 First "$AREA"none | issues
+(OUT="$W/a" nx yes shop > "$W/a.rc") & A=$!; (OUT="$W/b" nx yes shop > "$W/b.rc") & B=$!
+for _ in $(seq 500); do [ ! -s "$W/a.rc" ] && [ ! -s "$W/b.rc" ] || break; sleep 0.1; done; rm "$W/hold"; wait $A $B   # the session lasts until the other launch has ended
 expect "two launches: one starts" "0 1" "$(sort "$W/a.rc" "$W/b.rc" | paste -sd ' ' -)"; expect "two launches: one session" 1 "$(grep -c . "$W/claude.runs")"
 cat "$W/a" "$W/b" > "$W/out"; holds "two launches: the other one says it" "#4 is taken"
 }

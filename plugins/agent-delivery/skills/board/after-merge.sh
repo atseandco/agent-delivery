@@ -9,7 +9,8 @@
 #
 # The merge: the pull request is merged into the default branch, which holds its commit; otherwise it stops there (4).
 # The runs: those that GitHub lists under that commit, but for one that another workflow started (`workflow_run`) for another commit: GitHub gives
-#   such a run the last commit of the default branch, whatever started it, and its record does not name it. runs.jq tells it by the times.
+#   such a run the last commit of the default branch, whatever started it, and its record does not name it. runs.jq tells it by the times
+#   and by the run of the same workflow that this commit got; the proof names it, with its result.
 # The proof: the runs of that commit, the last one of each workflow; the last deployment of that commit to each environment of the
 #   profile's `deployments`; and each line of the issue's "Done when" with the evidence that the pull request gives for it, or "not shown
 #   by this command" (after-merge.jq). It is not posted while a run or a deployment has failed, is not finished or cannot be read, as with
@@ -117,7 +118,7 @@ fi
 q -n --slurpfile r "$tmp/runs.json" --slurpfile o "$tmp/others" --arg s "$sha" 'include "runs"; $r[0] | if . == null then {runs: null, aside: []}
   else [.[].workflow_runs[]] | told_apart([($o[0] // [])[].workflow_runs[] | select(.head_sha != $s)]) | {runs: [{workflow_runs: .own}], aside} end' > "$tmp/told" || die 2 "the runs of ${sha:0:7} cannot be read"
 jq .runs "$tmp/told" > "$tmp/runs.json"; jq .aside "$tmp/told" > "$tmp/aside.json"
-jq -r '.[] | "runs: \(.name) \(.html_url) is left aside: a run of \(.for[:7]) started it, not one of this merge"' "$tmp/aside.json"
+jq -r '.[] | "runs: \(.name) \(.html_url) is left aside (\(.conclusion // .status)): a run of \(.for[:7]) started it, not one of this merge"' "$tmp/aside.json"
 : > "$tmp/deployments.nd"
 deployed() { # <environment>: each deployment of the commit there with its last state, the oldest first. "inactive" says that a later one took its place
   local id states
@@ -127,7 +128,7 @@ deployed() { # <environment>: each deployment of the commit there with its last 
     [ -n "$id" ] || continue
     states="$(pages "repos/$repo/deployments/$id/statuses?per_page=100")" || return 1
     # One that a run left aside has made is not of this merge either: its statuses name the run
-    ! jq -e --slurpfile a "$tmp/aside.json" '[.[].log_url | strings] | any(.[]; . as $u | any($a[0][].id; . as $i | $u | contains("/actions/runs/\($i)/")))' <<< "$states" > /dev/null || continue
+    ! jq -e --slurpfile a "$tmp/aside.json" '[.[].log_url | strings] | any(.[]; . as $u | any($a[0][].id; . as $i | $u | test("/actions/runs/\($i)(?:[/?#]|$)")))' <<< "$states" > /dev/null || continue
     jq -c 'sort_by(.id) | map(.state) | (map(select(. != "inactive")) | last) // last // "no status" | {state: .}' <<< "$states" >> "$tmp/states"
   done < <(jq -r 'sort_by(.created_at, .id)[].id' "$tmp/list")
   jq -s . "$tmp/states"

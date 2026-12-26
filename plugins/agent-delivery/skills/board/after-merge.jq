@@ -49,7 +49,7 @@ def verdict:
   . as $in | (if .runs then .runs | latest_runs | sort_by(.name) else null end) as $runs
   | ([ .merged_at, ($runs // [])[].updated_at ] | map(strings | fromdateiso8601) | max) as $last
   | {runs: (if $runs == null then null else [ $runs[] | "[\(.name)](\(.html_url)): \(.conclusion // .status)" ] end),
-     aside: [ .aside[] | "[\(.name)](\(.html_url)), started by a run of `\(.for[:7])`" ],
+     aside: [ .aside[] | "[\(.name)](\(.html_url)): \(.conclusion // .status), started by a run of `\(.for[:7])`" ],
      deployments: [ .deployments[] | .environment as $e | .list | if . == null then "\($e): not read" elif . == [] then "\($e): none of this commit"
        else "\($e): \(.[-1].state)" + (if length > 1 then " (the last of \(length))" else "" end) end ],
      stops: ([ (if $runs == null then "the workflow runs could not be read" else empty end),
