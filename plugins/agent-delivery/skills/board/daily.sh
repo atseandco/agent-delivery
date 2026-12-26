@@ -11,6 +11,9 @@
 # then whether the maintainer may merge on the sheet, or reads the diff, and why. daily.jq holds the conditions, which are those of
 # ADR-ORG-020: what cannot be read counts against the sheet. The words of the sheet come from the pull request: they are not a judgement.
 #
+# Between the two, what the dispatcher of this computer set aside (../../identity/dispatch.sh): the open issues that it started, or could not start, and that
+# need the maintainer. It is known on the computer where the dispatcher runs, and nowhere else.
+#
 # Pull requests whose checks are running, or that wait for a revision, are on the board alone.
 #
 # Exit: 0 done; 2 usage, or a board that cannot be read; 3 no profile or an invalid one.
@@ -52,12 +55,24 @@ sheet() { # <number>; the pull request is in $tmp/pull.<number>
     'include "daily"; {pull: $p[0], replaced: $e, policy: (if $o == "" then null else $o end), issues: [$b[0].closing | to_entries[] | select(.value | index($p[0].number)) | .key], moved: $m, files: $f, classes: $c, area: (if $a == "" then null else $a end), required: $r, checks: ($k | split("\n") | map(select(. != ""))), traces: $t[0]} | sheet'
 }
 
+. "$here/../../identity/sessions.sh"   # records_of
+
+aside() { # of the issues that the board lists as such: one that a pull request closes is no longer there
+  records_of "$repo" | jq -rs --slurpfile b "$tmp/board" '
+    def said: gsub("[\\x00-\\x1f\\x7f]+"; " ");
+    ([$b[0].rows[] | select(.kind == "issue")] | INDEX(.number)) as $rows
+    | [group_by(.issue)[] | last | select(.cleared == null) | $rows[.issue | tostring] as $r | select($r != null and (.state != "held" or $r.group == "ready"))
+        | "  #\(.issue)  \($r.title | said): \(.why | said)\n      \(if .state == "held" then "seen" else "in \(.workspace | sub("^.*/"; "")), started" end) on \(.at)"]
+    | if . == [] then empty else "\nSet aside by the dispatcher (\(length)): it does not start them again by itself", .[], "  Once settled: claude-agent dispatch --clear <name> <issue>, or claude-agent next <name> --issue <issue>" end'
+}
+
 first=1
 for d in "$@"; do
   [ "$first" -eq 1 ] || echo; first=0
   BOARD_COMMAND=daily "$here/board.sh" --json "$d" > "$tmp/board" || exit $?
   "$here/board.sh" show "$tmp/board"
   top="$(git -C "$d" rev-parse --show-toplevel)"; BOUNDS="$top/.claude/agent-profile.json"; REPO="$top"; repo="$(jq -r .repository "$tmp/board")"
+  aside
   mapfile -t numbers < <(jq -r '.rows[] | select(.kind == "pull" and (.group | IN("yours", "unknown"))) | .number' "$tmp/board")
   [ "${#numbers[@]}" -gt 0 ] || { printf '\nNo pull request waits for you.\n'; continue; }
   # The classes and the areas are those of the default branch: the clone may be behind, or on another one

@@ -9,6 +9,8 @@
 #   claude-agent.sh <name> <n> [options]    a numbered workspace of the table
 #   claude-agent.sh [options]               the workspace the current directory is in
 #   claude-agent.sh next <name> [--issue <n>]   the next piece of work, in a free workspace of <name>, after a yes: next.sh
+#   claude-agent.sh dispatch [--dry-run] <name>... | --stop | --clear <name> <issue>   the work goes on without anyone watching, in an isolated
+#                                           environment only: dispatch.sh
 #   claude-agent.sh board|daily|after-merge [<name> [<n>]] [arguments]   that script of skills/board, run in the workspace with its
 #                                           identity (atseandco/agent-delivery#48): this computer keeps no login of the maintainer
 #
@@ -38,6 +40,9 @@ die() { local code="$1"; shift; echo "claude-agent: $*" >&2; exit "$code"; }
 
 SELF="$(realpath "$0")"
 ID_DIR="${SELF%/*}"
+dispatcher() { . "$ID_DIR/next.sh" && . "$ID_DIR/dispatch.sh" || die 1 "missing: $ID_DIR/next.sh or $ID_DIR/dispatch.sh"; }
+# To stop needs nothing else, not even the table
+if [ "$*" = "dispatch --stop" ]; then dispatcher; stop_command; exit; fi
 # The table, read into NAMES, DIRS, IDS, PROJECTS and CONFIGS, and `matches`
 . "$ID_DIR/workspaces.sh" || die 1 "missing: $ID_DIR/workspaces.sh"
 
@@ -48,6 +53,7 @@ usage() {
     echo "  claude-agent <name> <n> [options]   a numbered workspace of the table"
     echo "  claude-agent [options]              the workspace the current directory is in"
     echo "  claude-agent next <name> [--issue <n>]   the next piece of work, in a free workspace of <name>"
+    echo "  claude-agent dispatch [--dry-run] <name>... | --stop | --clear <name> <issue>   without anyone watching"
     echo "  claude-agent board|daily|after-merge [<name> [<n>]] [arguments]   with the identity of the workspace"
     echo "Workspaces in $TABLE:"
     for i in "${!NAMES[@]}"; do echo "  ${NAMES[$i]}  ${DIRS[$i]}"; done
@@ -98,6 +104,7 @@ identity() {
 COMMAND=""
 case "${1:-}" in
   next) shift; . "$ID_DIR/next.sh" || die 1 "missing: $ID_DIR/next.sh"; next "$@"; exit ;;
+  dispatch) shift; dispatcher; dispatch "$@"; exit ;;
   board|daily|after-merge) COMMAND="$1"; shift ;;
 esac
 
