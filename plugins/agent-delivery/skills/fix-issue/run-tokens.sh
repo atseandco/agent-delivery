@@ -37,8 +37,8 @@ else
 fi
 [ -n "$f" ] && [ -r "$f" ] || { echo "run-tokens: no transcript of this session on this computer" >&2; exit 1; }
 
-W="$(mktemp -d)" || exit 1; trap 'rm -rf "$W"' EXIT
-# What is needed of each line, one object a line: the texts stay behind, but for the commands and the beginning of an answer, which say the step
+# What is needed of each line, one object a line: the texts stay behind, but for the commands and the beginning of an answer, which say the step.
+# These may hold anything: they go from one jq to the next through a pipe, never to a file. The last line says that all was read
 CUT='
   def words: if type == "string" then . elif type == "array" then map(if type == "string" then . else .text? // "" end) | join("") else "" end;
   def when: .timestamp | capture("^(?<d>[^.Z]+)(\\.(?<f>[0-9]+))?") | (.d + "Z" | fromdate) + ("0." + (.f // "0") | tonumber);
@@ -54,22 +54,23 @@ CUT='
          texts: [ $c[] | select(.type == "text") | {bytes: (.text | utf8bytelength), skill: (.text | startswith("Base directory for this skill"))} ]}
     elif .type == "system" and .subtype == "compact_boundary" then {kind: "compaction", at: when}
     else empty end'
-cut_lines() { jq -cR "$CUT" "$1" 2> /dev/null; }
-cut_lines "$f" > "$W/main" || { echo "run-tokens: this transcript cannot be read: its format is not the one known" >&2; exit 1; }
-: > "$W/subagents"
-if [ -d "${f%.jsonl}/subagents" ]; then
+cut_lines() { jq -cR "$CUT" "$1" 2> /dev/null && echo '{"kind":"end"}'; }
+subagents() {
+  local s agent
+  [ -d "${f%.jsonl}/subagents" ] || return 0
   while IFS= read -r -d '' s; do
     agent="$(jq -r '.skillName // empty' "${s%.jsonl}.forked-skill.json" 2> /dev/null)"
     [ -n "$agent" ] || agent="$(jq -r '.agentType // empty' "${s%.jsonl}.meta.json" 2> /dev/null)"
     [[ "$agent" =~ ^[A-Za-z0-9:_-]{1,80}$ ]] || agent=other
-    cut_lines "$s" | jq -sc --arg a "$agent" '{agent: $a, lines: map(select(.kind == "assistant") | del(.calls[].input))}' >> "$W/subagents" \
-      || { echo "run-tokens: a subagent's transcript cannot be read" >&2; exit 1; }
+    cut_lines "$s" | jq -sc --arg a "$agent" '{agent: $a, whole: any(.[]; .kind == "end"), lines: map(select(.kind == "assistant") | del(.calls[].input))}'
   done < <(find "${f%.jsonl}/subagents" -name 'agent-*.jsonl' -type f -print0 | sort -z)
-fi
+}
 
-jq -n -c -L "$HERE" -L "$HERE/../../hooks" --slurpfile main "$W/main" --slurpfile subs "$W/subagents" --arg session "$(basename "$f" .jsonl)" \
+out="$(jq -n -c -L "$HERE" -L "$HERE/../../hooks" --slurpfile main <(cut_lines "$f") --slurpfile subs <(subagents) --arg session "$(basename "$f" .jsonl)" \
   --argjson from "$from" --argjson to "$to" --argjson top "$top" 'include "run-tokens";
-  {session: $session, main: $main, subagents: $subs, from: $from, to: $to, top: $top, unreadable: ([ $main[] | select(.kind == "unreadable") ] | length)} | report' > "$W/out" 2> /dev/null \
+  if any($main[]; .kind == "end") and all($subs[]; .whole) then
+    {session: $session, main: $main, subagents: $subs, from: $from, to: $to, top: $top, unreadable: ([ $main[] | select(.kind == "unreadable") ] | length)} | report
+  else error("not whole") end' 2> /dev/null)" \
   || { echo "run-tokens: this transcript cannot be read: its format is not the one known" >&2; exit 1; }
-[ "$(cat "$W/out")" != null ] || { echo "run-tokens: no request to count" >&2; exit 1; }
-if $json; then cat "$W/out"; else jq -r -L "$HERE" -L "$HERE/../../hooks" 'include "run-tokens"; page' "$W/out"; fi
+[ "$out" != null ] || { echo "run-tokens: no request to count" >&2; exit 1; }
+if $json; then printf '%s\n' "$out"; else jq -r -L "$HERE" -L "$HERE/../../hooks" 'include "run-tokens"; page' <<< "$out"; fi

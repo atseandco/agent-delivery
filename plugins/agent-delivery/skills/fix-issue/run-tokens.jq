@@ -3,13 +3,18 @@
 include "run-watch";
 
 # ---- names ----------------------------------------------------------------------------------------------------------
-# A program is named only when it is known, or is a script; its first word, only when it has subcommands. Nothing else of a command is
+# A program is named only when it is known, or is a script; its first word, only when it is a subcommand known here, those of the plugin's scripts included. A
+# word that is not is an argument, whatever it looks like, and nothing says it
 def KNOWN: ["awk", "cat", "cd", "cp", "curl", "docker", "dotnet", "echo", "find", "gh", "git", "grep", "head", "jq", "ls", "make", "mkdir", "node", "npm", "npx", "openssl", "pnpm", "python3", "rg", "rm", "sed",
   "sleep", "tail", "terraform", "wc", "xargs"];
 def SUBCOMMANDS: ["docker", "dotnet", "gh", "git", "pnpm"];
+def WORDS: ["accept", "add", "any", "api", "approved", "ask", "brief", "build", "calls", "check", "checkout", "cherry-pick", "codex", "commit", "commits", "compare", "compose", "decide",
+  "decisions", "diff", "dlx", "exec", "facts", "fetch", "files", "format", "get", "guard", "ids", "idsfile", "install", "issue", "issues", "latest", "list", "log", "ls-files", "mark", "merge", "merge-base",
+  "mode", "next", "noids", "obligations", "patterns", "pending", "post", "pr", "prepare", "publish", "pull", "push", "ran", "rebase", "record", "repeat", "repo", "report", "reset", "restore", "resume",
+  "review", "rev-parse", "run", "scan", "search", "second", "settle", "show", "split", "stash", "status", "switch", "targeted", "test", "validate", "verify", "version", "visibility", "worktree"];
 def command_name:
   ([ .[] | select(test(READS) | not) ] + [ .[] | select(test("^(cd|echo|printf|set|export|true|for|case)\\b") | not) ] + . | first // "") | [ splits("\\s+") ]
-  | (.[0] // "" | split("/") | last // "") as $p | (.[1] // "" | select(test("^[a-z][a-z-]{0,20}$")) // "") as $w
+  | (.[0] // "" | split("/") | last // "") as $p | (.[1] // "" | if IN(WORDS[]) then . else "" end) as $w
   | if $p | test("^[A-Za-z0-9][A-Za-z0-9_-]{0,40}(\\.test)?\\.sh$") then $p + (if $w == "" then "" else " " + $w end)
     elif $p | IN(KNOWN[]) then $p + (if ($p | IN(SUBCOMMANDS[])) and $w != "" then " " + $w else "" end)
     else "other" end;
@@ -35,7 +40,7 @@ def walk($answers):
     if $e.kind == "run" then begin(at(1; "read"; null); $e.at)
     else
       reduce $e.calls[] as $c (.; ($answers[$c.id].head // "") as $out
-        | if $out | denied then .
+        | if .now == 0 or ($out | denied) then .      # no step before /fix-issue
           else .now as $now
             | (if $c.name == "Bash" then $c.input.command // "" | segments else [] end) as $segs
             | (if $c.name == "Bash" then [ $segs | shown($now; $out) ] elif $c.name == "Skill" and ($c.input.skill // "" | test("(^|:)code-review$")) then [at(7; "review"; null)] else [] end) as $seen
@@ -58,8 +63,8 @@ def report:
   | if $mine == [] then null else
     ([ $in.main[] | select(.kind == "compaction") | .at ]) as $cuts
   | def place($t): ([ $placed[] | select(.at <= $t) ] | last // $placed[0]).place;
-    # How many later requests carried what entered at $t: until the next compaction
-    def carried($t): ([ $cuts[] | select(. > $t) ] | min // infinite) as $end | [ $placed[] | select(.at > $t and .at <= $end) ] | length;
+    # How many later requests of the window carried what entered at $t: until the next compaction
+    def carried($t): ([ $cuts[] | select(. > $t) ] | min // infinite) as $end | [ $mine[] | select(.at > $t and .at <= $end) ] | length;
     def context: .usage | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0);
     ([ $in.main[] | select(.kind == "user" and inside) | . as $l
        | (.results[] | {tool: (if $calls[.id] then $calls[.id] | tool_name else "other" end), bytes}),

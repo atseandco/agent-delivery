@@ -42,7 +42,7 @@ runfile() { ls "$L"/run-*.json 2>/dev/null | grep -v published | head -1; }
 out="$(rr statusline <<<'{"session_id":"s1","model":{"display_name":"Opus"},"cost":{"total_cost_usd":0.5,"total_duration_ms":120000}}')"; expect "statusline" 0 $?
 ok "statusline: snapshot written" '[ "$(jq -r .cost_usd "$L/s1.cost.json")" = 0.5 ]'
 ok "statusline: prints a line" '[ "$out" = "Opus · est. \$0.5 · 2 min" ]'
-# The size of the context (issue #46), as Claude Code gives it; without a request yet, or just after a compaction, it gives none, and nothing is shown
+# The size of the context (issue #46), as Claude Code gives it; without a request yet, it gives none, and nothing is shown
 line() { rr statusline <<<"{\"session_id\":\"s0\",\"model\":{\"display_name\":\"Opus\"},\"cost\":{\"total_cost_usd\":0.5,\"total_duration_ms\":120000}$1}"; }
 ok "statusline: the size of the context" '[ "$(line ",\"context_window\":{\"total_input_tokens\":123456}")" = "Opus · context 123k · est. \$0.5 · 2 min" ]'
 ok "statusline: a small context is not shown as 0k" '[ "$(line ",\"context_window\":{\"total_input_tokens\":400}")" = "Opus · context 1k · est. \$0.5 · 2 min" ]'

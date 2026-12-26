@@ -260,7 +260,7 @@ LOOP 3x fails: dotnet test · #289 · 6 verify 25 min · attempt 1/3 · context 
 ```
 
 `context` is the size of the conversation at the last request, in tokens, as Claude Code gives it (`context_window.total_input_tokens`,
-[Status line](https://code.claude.com/docs/en/statusline)). It is not shown before the first request, nor just after a compaction. A line that would pass 100 columns loses the model first, then the cost, then this size.
+[Status line](https://code.claude.com/docs/en/statusline)). It is not shown before the first request. A line that would pass 100 columns loses the model first, then the cost, then this size.
 
 The step is observed, never declared: a hook reads the tool calls of the session once they are done
 ([PostToolBatch](https://code.claude.com/docs/en/hooks)), in the background, so that no call waits for it. The agent is told nothing, and a
@@ -305,7 +305,7 @@ agent-delivery-tokens [--json] [--from <epoch>] [--to <epoch>] [--top <n>] <sess
 
 It reads the session's transcript, in Claude Code's own directory, and gives, for each step of `fix-issue` and for each subagent, the requests and their input,
 cache read, cache write and output tokens; then what entered the context, by tool, and the largest results, with how many requests carried each. It prints numbers, and names of
-tools, known programs, scripts, subagents and models: never a text of the transcript, a path or an argument. A session without `fix-issue` is one step, `session`.
+tools, known programs, scripts, subagents and models: never a text of the transcript, a path or an argument, and it writes no file. A session without `fix-issue` is one step, `session`.
 
 The run record holds the same totals under `claude_tokens`: `models`, `steps`, `subagents`, `context_first`, `context_peak` and `compactions`; `null` when the transcript could not be read,
 never zero. A request counts for the last step that its own commands show, so that a step may begin one request away from its `began_at` in `steps`. Claude Code writes the transcript

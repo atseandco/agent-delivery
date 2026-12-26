@@ -75,9 +75,26 @@ is "a session's identifier: found among the projects" '12' "$(CLAUDE_CONFIG_DIR=
 # A run recorded by an earlier Claude Code, or a session without subagents
 cp "$F" "$P/s2.jsonl"; is "no subagents: an empty list" '[]' "$(bash "$T" --json "$P/s2.jsonl" | jq -c .subagents)"
 echo 'SECRET not json' >> "$P/s2.jsonl"; is "a line that is not JSON is left out and counted" '[1,12]' "$(bash "$T" --json "$P/s2.jsonl" 2>/dev/null | jq -c '[.unreadable_lines, ([.steps[].requests] | add)]')"
+# What the review of issue #46 found
+F="$P/s3.jsonl"; : > "$F"
+req n1 1 10 0 0 1 Bash "$(bash_in 'git switch -c feat/x')"; res n1-1 ""; req n2 1 11 0 0 1 Bash "$(bash_in 'git push origin feat/x')"; res n2-1 ""
+is "a session without fix-issue: one step, whatever its commands" '[[0,"session",2]]' "$(bash "$T" --json "$F" | jq -c '[.steps[] | [.step, .name, .requests]]')"
+F="$P/s4.jsonl"; : > "$F"
+req p1 1 10 0 0 1 Bash "$(bash_in 'tools/publish.sh private-customer')" Bash "$(bash_in 'git private-alias')" Bash "$(bash_in 'pnpm private-script')" Bash "$(bash_in '/p/review.sh check /s/x')"
+for i in 1 2 3 4; do res "p1-$i" "x"; done; WITHIN="$((1767225600 + n))"; req p2 1 11 0 0 1; WINDOW="$((1767225600 + n))"; req p3 1 12 0 0 1; req p4 1 13 0 0 1
+is "an argument is never taken for a subcommand: only the known ones are printed" '["Bash git","Bash pnpm","Bash publish.sh","Bash review.sh check"]' "$(bash "$T" --json "$F" | jq -c '[.tools[].tool] | sort')"
+is "a window: what carried a result is counted in it alone" '1 3' "$(bash "$T" --json --to "$WINDOW" "$F" | jq '.largest[0].carried') $(bash "$T" --json "$F" | jq '.largest[0].carried')"
+mkdir "$W/tmp"; F="$P/s1.jsonl"; cat > "$W/spy.sh" <<'SPY'
+cd "$1" && while [ ! -e stop ]; do grep -rlq SECRET . 2>/dev/null && : > ../leaked; done
+SPY
+bash "$W/spy.sh" "$W/tmp" & SPY=$!; TMPDIR="$W/tmp" bash "$T" "$F" > /dev/null; : > "$W/tmp/stop"; wait "$SPY"
+ok "no text of the transcript in a temporary file, not even for a moment" '[ ! -e "$W/leaked" ] && ! grep -qE "mktemp|> *\"\$W" "$T"'
+echo '{"type": "assistant", "message": {"id": 1, "usage": {}}, "timestamp": 5}' > "$P/s5.jsonl"
+
 bad() { local out rc; out="$(CLAUDE_CONFIG_DIR="$W" bash "$T" "${@:3}" 2>&1)"; rc=$?; is "$1" "$2 no text" "$rc $(grep -q 'SECRET' <<<"$out" && echo text || echo 'no text')"; }
 bad "no such session" 1 s9
 bad "no request in the window: nothing is said to cost zero" 1 --json --from 1 --to 2 "$F"
+bad "another format of the transcript: said, never counted" 1 --json "$P/s5.jsonl"
 bad "a usage error" 2
 bad "  an identifier that is a pattern" 2 '*'
 bad "  a window that is not a number" 2 --from x "$F"
