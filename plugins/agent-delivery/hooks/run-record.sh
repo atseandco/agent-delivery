@@ -134,11 +134,14 @@ close_run() { # file end_epoch end_source
 }
 
 # Reads the run's outcome from GitHub: a pull request that closes the issue, opened after the
-# run started, else a stop declared after it started, else interrupted. The timeline and the
+# run started, else a stop declared after it started by a login of the profile, else interrupted: anyone may
+# comment on a public issue, and attempts.sh reads the same logins. Without a profile that names them, the only
+# stop that a run can declare is "setup", and no other is read. The timeline and the
 # comments reach jq through files: an issue's timeline can pass the size Linux allows a single
 # command-line argument (128 KiB), and jq then fails with "Argument list too long".
 resolve_outcome() { # file repo -> prints JSON {outcome, pull_request, stop_reason}
-  local f="$1" repo="$2" issue started ended tl cm rc
+  local f="$1" repo="$2" issue started ended tl cm rc logins
+  logins="$(jq -c '[.logins.agent, .logins.maintainer] | map(strings | select(. != "")) | select(length == 2)' "$BOUNDS" 2>/dev/null)"
   issue="$(jq -r .issue "$f")"; started="$(jq -r .started_at "$f")"; ended="$(jq -r .ended_at "$f")"
   tl="$(mktemp)"; cm="$(mktemp)"
   if ! gh api --paginate --slurp "repos/$repo/issues/$issue/timeline?per_page=100" 2>>"$LOG" | jq 'add // []' > "$tl" \
@@ -146,14 +149,15 @@ resolve_outcome() { # file repo -> prints JSON {outcome, pull_request, stop_reas
     log "cannot read the timeline or the comments of #$issue"; rm -f "$tl" "$cm"; return 1
   fi
   jq -n --slurpfile t "$tl" --slurpfile c "$cm" --arg repo "$repo" --arg n "$issue" \
-        --arg s "$started" --arg e "$ended" '
+        --arg s "$started" --arg e "$ended" --argjson logins "${logins:-null}" '
     $t[0] as $t | $c[0] as $c
     | ([ $t[] | select(.event == "cross-referenced") | .source.issue
        | select(.pull_request != null and .repository.full_name == $repo)
        | select((.body // "") | test("(?i)\\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #" + $n + "\\b"))
        | select(.created_at >= $s and .created_at <= $e) ] | sort_by(.created_at) | first) as $pr
     | ([ $c[] | select(.created_at >= $s and .created_at <= $e)
-         | ((.body // "") | split("\n")[0] | sub("\r$"; "") | capture("^Run stopped: (?<r>[a-z-]+)$").r) ]
+         | ((.body // "") | split("\n")[0] | sub("\r$"; "") | capture("^Run stopped: (?<r>[a-z-]+)$").r) as $r
+         | select(if $logins == null then $r == "setup" else .user.login | IN($logins[]) end) | $r ]
        | last) as $stop
     | if $pr != null then {outcome: "pr-opened", pull_request: $pr.number, stop_reason: null}
       elif $stop != null then {outcome: "stopped", pull_request: null, stop_reason: $stop}

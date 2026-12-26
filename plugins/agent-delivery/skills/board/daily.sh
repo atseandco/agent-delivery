@@ -55,7 +55,7 @@ sheet() { # <number>; the pull request is in $tmp/pull.<number>
 first=1
 for d in "$@"; do
   [ "$first" -eq 1 ] || echo; first=0
-  "$here/board.sh" --json "$d" > "$tmp/board" || exit $?
+  BOARD_COMMAND=daily "$here/board.sh" --json "$d" > "$tmp/board" || exit $?
   "$here/board.sh" show "$tmp/board"
   top="$(git -C "$d" rev-parse --show-toplevel)"; BOUNDS="$top/.claude/agent-profile.json"; REPO="$top"; repo="$(jq -r .repository "$tmp/board")"
   mapfile -t numbers < <(jq -r '.rows[] | select(.kind == "pull" and (.group | IN("yours", "unknown"))) | .number' "$tmp/board")

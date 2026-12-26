@@ -149,6 +149,7 @@ echo "$(git rev-parse --show-toplevel) $*" >> "$GH_LOG"
 slurp=0; q=""; path=""; shift
 while [ $# -gt 0 ]; do case "$1" in --method) [ "$2" = GET ] || exit 1; shift 2 ;; --paginate) shift ;; --slurp) slurp=1; shift ;; --jq) q="$2"; shift 2 ;; -*) exit 1 ;; *) path="$1"; shift ;; esac; done
 f="$GH_DIR/$(sed -E 's/\?.*//; s#/#_#g' <<< "$path").json"
+[ ! -e "$GH_DIR/no-login" ] || { echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4; }
 [ -f "$f" ] || { echo "gh: HTTP 404: $path" >&2; exit 1; }
 if [ "$slurp" = 1 ]; then jq '[.]' "$f"; elif [ -n "$q" ]; then jq -r "$q" "$f"; else cat "$f"; fi
 G
@@ -265,6 +266,12 @@ holds "a listing that cannot be read ends the board" "exit 2" "$(board)"
 jq 'del(.repository)' "$W/p/.claude/agent-profile.json" > "$W/x" && cp "$W/x" "$W/p/.claude/agent-profile.json"
 holds "an invalid profile is refused" "exit 3" "$(board)"
 holds "usage" "exit 2" "$(board item)"
+
+# No identity: the command to type, never "gh auth login" (atseandco/agent-delivery#48)
+touch "$W/api/no-login"; echo "shop $(realpath "$W")/<n> app" > "$W/table"; mkdir "$W/7"; git -C "$W/7" init -q; mkdir "$W/7/.claude"; git -C "$W/p" show HEAD:.claude/agent-profile.json > "$W/7/.claude/agent-profile.json"
+none="$(cd "$W/7" && AGENT_DELIVERY_WORKSPACES="$W/table" PATH="$W/bin:$PATH" bash "$HERE/board.sh" item 4 2>&1; echo "exit $?")"
+expect "no identity: the command to type, and nothing of gh's" $'board: no GitHub identity here. Type: claude-agent board shop 7 item 4\nexit 2' "$none"
+rm "$W/api/no-login"
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

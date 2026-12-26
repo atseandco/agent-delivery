@@ -8,6 +8,9 @@
 # The checkout, the current work tree by default, is a clone of the product; its profile names the repository.
 #
 # The merge: the pull request is merged into the default branch, which holds its commit; otherwise it stops there (4).
+# The runs: those that GitHub lists under that commit, but for one that another workflow started (`workflow_run`) for another commit: GitHub gives
+#   such a run the last commit of the default branch, whatever started it, and its record does not name it. runs.jq tells it by the times
+#   and by the run of the same workflow that this commit got; the proof names it, with its result.
 # The proof: the runs of that commit, the last one of each workflow; the last deployment of that commit to each environment of the
 #   profile's `deployments`; and each line of the issue's "Done when" with the evidence that the pull request gives for it, or "not shown
 #   by this command" (after-merge.jq). It is not posted while a run or a deployment has failed, is not finished or cannot be read, as with
@@ -30,13 +33,13 @@ die() { local c="$1"; shift; echo "after-merge: $*" >&2; exit "$c"; }
 usage() { die 2 "usage: after-merge.sh [--post] [--time \"<minutes | ~minutes | HH:MM-HH:MM> <kind>[: <what>]\"]... [--issue <n>] <pull request> [<checkout>]"; }
 command -v jq > /dev/null || die 2 "jq is required"
 
-post=0; chosen=""; times=(); args=()
+typed=(); post=0; chosen=""; times=(); args=()
 while [ $# -gt 0 ]; do case "$1" in
-  --post) post=1; shift ;;
-  --time) [ $# -ge 2 ] || usage; times+=("$2"); shift 2 ;;
-  --issue) [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || usage; chosen="$2"; shift 2 ;;
+  --post) typed+=("$1"); post=1; shift ;;
+  --time) [ $# -ge 2 ] || usage; typed+=("$1" "$2"); times+=("$2"); shift 2 ;;
+  --issue) [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || usage; typed+=("$1" "$2"); chosen="$2"; shift 2 ;;
   -*) usage ;;
-  *) args+=("$1"); shift ;;
+  *) [ "${#args[@]}" -gt 0 ] || typed+=("$1"); args+=("$1"); shift ;;   # typed: all but the checkout
 esac; done
 [ "${#args[@]}" -ge 1 ] && [ "${#args[@]}" -le 2 ] && [[ "${args[0]}" =~ ^[1-9][0-9]*$ ]] || usage
 pr="${args[0]}"
@@ -52,7 +55,11 @@ pages() { api --paginate --slurp "$1" > "$tmp/pages" && jq 'add // []' "$tmp/pag
 q() { jq -L "$here" -L "$fix" "$@"; }
 
 # ---- the merge ---------------------------------------------------------------------------------------------------------
-api "repos/$repo/pulls/$pr" > "$tmp/pull.json" || die 2 "cannot read the pull request #$pr of $repo"
+. "$here/../../identity/no-identity.sh"
+api "repos/$repo/pulls/$pr" > "$tmp/pull.json" 2> "$tmp/err" || {
+  # gh exits 4 when it has no login (`gh help exit-codes`)
+  [ $? -ne 4 ] || die 2 "no GitHub identity here. Type: $(identity_command after-merge "$top" "${typed[@]}")"
+  cat "$tmp/err" >&2; die 2 "cannot read the pull request #$pr of $repo"; }
 default="$(api "repos/$repo" --jq .default_branch)" || die 2 "cannot read $repo"
 [ "$(jq -r .merged "$tmp/pull.json")" = true ] || die 4 "#$pr is not merged"
 base="$(jq -r .base.ref "$tmp/pull.json")"; [ "$base" = "$default" ] || die 4 "#$pr was merged into $base, not into $default"
@@ -101,6 +108,17 @@ fi
 why() { head -n 1 "$tmp/err" | tr -d '[:cntrl:]' | cut -c 1-200; }
 api --paginate --slurp "repos/$repo/actions/runs?head_sha=$sha&per_page=100" > "$tmp/runs.json" 2> "$tmp/err" && jq -e 'type == "array"' "$tmp/runs.json" > /dev/null 2>&1 \
   || { echo "runs: not read: $(why)"; echo null > "$tmp/runs.json"; }
+# The runs of the other commits, only when a run was started by another one: without them, or in doubt, each run counts
+echo null > "$tmp/others"
+window="$(jq -r '[(. // [])[].workflow_runs[] | select(.event == "workflow_run") | .created_at | strings] | if . == [] then empty else "\(min | fromdateiso8601 - 21600 | todate)..\(max)" end' "$tmp/runs.json")"
+if [ -n "$window" ]; then
+  api --paginate --slurp "repos/$repo/actions/runs?created=$window&per_page=100" > "$tmp/others" 2> "$tmp/err" && jq -e 'type == "array"' "$tmp/others" > /dev/null 2>&1 \
+    || { echo "runs of the other commits: not read, so that each run listed counts as one of this merge: $(why)"; echo null > "$tmp/others"; }
+fi
+q -n --slurpfile r "$tmp/runs.json" --slurpfile o "$tmp/others" --arg s "$sha" 'include "runs"; $r[0] | if . == null then {runs: null, aside: []}
+  else [.[].workflow_runs[]] | told_apart([($o[0] // [])[].workflow_runs[] | select(.head_sha != $s)]) | {runs: [{workflow_runs: .own}], aside} end' > "$tmp/told" || die 2 "the runs of ${sha:0:7} cannot be read"
+jq .runs "$tmp/told" > "$tmp/runs.json"; jq .aside "$tmp/told" > "$tmp/aside.json"
+jq -r '.[] | "runs: \(.name) \(.html_url) is left aside (\(.conclusion // .status)): a run of \(.for[:7]) started it, not one of this merge"' "$tmp/aside.json"
 : > "$tmp/deployments.nd"
 deployed() { # <environment>: each deployment of the commit there with its last state, the oldest first. "inactive" says that a later one took its place
   local id states
@@ -109,6 +127,8 @@ deployed() { # <environment>: each deployment of the commit there with its last 
   while read -r id; do
     [ -n "$id" ] || continue
     states="$(pages "repos/$repo/deployments/$id/statuses?per_page=100")" || return 1
+    # One that a run left aside has made is not of this merge either: its statuses name the run
+    ! jq -e --slurpfile a "$tmp/aside.json" '[.[].log_url | strings] | any(.[]; . as $u | any($a[0][].id; . as $i | $u | test("/actions/runs/\($i)(?:[/?#]|$)")))' <<< "$states" > /dev/null || continue
     jq -c 'sort_by(.id) | map(.state) | (map(select(. != "inactive")) | last) // last // "no status" | {state: .}' <<< "$states" >> "$tmp/states"
   done < <(jq -r 'sort_by(.created_at, .id)[].id' "$tmp/list")
   jq -s . "$tmp/states"
@@ -118,8 +138,8 @@ while IFS= read -r env; do
   list="$(deployed "$env" 2> "$tmp/err")" || { echo "deployments to $env: not read: $(why)"; list=null; }
   jq -nc --arg e "$env" --argjson l "$list" '{environment: $e, list: $l}' >> "$tmp/deployments.nd"
 done < <(jq -r '.deployments // [] | .[]' "$profile")
-q -n --slurpfile p "$tmp/pull.json" --slurpfile r "$tmp/runs.json" --slurpfile d <(jq -s . "$tmp/deployments.nd") --argjson now "$(date +%s)" --argjson quiet "$QUIET" \
-  'include "after-merge"; {merged_at: $p[0].merged_at, now: $now, quiet: $quiet, runs: $r[0], deployments: $d[0]} | verdict' > "$tmp/verdict.json" || die 2 "the runs of ${sha:0:7} cannot be read"
+q -n --slurpfile p "$tmp/pull.json" --slurpfile r "$tmp/runs.json" --slurpfile a "$tmp/aside.json" --slurpfile d <(jq -s . "$tmp/deployments.nd") --argjson now "$(date +%s)" --argjson quiet "$QUIET" \
+  'include "after-merge"; {merged_at: $p[0].merged_at, now: $now, quiet: $quiet, runs: $r[0], aside: $a[0], deployments: $d[0]} | verdict' > "$tmp/verdict.json" || die 2 "the runs of ${sha:0:7} cannot be read"
 
 # ---- the comments ------------------------------------------------------------------------------------------------------
 comment() { # <issue> <file> <name>: posts it once its text is known to be public, or shows it
@@ -153,16 +173,9 @@ done
 # ---- the workspace -----------------------------------------------------------------------------------------------------
 g() { git -C "$top" "$@"; }
 . "$here/../../identity/sessions.sh"
-# The files that this clone ignores and that a branch to be checked out holds, or whose place it takes: git would overwrite them in silence
-ignored_and_held() {
-  local ref
-  for ref in "refs/heads/$default" "refs/remotes/origin/$default"; do ! g rev-parse -q --verify "$ref" > /dev/null || g ls-tree -r -z --name-only --full-tree "$ref" || return 1; done | tr '\n\0' '\1\n' > "$tmp/held" || return 1
-  g ls-files -z --others --ignored --exclude-standard | tr '\n\0' '\1\n' > "$tmp/ignored" || return 1
-  awk 'NR == FNR { held[$0]; d = $0; while (sub("/[^/]*$", "", d)) dirs[d]; next }
-    { hit = ($0 in held) || ($0 in dirs); d = $0; while (!hit && sub("/[^/]*$", "", d)) hit = d in held; if (hit) print }' "$tmp/held" "$tmp/ignored"
-}
+. "$here/../../identity/clone.sh"
 clean() {
-  local branch tip name c changes at hidden; branch="$(jq -r .head.ref "$tmp/pull.json")"
+  local branch tip name c changes at; branch="$(jq -r .head.ref "$tmp/pull.json")"
   open_sessions "$top" || { refuse "clean-up: refused, whether a session is open cannot be told: $ERR"; return 0; }
   [ -z "$SESSIONS" ] || { refuse "clean-up: refused, a Claude Code session is open in it (process $SESSIONS)"; return 0; }
   changes="$(g status --porcelain --untracked-files=normal)" || { refuse "clean-up: refused, git status failed"; return 0; }
@@ -176,11 +189,7 @@ clean() {
   done
   tip="$(g rev-parse -q --verify "refs/heads/$branch")" || tip=""; [ "$branch" != "$default" ] || tip=""
   if [ "$post" -eq 0 ]; then echo "clean-up, to be done with --post: bring $default up to date${tip:+, delete $branch (${tip:0:7})}"; return 0; fi
-  g fetch -q --prune origin 2> "$tmp/err" || { refuse "clean-up: refused, nothing could be fetched: $(why)"; return 0; }
-  hidden="$(ignored_and_held)" || { refuse "clean-up: refused, whether $default holds a file that this clone ignores cannot be told"; return 0; }
-  [ -z "$hidden" ] || { refuse "clean-up: refused, $default holds files that this clone ignores and has: $(head -n 8 <<< "$hidden" | paste -sd ' ' -)"; return 0; }
-  g switch -q --no-overwrite-ignore "$default" 2> "$tmp/err" && g merge -q --ff-only --no-overwrite-ignore "refs/remotes/origin/$default" 2> "$tmp/err" \
-    || { refuse "clean-up: stopped on $(g symbolic-ref -q --short HEAD || echo HEAD): $(why)"; return 0; }
+  to_default "$top" "$default" "$tmp" || { refuse "clean-up: $ERR"; return 0; }
   if [ -n "$tip" ]; then
     [ "$(g rev-parse -q --verify "refs/heads/$branch")" = "$tip" ] && g branch -q -D "$branch" 2> "$tmp/err" || { refuse "clean-up: $branch could not be deleted: $(why)"; return 0; }
   fi

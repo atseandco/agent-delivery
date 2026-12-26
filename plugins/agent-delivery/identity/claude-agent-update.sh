@@ -54,17 +54,6 @@ say_stop() { printf 'STOP  %s: %s. To do: %s\n' "$1" "$2" "$3"; }
 changed_files() { git -C "$1" status --porcelain --untracked-files=normal; }
 names_of() { printf '%s\n' "$1" | cut -c 4- | head -n 8 | paste -sd ' ' -; }
 
-# clones_of <index>: the directories of a workspace of the table that exist, in the order of their numbers
-clones_of() {
-  local d="${DIRS[$1]}" pre suf p n
-  if [[ "$d" != *"<n>"* ]]; then [ ! -d "$d" ] || echo "$d"; return 0; fi
-  pre="${d%%<n>*}" suf="${d#*<n>}"
-  for p in "$pre"*"$suf"; do
-    n="${p#"$pre"}"; n="${n%"$suf"}"
-    if [ -d "$p" ] && [[ "$n" =~ ^[1-9][0-9]*$ ]]; then echo "$n $p"; fi
-  done | sort -n | cut -d ' ' -f 2-
-}
-
 # read_pin <clone>: sets REPO and REF to what main holds on GitHub, read through that clone, whose
 # branches, remote ones included, do not move. REF is empty when main pins nothing. Fails, with ERR, when
 # main cannot be read.

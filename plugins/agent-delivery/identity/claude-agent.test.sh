@@ -205,6 +205,25 @@ rc=0; ( cd "$W" && PATH="$W/nobin" bash "$LAUNCHER" saas-btp 2 ) > /dev/null 2> 
 expect "no doppler for a doppler-run workspace" 1 "$rc"
 ok "no doppler: said" 'grep -qF "Doppler not found" "$W/err"'
 
+# 13. board, daily and after-merge, with the identity of the workspace (atseandco/agent-delivery#48)
+mkdir -p "$S/plugins/agent-delivery/skills/board"
+for c in board daily after-merge; do printf '#!/usr/bin/env bash\n{ echo "%s|$PWD|$*|${GH_TOKEN-unset}|${PATH%%%%:*}"; } > "%s"\nexit 6\n' "$c" "$W/script.run" > "$S/plugins/agent-delivery/skills/board/$c.sh"; done
+git -C "$S" add -A && git -C "$S" commit -q -m board
+as() { rm -f "$W/script.run"; run "$@"; }
+expect "daily: the script's exit code" 6 "$(as "$W" daily cloud-platform 1)"
+expect "daily: in the workspace, with its gh" "daily|$CP1||unset|$SID/bin" "$(cat "$W/script.run")"
+expect "after-merge: its arguments" 6 "$(as "$W" after-merge tooling --post --time "1 merge" 8)"
+expect "after-merge: passed on" "after-merge|$TOOL|--post --time 1 merge 8|unset|$SID/bin" "$(cat "$W/script.run")"
+expect "board: from inside a workspace, without its name" 6 "$(as "$CP1/infra" board item 5)"
+expect "board: that workspace" "board|$CP1|item 5|unset|$SID/bin" "$(cat "$W/script.run")"
+expect "board: through doppler" 6 "$(as "$SB2" board)"
+ok "board: through doppler run --no-fallback" 'grep -qF "run --no-fallback --project claude-code-bot --config prd -- bash" "$W/doppler.calls"'
+expect "daily: neither a name nor a workspace" 2 "$(as "$W" daily)"
+touch "$W/token-fails"; expect "daily: no identity can be obtained" 1 "$(as "$W" daily tooling)"; ok "daily: nothing is run then" '[ ! -e "$W/script.run" ]'; rm "$W/token-fails"
+ok "claude is never run by them" 'not_ran'
+expect "a workspace named as a command" 1 "$(bad_line "next ~/workspace/x app")"
+ok "a workspace named as a command: line 6 named" 'grep -qF "line 6" "$W/err"'
+
 # 12. the launcher's own file
 ok "the launcher holds no path to saas-btp-main" '[ -f "$LAUNCHER_SRC" ] && ! grep -qF "saas-btp-main" "$LAUNCHER_SRC"'
 ok "the launcher is executable" '[ -x "$LAUNCHER_SRC" ]'

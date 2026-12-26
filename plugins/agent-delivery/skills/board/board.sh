@@ -37,6 +37,12 @@ command -v jq > /dev/null || die 2 "jq is required"
 
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 # From the checkout: the identity that `gh` takes there may be that repository's alone.
+. "$here/../../identity/no-identity.sh"
+# <exit code of gh> <what could not be read>: gh exits 4 when it has no login (`gh help exit-codes`); its words are then left out
+unread() {
+  [ "$1" -ne 4 ] || die 2 "no GitHub identity here. Type: $(identity_command "${BOARD_COMMAND:-board}" "$top" ${typed[@]+"${typed[@]}"})"
+  cat "$tmp/err" >&2; die 2 "$2"
+}
 api() { (cd "$top" && gh api --method GET "$@"); }
 pages() { api --paginate --slurp "$1" | jq 'add // []'; }
 # The issues at a station that wait for a second reading; of a list of numbers, or of all with null.
@@ -104,7 +110,7 @@ snapshot() { # <checkout> [<n>] -> $tmp/out.json; with <n>, what only the other 
   profile="$top/.claude/agent-profile.json"
   (cd "$top" && AGENT_PROFILE="$profile" "$fix/profile.sh" check > /dev/null) || exit 3
   repo="$(jq -r .repository "$profile")"
-  default="$(api "repos/$repo" --jq .default_branch)" || die 2 "cannot read $repo"
+  default="$(api "repos/$repo" --jq .default_branch 2> "$tmp/err")" || unread $? "cannot read $repo"
   head="$(api "repos/$repo/commits/$default" --jq .sha)" || die 2 "cannot read $default of $repo"
 
   pages "repos/$repo/issues?state=open&per_page=100" > "$tmp/all.json" || die 2 "cannot read the issues of $repo"
@@ -207,9 +213,14 @@ show() { # a board on stdin
     (if (.rows | length) == 0 then "\nNothing is open." else empty end)'
 }
 
-json=0; mode=board; args=()
+json=0; mode=board; args=(); typed=()
 case "${1:-}" in item|render|show) mode="$1"; shift ;; esac
 for a in "$@"; do case "$a" in --json) json=1 ;; -*) usage ;; *) args+=("$a") ;; esac; done
+# What to type again after the workspace's name: all but the checkouts
+[ "$mode" != item ] || typed+=(item)
+[ "$json" -eq 0 ] || typed+=(--json)
+[ "$mode" != item ] || typed+=(${args[@]+"${args[0]}"})
+[ -z "${BOARD_COMMAND:-}" ] || typed=()   # daily.sh has no such option
 print() { if [ "$json" -eq 1 ]; then cat; else show; fi; }
 
 case "$mode" in
