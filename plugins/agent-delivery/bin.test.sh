@@ -26,18 +26,18 @@ stub() { # <file> <label>
 git init -q "$W/product"
 mkdir -p "$W/links/bin" "$W/copy-links/bin" "$W/copy/bin"
 
-check() { # <command> <script> <its usage error>
-  local cmd="$1" script="$2" usage="$3" got pid
+check() { # <command> <script> <its error> [<its skill> [<exit code>]]
+  local cmd="$1" script="$2" usage="$3" skill="${4:-fix-issue}" code="${5:-2}" got pid
   # 1. The plugin's own script, reached through a symlink
   ln -s "$BIN/$cmd" "$W/links/bin/$cmd"
-  stub "$W/links/skills/fix-issue/$script" decoy
-  expect "$cmd: no argument, $script's usage error and exit code" "$usage"$'\n'"exit 2" "$(run "$W/links" "$cmd")"
+  stub "$W/links/skills/$skill/$script" decoy
+  expect "$cmd: no argument, $script's error and exit code" "$usage"$'\n'"exit $code" "$(run "$W/links" "$cmd")"
 
   # 2. A copy of the command in a plugin whose script shows what it receives
   cp "$BIN/$cmd" "$W/copy/bin/$cmd" 2> /dev/null
-  stub "$W/copy/skills/fix-issue/$script" "$script"
+  stub "$W/copy/skills/$skill/$script" "$script"
   ln -s "$W/copy/bin/$cmd" "$W/copy-links/bin/$cmd"
-  stub "$W/copy-links/skills/fix-issue/$script" decoy
+  stub "$W/copy-links/skills/$skill/$script" decoy
   got="$(run "$W/copy-links" "$cmd" 'two words' '' '*' '--flag=$HOME' $'two\nlines' 'a\b"c')"
   expect "$cmd: arguments and exit code unchanged" \
     $'<two words>\n<>\n<*>\n<--flag=$HOME>\n<two\nlines>\n<a\\b"c>\nexit 42' "$(tail -n +2 <<<"$got")"
@@ -59,6 +59,8 @@ check agent-delivery-areas issue-areas.sh \
   'issue-areas: usage: issue-areas.sh check <breakdown | issues.json>... | conflicts [--json] <breakdown | issues.json>...'
 check agent-delivery-report run-report.sh \
   'run-report: usage: run-report.sh fetch --since <YYYY-MM-DD> [--until <YYYY-MM-DD>] --out <file> | report [--json] <file>'
+# The board needs no argument: here it finds a work tree without a profile.
+check agent-delivery-board board.sh "profile: no profile at $(cd "$W/product" && git rev-parse --show-toplevel)/.claude/agent-profile.json" board 3
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

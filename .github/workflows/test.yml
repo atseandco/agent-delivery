@@ -67,6 +67,9 @@ jobs:
           - name: Checks of a pull request
             run: bash plugins/agent-delivery/skills/fix-issue/pr-checks.test.sh
 
+          - name: Production board
+            run: bash plugins/agent-delivery/skills/board/board.test.sh
+
           - name: Run plans
             run: bash plugins/agent-delivery/skills/fix-issue/run-plan.test.sh
 
