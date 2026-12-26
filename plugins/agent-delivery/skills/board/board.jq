@@ -6,7 +6,7 @@
 #      pulls: [{number, title, body, draft, base, labels, checks: {total, open, failed} | null when unread}],
 #      blockers: {"<n>" or "<owner>/<name>#<n>": [{ref, state}] | null when unread},
 #      documents: [{bp, file, issue, status}], stale: [bp whose process changed after its contract],
-#      designs: {"<n>": {mode, contract, stuck, unanswered, missing, pull: {number, url} | null, processes}}, what design-bp's own script says,
+#      designs: {"<n>": {mode, contract, stuck: {why, next} | null, unanswered, missing, pull: {number, url} | null, processes}}, what design-bp's own script says,
 #        contract: {state, id, unanswered, missing, blocked: <URL of a report that nothing settles> | null, pull} | null,
 #      attempts: {"<n>": {total, limit, last}}}
 # Out: {repository, head, rows: [{kind, number, title, station, group, why, next, priority, rank}], totals,
@@ -16,13 +16,15 @@ def names: [.labels[]?.name, .type.name?, (.issue_field_values[]? | .single_sele
 def sub_total: .sub_issues_summary.total // 0;
 def sub_open: sub_total - (.sub_issues_summary.completed // 0);
 # GitHub links no issue from a keyword in an HTML comment, such as the example of a template.
-def closes: [(.body // "") | gsub("<!--[\\s\\S]*?(?:-->|$)"; "") | scan("(?i)\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) #([0-9]+)\\b")[0] | tonumber] | unique;
+# The syntax is that of https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue
+def closes($repo): [(.body // "") | gsub("<!--[\\s\\S]*?(?:-->|$)"; "") | scan("(?i)\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \\t]+([\\w.-]+/[\\w.-]+)?#([0-9]+)\\b")
+  | select(.[0] == null or (.[0] | ascii_downcase) == ($repo | ascii_downcase)) | .[1] | tonumber] | unique;
 
 . as $s
 | ($s.profile.board // {}) as $b
 | ($s.profile.business_process != null) as $has_bp
 # GitHub closes an issue by a keyword only from a pull request into the default branch.
-| (reduce ($s.pulls[] | select(.base == $s.default) | {number, issue: closes[]}) as $c ({}; .[$c.issue | tostring] += [$c.number])) as $closing
+| (reduce ($s.pulls[] | select(.base == $s.default) | {number, issue: closes($s.repository)[]}) as $c ({}; .[$c.issue | tostring] += [$c.number])) as $closing
 | def row($k; $st; $g; $why; $next): {kind: $k, number, title, station: $st, group: $g, why: $why, next: $next,
     priority: (names as $n | [($b.priorities // [])[] | select(. as $v | $n | index($v))] | first // null)}
     | .rank = (.priority as $v | if $v then ($b.priorities | index($v)) else 99 end);
@@ -33,12 +35,20 @@ def closes: [(.body // "") | gsub("<!--[\\s\\S]*?(?:-->|$)"; "") | scan("(?i)\\b
   def parent: (.parent_issue_url // "") | (capture("/repos/(?<r>[^/]+/[^/]+)/issues/(?<n>[0-9]+)$") // null)
     | if . == null then null elif (.r | ascii_downcase) == ($s.repository | ascii_downcase) then .n else "\(.r)#\(.n)" end;
 
+  # The issue whose design, or contract, has the maintainer's requests to answer on this pull request.
+  def revised_by: .number as $n | [$s.designs | to_entries[] | select((.value | .mode == "revise" and .pull.number? == $n)
+    or (.value.contract | .state? == "revise" and .pull.number? == $n)) | .key][0];
+  # An issue that design-bp opened for a process of a split, wherever it stands: its mark, by a login of the profile.
+  def split_child: (.user.login? | . != null and IN($s.profile.logins.agent?, $s.profile.logins.maintainer?))
+    and ((.body // "") | gsub("\r"; "") | [scan("(?m)^<!-- design-bp: (.*) -->$")[0]] | last // "null" | (fromjson? // null) | .split_from? != null);
+
   def pull:
     if .draft then row("pull"; "07 Quality"; "yours"; "a draft that waits for your arbitration"; "read its first lines, then decide")
     elif .checks == null then row("pull"; "07 Quality"; "unknown"; "its checks could not be read with this identity"; "look at them on the pull request")
     elif .checks.failed > 0 then row("pull"; "07 Quality"; "yours"; "\(.checks.failed) check(s) failed, and the run that opened it has ended"; "read the failure: run the check again, or open an issue for the correction")
     elif .checks.open > 0 then row("pull"; "07 Quality"; "moving"; "its checks are still running"; "wait")
     elif .checks.total == 0 then row("pull"; "07 Quality"; "yours"; "no check has reported: a commit just pushed, or nothing runs on it"; "look at it")
+    elif revised_by then row("pull"; "07 Quality"; "blocked"; "what you asked on it is still to be done"; "nothing yet: /agent-delivery:design-bp \(revised_by) revises it")
     else row("pull"; "07 Quality"; "yours"; "every check has ended, none failed"; "read, approve and merge") end;
 
   def container: row("issue"; "06 Engineering"; "container"; "\(sub_open) of \(sub_total) sub-issues open"; "nothing: its sub-issues carry the work");
@@ -73,13 +83,16 @@ def closes: [(.body // "") | gsub("<!--[\\s\\S]*?(?:-->|$)"; "") | scan("(?i)\\b
       elif $d == null then unread
       elif $whole and $idle and any($s.stale[]; . == $id) then design("ready"; "the process of \($id) changed after its contract")
       elif $whole and $idle then deliver($id)
-      elif $d.stuck then design("yours"; "its split is contested or left without it, or a question stays open")
+      elif $d.stuck then row("issue"; "04 Design"; "yours"; $d.stuck.why; $d.stuck.next)
       elif $d.mode == "waiting" then asked($d; "its design")
       elif $d.mode == "explore" and ($d.processes | length) > 1 then row("issue"; "04 Design"; "yours"; "\($d.processes | join(", ")) all name this issue"; "say which one it is about")
       elif $d.mode == "explore" then design("ready"; "no design has started")
       elif $d.mode != "done" and ($d.missing | length) > 0 then approve($d; "its design")
       elif $d.mode != "done" then design("ready"; "its documents are to \($d.mode)")
       elif $d.contract == null then design("ready"; "its two documents are validated")
+      # design-bp holds this contract for validated: the issue that changed the process is where it is brought up to date.
+      elif $d.contract.state == "validated" and sub_total == 0 and any($s.stale[]; . == $d.contract.id) then
+        row("issue"; "04 Design"; "yours"; "the process of \($d.contract.id) changed after its contract"; "bring the contract up to date from the issue that changed the process")
       elif $d.contract.state == "validated" then deliver($d.contract.id)
       elif $d.contract.state == "waiting" then asked($d.contract; "the contract of \($d.contract.id)")
       else design("ready"; "the contract of \($d.contract.id) is to \($d.contract.state)") end;
@@ -92,6 +105,8 @@ def closes: [(.body // "") | gsub("<!--[\\s\\S]*?(?:-->|$)"; "") | scan("(?i)\\b
     | ($s.attempts[.number | tostring] // null) as $a
     | [($b.headings // [])[] | . as $h | select(($i.body // "") | split("\n") | map(sub("[ \t\r]+$"; "")) | index("## " + $h) | not)] as $missing
     | if $has_bp and $p == null and marked($b.feature) then feature($blk)
+      elif $has_bp and split_child then
+        if $unread then row("issue"; "04 Design"; "unknown"; "what blocks its parent \($p) could not be read"; "look at \($p)") else feature($blk + $pblk | unique) end
       elif sub_open > 0 then container
       elif ($blk | length) > 0 then row("issue"; "06 Engineering"; "blocked"; "waits for \($blk | join(", "))"; "nothing yet")
       elif sub_total > 0 then to_close

@@ -38,7 +38,8 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 # From the checkout: the identity that `gh` takes there may be that repository's alone.
 api() { (cd "$top" && gh api --method GET "$@"); }
 pages() { api --paginate --slurp "$1" | jq 'add // []'; }
-rows() { jq -f "$here/board.jq" "$tmp/snap.json" | jq -r --arg s "$1" --argjson o "$2" '.rows[] | select($o == 0 or .number == $o) | select(.kind == "issue" and .next == "run the board again" and .station == $s) | .number'; }
+# The issues at a station that wait for a second reading; of a list of numbers, or of all with null.
+rows() { jq -f "$here/board.jq" "$tmp/snap.json" | jq -r --arg s "$1" --argjson o "$2" '.rows[] | select($o == null or (.number | IN($o[]))) | select(.kind == "issue" and .next == "run the board again" and .station == $s) | .number'; }
 
 # The value of <key> in the front matter that opens a file read on stdin.
 front() {
@@ -79,8 +80,24 @@ blockers() { # <repository> <issue>: [{ref, state}], each reference named from t
     | {ref: ((if ($r | ascii_downcase) == ($repo | ascii_downcase) then "" else $r end) + "#\(.number)"), state}]'
 }
 
+# The checks of pull request <n>, or null. A suite may be running with no check run left open: a job that waits for another has none
+# yet (as in fix-issue's pr-checks.sh). An identity without the permission leaves them null.
+checks() { # <n>
+  local sha; sha="$(jq -r --argjson n "$1" '.[] | select(.number == $n) | .head.sha' "$tmp/pulls.raw")"
+  [ -n "$sha" ] || return 0
+  echo null > "$tmp/checks.json"
+  if api --paginate --slurp "repos/$repo/commits/$sha/check-runs?per_page=100" > "$tmp/runs.raw" 2> /dev/null \
+    && api --paginate --slurp "repos/$repo/commits/$sha/check-suites?per_page=100" > "$tmp/suites.raw" 2> /dev/null; then
+    jq -n --slurpfile r "$tmp/runs.raw" --slurpfile s "$tmp/suites.raw" '[$r[0][].check_runs[]] as $runs
+      | {total: ($runs | length),
+         open: ([$runs[], ($s[0][].check_suites[] | select((.latest_check_runs_count // 0) > 0)) | select(.status != "completed")] | length),
+         failed: ([$runs[] | select(.status == "completed" and (.conclusion | IN("success", "neutral", "skipped") | not))] | length)}' > "$tmp/checks.json"
+  fi
+  jq -c --arg n "$1" '{key: $n, value: .}' "$tmp/checks.json" >> "$tmp/checks.nd"
+}
+
 snapshot() { # <checkout> [<n>] -> $tmp/out.json; with <n>, what only the other issues need is not read, and their rows mean nothing
-  local only="${2:-0}" profile repo head default n sha dir key line rc list
+  local only="${2:-0}" profile repo head default n sha dir key line rc list one=null near=null
   rm -rf "${tmp:?}"/*
   top="$(git -C "$1" rev-parse --show-toplevel 2> /dev/null)" || die 2 "not a git work tree: $1"
   profile="$top/.claude/agent-profile.json"
@@ -99,23 +116,12 @@ snapshot() { # <checkout> [<n>] -> $tmp/out.json; with <n>, what only the other 
         | select((.r | ascii_downcase) == ($repo | ascii_downcase)) | .n | tonumber]) as $p | map(select(.number == $o or (.number | IN($p[])))) end' \
     "$tmp/issues.json" > "$tmp/near.json"
 
-  # The checks of each pull request. A suite may be running with no check run left open: a job that waits for another has none yet
-  # (as in fix-issue's pr-checks.sh). An identity without the permission leaves them null.
-  : > "$tmp/pulls.nd"
-  while read -r n sha; do
-    [ -n "$n" ] || continue
-    echo null > "$tmp/checks.json"
-    if api --paginate --slurp "repos/$repo/commits/$sha/check-runs?per_page=100" > "$tmp/runs.raw" 2> /dev/null \
-      && api --paginate --slurp "repos/$repo/commits/$sha/check-suites?per_page=100" > "$tmp/suites.raw" 2> /dev/null; then
-      jq -n --slurpfile r "$tmp/runs.raw" --slurpfile s "$tmp/suites.raw" '[$r[0][].check_runs[]] as $runs
-        | {total: ($runs | length),
-           open: ([$runs[], ($s[0][].check_suites[] | select((.latest_check_runs_count // 0) > 0)) | select(.status != "completed")] | length),
-           failed: ([$runs[] | select(.status == "completed" and (.conclusion | IN("success", "neutral", "skipped") | not))] | length)}' > "$tmp/checks.json"
-    fi
-    jq -c --argjson n "$n" --slurpfile c "$tmp/checks.json" '.[] | select(.number == $n)
-      | {number, title, body, draft, labels, base: .base.ref, checks: $c[0]}' "$tmp/pulls.raw" >> "$tmp/pulls.nd"
-  done < <(jq -r '.[] | "\(.number) \(.head.sha)"' "$tmp/pulls.raw")
-  jq -s . "$tmp/pulls.nd" > "$tmp/pulls.json"
+  jq 'map({number, title, body, draft, labels, base: .base.ref, checks: null})' "$tmp/pulls.raw" > "$tmp/pulls.json"
+  # For one item: itself, and, for a pull request, the issues that it names, whose design it may carry.
+  if [ "$only" -ne 0 ]; then
+    one="[$only]"
+    near="$(jq -c --argjson o "$only" '[$o, (.[] | select(.number == $o) | .body // "" | scan("#([0-9]+)\\b")[0] | tonumber)] | unique' "$tmp/pulls.raw")"
+  fi
 
   : > "$tmp/blockers.nd"
   while read -r n; do
@@ -160,10 +166,12 @@ snapshot() { # <checkout> [<n>] -> $tmp/out.json; with <n>, what only the other 
     jq -c --arg n "$n" 'def urls: [.unanswered[]?.url]; def open_pull: if .pull.state? == "open" then (.pull | {number, url}) else null end;
       {key: $n, value: {mode, processes: (.processes // []), unanswered: urls, pull: open_pull,
         missing: (if .approved then [] else .protected - (.approval | if .yes? then .paths else [] end) end),
-        stuck: ((.bp == null and (.orphan != null or .parent.contested? != null)) or (.mode != "done" and .open != null and (.open.settled | not))),
+        stuck: (if .bp == null and .parent.contested? != null then {why: "the split of #\(.parent.number), which it comes from, is contested", next: "/agent-delivery:design-bp \(.parent.number)"}
+          elif .bp == null and .orphan != null then {why: "the last split of #\(.orphan.number) does not name it", next: "/agent-delivery:design-bp \(.orphan.number), or close this one if it is dropped"}
+          elif .mode != "done" and .open != null and (.open.settled | not) then {why: "a question of its design stays open", next: "answer: \(.open.url)"} else null end),
         contract: (.contract | if type != "object" or .state == null then null else {state, id, unanswered: urls, missing: (.missing // []),
           blocked: (if .blocked != null and .blocked.settled == null then .blocked.url else null end), pull: open_pull} end)}}' "$tmp/bp-$n/view.json" >> "$tmp/designs.nd"
-  done < <(rows "04 Design" "$only")
+  done < <(rows "04 Design" "$near")
 
   # The earlier attempts, only of the issues that nothing else holds back: two calls for each.
   : > "$tmp/attempts.nd"
@@ -179,9 +187,13 @@ snapshot() { # <checkout> [<n>] -> $tmp/out.json; with <n>, what only the other 
     jq -c --arg n "$n" --argjson t "${BASH_REMATCH[1]}" --argjson l "${BASH_REMATCH[2]}" --slurpfile p "$profile" '
       {key: $n, value: {total: $t, limit: $l, last: ([.[] | select(.user.login | IN($p[0].logins.agent, $p[0].logins.maintainer)) | (.body // "") | split("\n")[0] | sub("\r$"; "")
         | select(startswith("Run stopped: ")) | ltrimstr("Run stopped: ")] | last)}}' "$tmp/comments.json" >> "$tmp/attempts.nd"
-  done < <(rows "06 Engineering" "$only")
-  jq --slurpfile a <(jq -s from_entries "$tmp/attempts.nd") --slurpfile d <(jq -s from_entries "$tmp/designs.nd") \
-    '.attempts = $a[0] | .designs = $d[0]' "$tmp/snap.json" > "$tmp/out.json"
+  done < <(rows "06 Engineering" "$one")
+
+  : > "$tmp/checks.nd"
+  while read -r n; do [ -z "$n" ] || checks "$n"; done < <(jq -r --argjson o "$one" --slurpfile d "$tmp/designs.nd" '
+    ([$d[].value | .pull.number?, .contract.pull.number?] | map(numbers)) as $p | .[].number | select($o == null or IN($o[], $p[]))' "$tmp/pulls.raw")
+  jq --slurpfile c <(jq -s from_entries "$tmp/checks.nd") --slurpfile a <(jq -s from_entries "$tmp/attempts.nd") --slurpfile d <(jq -s from_entries "$tmp/designs.nd") \
+    '.attempts = $a[0] | .designs = $d[0] | .pulls |= map(.checks = $c[0][.number | tostring])' "$tmp/snap.json" > "$tmp/out.json"
 }
 
 show() { # a board on stdin
@@ -205,7 +217,7 @@ case "$mode" in
     jq -f "$here/board.jq" "${args[0]}" | print ;;
   item) [ "${#args[@]}" -ge 1 ] && [ "${#args[@]}" -le 2 ] && [[ "${args[0]}" =~ ^[1-9][0-9]*$ ]] || usage
     snapshot "${args[1]:-.}" "${args[0]}"
-    jq -f "$here/board.jq" "$tmp/out.json" | jq --argjson n "${args[0]}" '.rows |= map(select(.number == $n))' > "$tmp/item.json"
+    jq -f "$here/board.jq" "$tmp/out.json" | jq --argjson n "${args[0]}" '.rows |= map(select(.number == $n)) | .totals = (reduce .rows[] as $r ({}; .[$r.group] += 1))' > "$tmp/item.json"
     if jq -e '.rows == []' "$tmp/item.json" > /dev/null; then
       by="$(jq -r --arg n "${args[0]}" '[.closing[$n][]? | "#\(.)"] | join(", ")' "$tmp/item.json")"
       die 4 "#${args[0]} is not an open item${by:+ of its own: pull request $by closes it}"
