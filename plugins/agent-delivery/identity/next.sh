@@ -22,15 +22,18 @@
 #
 # What it does not see: a session on another computer; a session opened by hand that has not started a run; the paths that the forecast forgets.
 #
+# dispatch.sh shares all of it but the question: product, choose, show and take. ALONE=1 when nobody is there to answer: `alone` and `asks`, which
+# dispatch.sh defines, then refuse what only a person may start. DRY=1 when it only simulates: no lock is made, and no clone is changed.
+#
 # From the caller: ID_DIR, the table, die, usage, identity (sets AS, the command that runs another with the identity of a workspace, or ERR).
 
 . "$ID_DIR/sessions.sh" || die 1 "missing: $ID_DIR/sessions.sh"
 . "$ID_DIR/clone.sh" || die 1 "missing: $ID_DIR/clone.sh"
+ALONE=0 DRY=0
 BOARD="$ID_DIR/../skills/board/board.sh" FIX="$ID_DIR/../skills/fix-issue"
 
 as() { (cd "$DIR" && "${AS[@]}" "$@"); }
 pages() { as gh api --method GET --paginate --slurp "$1" | jq 'add // []'; }
-started_of() { sed 's/.*) //' "/proc/$1/stat" 2> /dev/null | cut -d ' ' -f 20; }   # field 22 of proc(5), after a name that may hold spaces
 shown() { echo "${1##*/}"; }
 
 # ---- the locks ---------------------------------------------------------------------------------------------------------
@@ -43,7 +46,7 @@ lock_state() {
     STATE=unreadable SAYS="its lock cannot be read: look at $1"; return
   fi
   SAYS="started in $(shown "$L_DIR") at $at"
-  if [ -n "$started" ] && [ "$boot" = "$(cat /proc/sys/kernel/random/boot_id)" ] && [ "$(started_of "$pid")" = "$started" ]; then STATE=live
+  if alive "$pid" "$started" "$boot"; then STATE=live
   elif [ ! -d "$L_DIR" ]; then STATE=dead
   elif ! open_sessions "$L_DIR"; then STATE=live SAYS="$SAYS, and whether its session is still open cannot be told: $ERR"
   elif [ -n "$SESSIONS" ]; then STATE=live SAYS="$SAYS; its launcher is gone, a session is open there (process $SESSIONS)"
@@ -64,7 +67,7 @@ read_locks() {
 }
 
 # One launch at a time, for the product: what is read under the guard holds until it is left
-guard() { mkdir -p "$LOCKS" && exec 9> "$LOCKS/.guard" && flock -w 120 9; }
+guard() { [ "$DRY" -eq 1 ] || { mkdir -p "$LOCKS" && exec 9> "$LOCKS/.guard" && flock -w 120 9; }; }
 unguard() { exec 9>&-; }
 
 release() { # the lock of this very process, and no other
@@ -104,7 +107,7 @@ free() {
   # From here to the update, no other launch may take it: main would move beneath its session
   guard || { ERR="the locks in $LOCKS cannot be taken"; return 1; }
   read_locks; read_session "$1"
-  if [ -n "${OPEN[$1]}" ]; then ERR="${OPEN[$1]}"; elif unused "$1" && update "$1"; then unguard; return 0; fi
+  if [ -n "${OPEN[$1]}" ]; then ERR="${OPEN[$1]}"; elif unused "$1" && { [ "$DRY" -eq 1 ] || update "$1"; }; then unguard; return 0; fi
   unguard; return 1
 }
 
@@ -202,43 +205,38 @@ paths_open() {
     rc=0; approved "$1" --file "$TMP/protected" > "$TMP/answer" 2> "$TMP/err" || rc=$?
     case "$rc" in 0) continue ;; 13) ;; *) ERR="what the maintainer has opened cannot be told: $(head -n 1 "$TMP/err")"; return 1 ;; esac
     [ "$(grep -c '^not open: ' "$TMP/answer")" -ge "$(grep -c . "$TMP/protected")" ] || continue
-    ERR="all of $area is protected, and nothing of it is approved. The maintainer names what the issue may change in a comment that begins with \"Approved\", each path in backticks"; return 1
+    ASKS=1 ERR="all of $area is protected, and nothing of it is approved. The maintainer names what the issue may change in a comment that begins with \"Approved\", each path in backticks"; return 1
   done < <(jq -r '.areas[].path' <<< "$said")
   [ -s "$TMP/files" ] || return 0
   rc=0; approved "$1" --file "$TMP/files" > "$TMP/answer" 2> "$TMP/err" || rc=$?
   case "$rc" in
     0) ;;
-    13) ERR="a protected path of its forecast is not approved"$'\n'"$(sed 's/^/  /' "$TMP/answer")"; return 1 ;;
+    13) ASKS=1 ERR="a protected path of its forecast is not approved"$'\n'"$(sed 's/^/  /' "$TMP/answer")"; return 1 ;;
     *) ERR="what the maintainer has opened cannot be told: $(head -n 1 "$TMP/err")"; return 1 ;;
   esac
 }
 note() { NOTES+=("$1"); }
 
 can_start() { # <row>: fails, with ERR, when the item is not to be started. Sets N, COMMAND_OF and NOTES
-  N="$(jq -r .number <<< "$1")" COMMAND_OF="$(jq -r .next <<< "$1")"; NOTES=(); rm -f "$TMP/comments"
+  N="$(jq -r .number <<< "$1")" COMMAND_OF="$(jq -r .next <<< "$1")"; NOTES=() ASKS=0; rm -f "$TMP/comments"
   [ -z "${TAKEN[$N]:-}" ] || { ERR="#$N is taken: ${TAKEN[$N]}"; return 1; }
   [ -z "${LINKED[$N]:-}" ] || { ERR="#$N is taken: the open pull request #${LINKED[$N]} closes it"; return 1; }
   [ "$(jq -r .group <<< "$1")" = ready ] || { ERR="#$N cannot start: $(jq -r '.why + "; next: " + .next' <<< "$1")"; return 1; }
   [[ "$COMMAND_OF" =~ ^/[a-z][a-z:-]*\ [A-Za-z0-9-]+$ ]] || { ERR="#$N has no command to start with: $COMMAND_OF"; return 1; }
+  [ "$ALONE" -eq 0 ] || alone "$N" || { ERR="#$N is not started: $ERR"; return 1; }
   within_limits "$N" || { ERR="#$N cannot start: $ERR"; return 1; }
   [[ "$COMMAND_OF" != */agent-delivery:fix-issue\ * ]] || paths_open "$N" || { ERR="#$N cannot start: $ERR"; return 1; }
 }
 
-# ---- the command -------------------------------------------------------------------------------------------------------
-next() {
-  local name="" chosen="" d f n row rc answer found="" tip again clones=() rows=()
-  while [ $# -gt 0 ]; do case "$1" in
-    --issue) [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || usage; chosen="$2"; shift 2 ;;
-    -*) usage ;;
-    *) [ -z "$name" ] || usage; name="$1"; shift ;;
-  esac; done
-  I=""; for n in "${!NAMES[@]}"; do [ "${NAMES[$n]}" != "$name" ] || I="$n"; done
-  [ -n "$I" ] || usage
-  [ -t 0 ] || die 1 "next asks before it starts anything: run it from a terminal"
+# ---- the parts that `next` and the dispatcher share ----------------------------------------------------------------------
+line_of() { local n; I=""; for n in "${!NAMES[@]}"; do [ "${NAMES[$n]}" != "$1" ] || I="$n"; done; [ -n "$I" ]; }   # <name>: I, its line of the table
+
+product() { # <name>, whose line is I: its workspaces, and what is open in them
+  local d n
   for n in claude jq flock; do command -v "$n" > /dev/null 2>&1 || die 1 "$n not found"; done
   stable_copy
-  mapfile -t clones < <(clones_of "$I")
-  [ "${#clones[@]}" -gt 0 ] || die 1 "no workspace of $name on this computer: ${DIRS[$I]}"
+  mapfile -t CLONES < <(clones_of "$I")
+  [ "${#CLONES[@]}" -gt 0 ] || die 1 "no workspace of $1 on this computer: ${DIRS[$I]}"
 
   declare -gA LINKED=() TAKEN=() DEAD=() HELD=() RUNS=() OPEN=()
   REPO="" DEFAULT="" LOCKS="" MINE="" FULL=0 NOTES=()
@@ -246,13 +244,16 @@ next() {
   trap 'release; rm -rf "$TMP"' EXIT
 
   # The sessions of every workspace, and the runs that are open where there is one
-  for d in "${clones[@]}"; do read_session "$d"; done
+  for d in "${CLONES[@]}"; do read_session "$d"; done
+}
 
-  for d in "${clones[@]}"; do
+choose() { # <name> [<issue>]: the workspace DIR and the item ROW, or nothing starts
+  local d f rc chosen="${2:-}" found="" rows=()
+  for d in "${CLONES[@]}"; do
     if free "$d"; then found="$d"; break; fi
     echo "$(shown "$d") is not free: $ERR"
   done
-  [ -n "$found" ] || die 1 "no workspace of $name is free"
+  [ -n "$found" ] || die 1 "no workspace of $1 is free"
   DIR="$found" PROFILE="$found/.claude/agent-profile.json"
 
   rc=0
@@ -261,28 +262,28 @@ next() {
   [ "$rc" -eq 0 ] || die 1 "nothing started${chosen:+: #$chosen cannot start}"
   read_links || die 1 "$ERR"
   mapfile -t rows < <(jq -c --arg n "$chosen" '.rows[] | select($n != "" or .group == "ready")' "$TMP/board")
-  row="" tip="$(git -C "$DIR" rev-parse HEAD)"
+  ROW="" TIP="$(git -C "$DIR" rev-parse HEAD)"
   for f in ${rows[@]+"${rows[@]}"}; do
-    if can_start "$f"; then row="$f"; break; fi
+    if can_start "$f"; then ROW="$f"; break; fi
     [ -z "$chosen" ] || die 1 "$ERR"
-    echo "$ERR"
+    echo "$ERR"; [ "$ALONE" -eq 0 ] || asks
     [ "$FULL" -eq 0 ] || die 1 "nothing started: the work in progress is at its limit"
   done
-  [ -n "$row" ] || die 1 "the board has nothing that can start"
+  [ -n "$ROW" ] || die 1 "the board has nothing that can start"
+}
 
+show() {
+  local n
   echo
   echo "Workspace : $(shown "$DIR"), on $DEFAULT at $(git -C "$DIR" rev-parse --short=7 HEAD)"
-  jq -r '"Item      : #\(.number) \(.title)\(if .priority then "  [\(.priority)]" else "" end)\nWhy       : \(.why)\nCommand   : \(.next)"' <<< "$row" | tr -d '\000-\011\013-\037\177'
+  jq -r '"Item      : #\(.number) \(.title)\(if .priority then "  [\(.priority)]" else "" end)\nWhy       : \(.why)\nCommand   : \(.next)"' <<< "$ROW" | tr -d '\000-\011\013-\037\177'
   for n in ${NOTES[@]+"${NOTES[@]}"}; do echo "Note      : $n"; done
-  [ -z "${DEAD[$N]:-}" ] || echo "Note      : its lock was left by a session that died, ${DEAD[$N]}: look there for work that was not pushed. A yes takes its place"
-  read -r -p "Start it? (yes/no) " answer || answer=""
-  case "$answer" in y|yes|Y|Yes|YES) ;; *) die 1 "nothing started" ;; esac
+}
 
-  # The person may have taken their time: all that was said is read again, on GitHub too, and the lock written, by one launch at a time
-  local was="${DEAD[$N]:-}" command="$COMMAND_OF"
-  echo "Checking again..."
+take() { # all that was said is read again, on GitHub too, and the lock written, by one launch at a time
+  local d again was="${DEAD[$N]:-}" command="$COMMAND_OF"
   guard || die 1 "the locks in $LOCKS cannot be taken"
-  RUNS=(); for d in "${clones[@]}"; do read_session "$d"; done
+  RUNS=(); for d in "${CLONES[@]}"; do read_session "$d"; done
   read_locks; rm -f "$TMP"/issue.*
   [ -z "${TAKEN[$N]:-}" ] || die 1 "#$N is taken: ${TAKEN[$N]}"
   [ "${DEAD[$N]:-}" = "$was" ] || die 1 "the lock of #$N has changed: run this command again"
@@ -295,11 +296,32 @@ next() {
   # The workspace last, since the guard holds no command of git that a person types meanwhile
   read_session "$DIR"; ERR="${OPEN[$DIR]}"
   [ -z "$ERR" ] && unused "$DIR" || die 1 "$(shown "$DIR") is no longer free: $ERR. Run this command again"
-  [ "$(git -C "$DIR" rev-parse HEAD)" = "$tip" ] || die 1 "$(shown "$DIR") is no longer free: its $DEFAULT has moved since it was shown. Run this command again"
+  [ "$(git -C "$DIR" rev-parse HEAD)" = "$TIP" ] || die 1 "$(shown "$DIR") is no longer free: its $DEFAULT has moved since it was shown. Run this command again"
   jq -n --arg r "$REPO" --argjson i "$N" --arg w "$DIR" --argjson p "$$" --arg s "$(started_of $$)" --arg b "$(cat /proc/sys/kernel/random/boot_id)" --arg at "$(date -u +%FT%TZ)" \
     '{repository: $r, issue: $i, workspace: $w, pid: $p, started: $s, boot: $b, at: $at}' > "$LOCKS/.$N.new" && mv -f "$LOCKS/.$N.new" "$LOCKS/$N.json" || die 1 "the lock of #$N cannot be written"
   MINE="$LOCKS/$N.json"
   unguard
+}
+
+# ---- the command -------------------------------------------------------------------------------------------------------
+next() {
+  local name="" chosen="" rc answer
+  while [ $# -gt 0 ]; do case "$1" in
+    --issue) [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || usage; chosen="$2"; shift 2 ;;
+    -*) usage ;;
+    *) [ -z "$name" ] || usage; name="$1"; shift ;;
+  esac; done
+  line_of "$name" || usage
+  [ -t 0 ] || die 1 "next asks before it starts anything: run it from a terminal"
+  product "$name"; choose "$name" "$chosen"; show
+  [ -z "${DEAD[$N]:-}" ] || echo "Note      : its lock was left by a session that died, ${DEAD[$N]}: look there for work that was not pushed. A yes takes its place"
+  dispatched "$REPO" "$N"; [ -z "$DISPATCHED" ] || echo "Note      : $DISPATCHED"
+  read -r -p "Start it? (yes/no) " answer || answer=""
+  case "$answer" in y|yes|Y|Yes|YES) ;; *) die 1 "nothing started" ;; esac
+
+  # The person may have taken their time
+  echo "Checking again..."
+  take
 
   # A signal that reaches this command alone must not free the lock of a session that goes on: with a handler, bash waits for the session first
   trap : HUP INT TERM

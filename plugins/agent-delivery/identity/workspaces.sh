@@ -27,7 +27,7 @@ while IFS= read -r line || [ -n "$line" ]; do
   [ "${#f[@]}" -ge 3 ] || die 1 "$at: expected <name> <directory> <identity>"
   name="${f[0]}" dir="${f[1]}" id="${f[2]}"
   [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die 1 "$at: the name is not lowercase letters, digits and dashes"
-  case "$name" in next|board|daily|after-merge) die 1 "$at: $name is a command of claude-agent, not a name for a workspace" ;; esac
+  case "$name" in next|dispatch|board|daily|after-merge) die 1 "$at: $name is a command of claude-agent, not a name for a workspace" ;; esac
   for known in "${NAMES[@]}"; do [ "$known" != "$name" ] || die 1 "$at: the name $name is already used"; done
   case "$dir" in "~/"*) dir="$HOME/${dir#"~/"}" ;; /*) ;; *) die 1 "$at: the directory must start with / or ~/" ;; esac
   [[ "$dir" =~ ^[A-Za-z0-9._/\<\>-]+$ ]] || die 1 "$at: the directory holds other characters than letters, digits, . _ - /"

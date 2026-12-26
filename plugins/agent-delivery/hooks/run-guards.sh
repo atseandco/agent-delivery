@@ -29,6 +29,9 @@
 # The next tool call removes an ended lock, so that no finished or crashed review leaves the
 # session locked.
 #
+# In a session that nobody watches (AGENT_DELIVERY_DISPATCH, identity/dispatch.sh), the id of each call goes to
+# .claude/logs/runs/<session_id>.guards: the dispatcher stops everything when a tool ran without it.
+#
 # What a guard cannot decide, it refuses, and says why. A shell command can write files or run
 # git in ways no hook can fully read: the Bash guards recognise simple commands, and refuse a
 # command that hides one from them (a substitution, a shell or wrapper given a string, a git
@@ -647,6 +650,9 @@ case "${1:-}" in
   *) fail "usage: run-guards.sh session-start|pre-tool-use|subagent-start|subagent-stop|words" ;;
 esac
 
+if [ -n "${AGENT_DELIVERY_DISPATCH:-}" ]; then
+  mkdir -p "$ROOT/.claude/logs/runs" && field tool_use_id >> "$ROOT/.claude/logs/runs/$session.guards" || fail "cannot note this call in .claude/logs/runs"
+fi
 tool="$(field tool_name)"
 # The reviewer's own tool calls are its sign of life.
 if is_reader; then

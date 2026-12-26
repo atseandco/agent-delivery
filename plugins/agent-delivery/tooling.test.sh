@@ -146,6 +146,8 @@ ok "SKILL.md: a held point gives one question, its options and a recommendation"
 ok "SKILL.md: step 9 gives the evidence of each line of Done when, in the table that after-merge.sh reads" 'section 9 10 | flat | grep -F "| Done when | Evidence |" | grep -F "word for word" | grep -qF "not shown by this command"'
 ok "README: 1.24.0, the two commands and the two keys" 'grep -qF "| 1.24.0 |" "$ROOT/README.md" && grep -qF "agent-delivery-after-merge" "$ROOT/README.md" && grep -qF "agent-delivery-daily" "$ROOT/README.md" && grep -qF "\"risk_classes\"" "$ROOT/README.md" && grep -qF "\"deployments\"" "$ROOT/README.md"'
 ok "README: 1.25.0, the command and its key" 'grep -qF "| 1.25.0 |" "$ROOT/README.md" && grep -qF "claude-agent next <name>" "$ROOT/README.md" && grep -qF "\"launch_limits\"" "$ROOT/README.md"'
+ok "README: 1.26.0, the command, its stop and the machine" 'grep -qF "| 1.26.0 |" "$ROOT/README.md" && grep -qF "claude-agent dispatch --stop" "$ROOT/README.md" && grep -qF "identity/machine.md" "$ROOT/README.md"'
+ok "machine.md: what is not proven yet, and every bound that dispatch.sh reads" 'grep -qF "tests under rootless Docker" "$PLUG/identity/machine.md" && (for k in $(sed -n "s/^  for k in \(.*\); do$/\1/p" "$PLUG/identity/dispatch.sh"); do grep -qF "\"$k\"" "$PLUG/identity/machine.md" || exit 1; done)'
 ok "SKILL.md: step 9 says a disagreement first" 'section 9 10 | flat | grep -F "one line per disagreement" | grep -qF "repeats none"'
 ok "design-bp: applies decide diff, which settles nothing" 'grep -qF "decide diff" "$BS"'
 ok "README: 1.11.0 and what it needs of a product" 'grep -qF "| 1.11.0 |" "$ROOT/README.md"'
@@ -254,7 +256,7 @@ ok "fix-issue: SKILL.md holds the rules of the whole run" '(for h in "What is ne
 ok "fix-issue: an exit code other than 0 of a review is read in its file" 'flat < "$FX/agreement-review.md" | grep -qE "other than .0.*agreement-exits.md"'
 ok "design-bp: SKILL.md gives the file of each mode" '(for r in "explore explore" "write write" "revise deliver"; do set -- $r; grep -E "^- \`$1\`" "$BK" | grep -qF "steps/$2.md" || { echo "  no file for $1"; exit 1; }; done)'
 ok "README: 1.23.0, the tokens of a session, and the record's key" 'grep -qF "| 1.23.0 |" "$ROOT/README.md" && grep -qF "agent-delivery-tokens" "$ROOT/README.md" && grep -qF "\`claude_tokens\`" "$ROOT/README.md"'
-ok "plugin.json: 1.25.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.25.0 ]'
+ok "plugin.json: 1.26.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.26.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -151,6 +151,10 @@ jobs:
       - name: Withheld points
         run: bash plugins/agent-delivery/skills/fix-issue/withheld.test.sh
 
+      # Alone: it runs its own parts side by side, and waits on the clock.
+      - name: Work without anyone watching
+        run: bash plugins/agent-delivery/identity/claude-agent-dispatch.test.sh
+
       # Alone: it runs its own parts side by side.
       - name: Input of the second cycle of the diff review
         run: bash plugins/agent-delivery/skills/fix-issue/second-input.test.sh

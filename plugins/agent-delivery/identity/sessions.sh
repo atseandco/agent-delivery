@@ -1,4 +1,4 @@
-# Sourced by claude-agent-update.sh and by skills/board/after-merge.sh: is a Claude Code session open in a clone?
+# Sourced by claude-agent-update.sh, next.sh, skills/board/after-merge.sh and daily.sh: is a Claude Code session open in a clone?
 
 # open_sessions <clone>: the process numbers of the Claude Code sessions open in it. Two sources, since
 # neither is complete: the process table, for a process of Claude Code whose working directory is the
@@ -25,4 +25,24 @@ open_sessions() {
     || { ERR="\`claude agents --json\` failed"; return 1; }
   # shellcheck disable=SC2086
   SESSIONS="$(printf '%s\n' $found $out | sort -un | paste -sd ' ' -)"
+}
+
+# alive <pid> <start time> <boot>: whether that very process still runs, since a number is used again
+started_of() { sed 's/.*) //' "/proc/$1/stat" 2> /dev/null | cut -d ' ' -f 20; }   # field 22 of proc(5), after a name that may hold spaces
+alive() { [ -n "$2" ] && [ "$3" = "$(cat /proc/sys/kernel/random/boot_id)" ] && [ "$(started_of "$1")" = "$2" ]; }
+
+# What the dispatcher (dispatch.sh) started or set aside on this computer: a file for each session, <DISPATCH>/<owner>--<name>/<issue>-<session>.json,
+# and one, <issue>.held.json, for an item that it could not start without the maintainer
+DISPATCH="${XDG_STATE_HOME:-$HOME/.local/state}/agent-delivery/dispatch"
+records_of() { [ ! -d "$DISPATCH/${1/\//--}" ] || find "$DISPATCH/${1/\//--}" -maxdepth 1 -name '*.json' -exec cat {} + | jq -sc 'sort_by(.at)[]'; }   # <repository>
+
+# at_work <repository>: the sessions of the dispatcher whose worker still runs, as a JSON array
+at_work() {
+  local s pid started boot
+  records_of "$1" | jq -r 'select(.state == "started") | "\(.session) \(.pid) \(.started) \(.boot)"' | while read -r s pid started boot; do ! alive "$pid" "$started" "$boot" || echo "$s"; done | jq -Rsc 'split("\n")'
+}
+
+# dispatched <repository> <issue>: DISPATCHED says that the dispatcher started that item, which only a person may start again; empty when it did not
+dispatched() {
+  DISPATCHED="$(records_of "$1" | jq -rs --argjson n "$2" 'map(select(.issue == $n and .session != null and .cleared == null)) | last // empty | "the dispatcher has started it already, on \(.at) in \(.workspace | sub("^.*/"; "")): \(.why)"' | tr -d '\000-\037\177')"
 }

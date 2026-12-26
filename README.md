@@ -28,7 +28,7 @@ In `plugins/agent-delivery/`:
 | `hooks/` | `run-bounds.sh` stops a run that exceeds its duration, and refuses every tool call while the profile's bounds cannot be read, except the declared stop `setup`; `run-guards.sh` refuses an edit of the work tree while a reviewer runs, a push of a commit that does not contain a freshly fetched `origin/main`, a bypass of Git hooks, and a commit, a push or a `gh` command that publishes a withheld point (its header says what each guard recognises; a [PreToolUse](https://code.claude.com/docs/en/hooks) hook with `"onFailure": "block"`, which needs Claude Code 2.1.295 or later); `run-watch.sh`, with `run-watch.jq`, observes the step of a run and its loops, which the status line shows: see [See a run while it runs](#see-a-run-while-it-runs); `run-record.sh` prints that line, and publishes a record of each run on its issue. It is published at session end (`run-record.sh session-end`) only in a session launched by `identity/claude-agent.sh`, which raises Claude Code's 1.5-second SessionEnd budget to the hook's `timeout`: a plugin hook's `timeout` does not raise it ([SessionEnd](https://code.claude.com/docs/en/hooks-reference#sessionend)). In any other session, it is published at the next session start in the workspace (`run-record.sh session-start`). |
 | `templates/` | `pull_request_template.md`, the reference pull request template: see [What a product must hold](#what-a-product-must-hold). |
 | `bin/` | The commands a product's own skills call: see [Commands on the Bash tool's PATH](#commands-on-the-bash-tools-path). |
-| `identity/` | The GitHub App identity of an agent workspace, for git and `gh`, `claude-agent.sh`, the launcher of agent sessions, which also [starts the next piece of work](#start-the-next-piece-of-work), and `claude-agent-update.sh`, which brings the clones of a product to the version it pins; both run from a stable copy of this repository: see [its README](plugins/agent-delivery/identity/README.md). |
+| `identity/` | The GitHub App identity of an agent workspace, for git and `gh`, `claude-agent.sh`, the launcher of agent sessions, which also [starts the next piece of work](#start-the-next-piece-of-work) and [goes on without anyone watching](#go-on-without-anyone-watching), and `claude-agent-update.sh`, which brings the clones of a product to the version it pins; both run from a stable copy of this repository: see [its README](plugins/agent-delivery/identity/README.md). |
 
 The scripts need `bash`, `git`, `gh` and `jq`; the agreement review and both designs also need `pnpm` and the Codex
 CLI, and the identity needs `curl`, `openssl`, `flock` and the Doppler CLI.
@@ -323,6 +323,12 @@ It opens, after a yes, a session in a free workspace with the command of the fir
 
 Protected paths are read in the line `Code areas (forecast)`: a file, or a directory of which every path is protected, needs the maintainer's [approval](#what-opens-a-protected-path) before the launch. Anything finer is
 left to the check that `fix-issue` makes at its plan.
+
+## Go on without anyone watching
+
+`claude-agent dispatch <name>...` starts one item after another, within bounds, and sets aside what needs the maintainer, which `claude-agent daily` then names. It runs in an environment that root declared isolated, and refuses any other, where
+`--dry-run` says what it would start. `claude-agent dispatch --stop` ends everything. See
+[the launcher's README](plugins/agent-delivery/identity/README.md#go-on-without-anyone-watching) and [what the machine needs](plugins/agent-delivery/identity/machine.md).
 
 ## See a run while it runs
 
@@ -807,6 +813,7 @@ fixes the repository.
 | Nothing. **The text of the skills moved**: a skill of the product that applies the "Agreement review" section now reads `skills/fix-issue/agreement-review.md` of the plugin, and `agreement-exits.md` at an exit code other than `0`; "What is never published" is in `withheld.md`. `SKILL.md` keeps both headings, with the files' names. The run record has one more key, `claude_tokens`, and the status line shows the size of the context | 1.23.0 |
 | Nothing: `risk_classes` and `deployments` are optional. Without the first, no sheet of `daily.sh` is enough for a path that is not protected; without the second, a proof reports no deployment. **An earlier version refuses a profile that has one of them**: add them in the pull request that moves the pin to 1.24.0 or later, never before, and take them out in one that moves the pin back. A `Run stopped:` comment counts as an attempt only from a login of the profile | 1.24.0 |
 | Nothing: `launch_limits` is optional, and without it nothing limits `claude-agent next`. **An earlier version refuses a profile that has it**: add it in the pull request that moves the pin to 1.25.0 or later, never before, and take it out in one that moves the pin back. In the workspaces table of a computer, `next`, `board`, `daily` and `after-merge` can no longer name a workspace. A run record tells a stop only when a login of the profile declared it | 1.25.0 |
+| Nothing. In the workspaces table of a computer, `dispatch` can no longer name a workspace. `claude-agent dispatch` needs a machine of its own: see [Go on without anyone watching](#go-on-without-anyone-watching) | 1.26.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used
 the files listed at 1.3.0, without checking that they exist. The template's `## To weigh before merging`

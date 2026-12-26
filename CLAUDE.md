@@ -50,6 +50,7 @@ bash plugins/agent-delivery/hooks/run-watch.test.sh
 bash plugins/agent-delivery/identity/github-app-token.test.sh
 bash plugins/agent-delivery/identity/claude-agent.test.sh
 bash plugins/agent-delivery/identity/claude-agent-next.test.sh   # needs `script` (util-linux)
+bash plugins/agent-delivery/identity/claude-agent-dispatch.test.sh   # needs `script` (util-linux) and python3
 bash plugins/agent-delivery/identity/claude-agent-update.test.sh
 bash plugins/agent-delivery/skills/board/board.test.sh
 bash plugins/agent-delivery/skills/board/after-merge.test.sh

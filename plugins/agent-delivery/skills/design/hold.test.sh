@@ -19,6 +19,7 @@ limited "$W/h" answer; expect "answer: unavailable" 6 $?
 ok "answer: recorded as unavailable, with its time" '[ "$(st "$W/h" ".calls[-1] | [.name, .status, (.ended | type)] | join(\",\")")" = "answer-codex,unavailable,number" ]'
 ok "hold: says that the design is not ended" 'grep -qF "ON HOLD, not ended" "$W/log"'
 ok "hold: what Codex reported, once" '[ "$(grep -cF "design: Codex reported: $LIMITED" "$W/log")" = 1 ]'
+ok "hold: nothing kept for a dispatcher in a supervised session" '[ -z "$(find "$W" -name "s9.reviewer")" ]'
 ok "hold: the time of the reset" 'grep -qF "design: Codex gives the reset at Dec 26th, 2026 11:06 PM" "$W/log"'
 ok "hold: the calls done" 'grep -qxF "design: done, and not made again: answer (Claude)" "$W/log"'
 ok "hold: the exact line, alone on its line" 'grep -qxF "/agent-delivery:design $W/h" "$W/log"'
@@ -39,12 +40,15 @@ ok "hold: every call done, and the facts" 'grep -qxF "design: done, and not made
 cp -r "$W/h" "$W/hv"
 D record "$W/h"; expect "an unavailable reviewer is no agreement: no record" 12 $?
 D resume "$W/h"; expect "taken up: the verdict" 0 $?
+export AGENT_DELIVERY_DISPATCH=x AGENT_DELIVERY_SESSION=s9; KEPT="$P/.claude/logs/runs/s9.reviewer"   # as in a session of `claude-agent dispatch`
 limited "$W/h" verdict; expect "verdict: unavailable a second time" 6 $?
+ok "a session of the dispatcher: what Codex said is kept for it" '[ "$(cat "$KEPT")" = "ERROR: $LIMITED" ]'
 ok "on hold again" 'grep -qF "ON HOLD, not ended" "$W/log" && [ "$(st "$W/h" ".calls[-1].status")" = unavailable ]'
 D codex "$W/h" verdict; expect "the second hold is lifted by nobody else either" 12 $?
 D resume "$W/h"; expect "taken up a second time" 0 $?
 ok "taken up: the verdict is next" 'grep -qF "design: next, verdict, Codex" "$W/log"'
 verdict "$W"/v-D*.json | codex "$W/h" verdict; expect "verdict: then available" 0 $?
+ok "a session of the dispatcher: nothing is kept once Codex has answered" '[ ! -e "$KEPT" ]'; unset AGENT_DELIVERY_DISPATCH AGENT_DELIVERY_SESSION
 ok "twice unavailable: still the fourth call" '[ "$(counted)" = "call 4 of 6" ]'
 choice D2 ".decision = \"revised D2\" | .revision = {replacement_taken: true, why: \"it holds\"}" > "$W/r.json"
 proposal "$W/r.json" | claude "$W/h" revision; expect "the revision still has its place in the limit" 0 $?
