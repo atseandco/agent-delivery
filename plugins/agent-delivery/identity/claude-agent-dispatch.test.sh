@@ -392,6 +392,9 @@ while :; do sleep 0.2 8>&-; done
 DEAF
 W="$W" bash "$W/deaf.sh" "$STATE" & BG+=($!); upto '[ -s "$STATE/dispatcher.json" ]'
 at=$(date +%s); stop > /dev/null; expect "stop: a dispatcher that lost the first request is asked again, long before it is killed" "2 yes" "$(cat "$W/heard") $([ $(($(date +%s) - at)) -le 10 ] && echo yes)"
+# The CI met it: a session that ends between two readings counted for all that it may spend, and no more as one under way, which ended the day
+jq -n --arg at "$(date -u +%FT%TZ)" '{at: $at, state: "started", budget: 5, cost: null}' > "$W/rec"; jq '.state = "ended" | .cost = 1' "$W/rec" > "$W/rec.ended"
+expect "the spending and the sessions under way are those of one moment" "5 1" "$(eval "$(sed -n '/^totals() {/,/^}/p' "$SID/dispatch.sh")"; every_record() { cat "$W/rec"; cp "$W/rec.ended" "$W/rec"; }; DAY="" FLOOR=0; totals; echo "$SPENT $LIVE")"
 }
 
 "section_$1"

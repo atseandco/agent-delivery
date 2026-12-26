@@ -377,10 +377,10 @@ once() { [ "${TOLD[$1]:-}" = "$2" ] || { TOLD[$1]="$2"; say "$2"; }; }   # <subj
 
 totals() { # LIVE sessions under way, and the day so far: COUNT sessions, SPENT dollars at most, and UNTIL, when a quota is back; fails, with ERR
   local day floor; day="$(date -u +%F)"
-  read -r COUNT SPENT UNTIL < <(every_record -exec cat {} + | jq -rs --arg d "$day" '"\([.[] | select(.at[:10] == $d)] | length) \([.[] | select(.state == "started" or .at[:10] == $d or (.ended_at // "")[:10] == $d) | .cost // .budget] | add // 0) \([.[].limit_until | numbers] | max // 0 | floor)"' 2> /dev/null) \
-    && [ -n "$UNTIL" ] || { ERR="the records of the sessions cannot be read in $DISPATCH"; return 1; }
+  # In one reading: a session that ends between two would count for its whole budget, and no more as one under way
+  read -r COUNT SPENT UNTIL LIVE < <(every_record -exec cat {} + | jq -rs --arg d "$day" '"\([.[] | select(.at[:10] == $d)] | length) \([.[] | select(.state == "started" or .at[:10] == $d or (.ended_at // "")[:10] == $d) | .cost // .budget] | add // 0) \([.[].limit_until | numbers] | max // 0 | floor) \(map(select(.state == "started")) | length)"' 2> /dev/null) \
+    && [ -n "$LIVE" ] || { ERR="the records of the sessions cannot be read in $DISPATCH"; return 1; }
   # What this very process has seen cannot become less within a day
-  LIVE="$(every_record -exec cat {} + | jq -s 'map(select(.state == "started")) | length')"
   floor="$(jq -n --arg a "$DAY" --arg b "$day" --argjson c "$COUNT" --argjson f "$FLOOR" '$a == $b and $c < $f')"
   [ "$floor" = false ] || { ERR="the records of the sessions in $DISPATCH were changed: $COUNT today, and $FLOOR were seen"; return 1; }
   DAY="$day" FLOOR="$COUNT"
