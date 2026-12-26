@@ -6,11 +6,18 @@
 #   run-bounds.sh pre-tool-use    PreToolUse: refuses every tool call once the run has
 #                                 lasted minutes_per_run, except the command that
 #                                 declares the stop (skills/fix-issue/declare-stop.sh of the plugin)
+#   run-bounds.sh began <session> no hook: prints the time from which minutes_per_run counts, for pr-checks.sh and
+#                                 declare-stop.sh; nothing when the session has no start
 #
 # The limit comes from run_bounds of the repository profile, .claude/agent-profile.json
 # (AGENT_PROFILE overrides it, for tests).
 # The start of a run is kept per session in .claude/logs/runs/<session_id>.start, which git
 # ignores. Nothing here reads the status line.
+#
+# The time that a run did not work is left out in one case (atseandco/agent-delivery#59): a session of the dispatcher, whose worker
+# (identity/dispatch.sh) measured in the stream how long it waited for a quota, or between its end and its return, and keeps it in the
+# session's record. The record is read only for that very session, at work, while that worker lives; when anything of it is
+# missing or cannot be, the time counts. A supervised session has no such record: all its time counts.
 #
 # A missing tool or an unreadable bounds file refuses the tool call (exit 2, message on
 # stderr) rather than letting the bound stop acting silently. One command still runs without
@@ -28,6 +35,26 @@ STOP_SCRIPT="$PLUGIN/skills/fix-issue/declare-stop.sh"
 fail() { echo "run-bounds: $1" >&2; exit 2; }
 
 command -v jq >/dev/null 2>&1 || fail "jq is required to check the run bounds; install it or stop the run"
+
+# left_out <session> <start>: the seconds that its record leaves out, 0 in doubt; then when its worker looked last, for a record that is believed
+left_out() {
+  local f waited looked pid started boot
+  [ -n "${AGENT_DELIVERY_DISPATCH:-}" ] && [ "${AGENT_DELIVERY_SESSION:-}" = "$1" ] && . "$PLUGIN/identity/sessions.sh" 2>/dev/null || { echo 0; return; }
+  for f in "$AGENT_DELIVERY_DISPATCH"/*/*-"$1"*.json; do
+    { read -r waited && read -r looked && read -r pid && read -r started && read -r boot; } < <(jq -r --arg s "$1" --argjson most "$(( $(date +%s) - $2 ))" \
+      'select(.session == $s and .state == "started" and (.waited | type) == "number" and .waited >= 0 and .waited <= $most) | (.waited | floor), (.looked | numbers | floor) // 0, .pid, .started, .boot' "$f" 2>/dev/null) || continue
+    if alive "$pid" "$started" "$boot"; then echo "$waited $looked"; return; fi
+  done
+  echo 0
+}
+
+if [ "${1:-}" = began ]; then
+  case "${2:-}" in ''|*[!A-Za-z0-9._-]*) exit 0 ;; esac
+  started="$(cat "$STATE/$2.start" 2>/dev/null)"
+  case "$started" in ''|*[!0-9]*) exit 0 ;; esac
+  read -r out _ < <(left_out "$2" "$started")
+  echo $(( started + out )); exit 0
+fi
 
 input="$(cat)"
 session="$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null)" || fail "hook input is not JSON"
@@ -55,8 +82,8 @@ declared_stop() {
 
 case "${1:-}" in
   session-start)
-    # A resumed or compacted session keeps the start it already has; a new one gets now.
-    note_start
+    # A resumed or compacted session keeps the start it already has; a new one gets now. The file's date tells the dispatcher that this hook ran
+    note_start; touch "$start_file"
     exit 0
     ;;
   pre-tool-use)
@@ -77,13 +104,20 @@ case "${1:-}" in
     started="$(cat "$start_file")"
     case "$started" in ''|*[!0-9]*) fail "unreadable start in $start_file" ;; esac
     now="$(date +%s)"
-    elapsed=$(( (now - started) / 60 ))
-    if awk -v e="$elapsed" -v l="$limit" 'BEGIN { exit !(e < l) }'; then
-      exit 0
-    fi
+    within() { # whether the run is below its bound
+      looked=""; read -r out looked < <(left_out "$session" "$started")
+      elapsed=$(( (now - started - out) / 60 )); awk -v e="$elapsed" -v l="$limit" 'BEGIN { exit !(e < l) }'
+    }
+    within && exit 0
 
     # Past the bound, only the command that declares the stop runs.
     declared_stop && exit 0
+
+    # The worker of a session that nobody watches looks every few seconds: a wait that has just ended may not be in its record yet. Its next look settles it
+    for ((i = 0; i < 40; i++)); do
+      [ -n "$looked" ] && [ "$looked" -le "$now" ] || break
+      sleep 0.5; within && exit 0
+    done
 
     reason="Run bound reached: duration. This run has lasted $elapsed minutes; the limit is $limit minutes (minutes_per_run in the repository profile). Every tool call is now refused except one: declare the stop on the issue with $STOP_SCRIPT <issue> duration \"$elapsed min\" \"$limit min\" \"<what was done: branch, commits, pull request, last step reached>\". Then report the same in the conversation and stop."
     [ -z "$opened" ] || reason="Run bound reached: duration. This run has lasted $elapsed minutes; the limit is $limit minutes (minutes_per_run in the repository profile). Its pull request $opened is open. Declare no stop: say in the conversation what is known of its checks, and end. Every tool call is now refused."
