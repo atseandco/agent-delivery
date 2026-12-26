@@ -35,8 +35,8 @@ one() { jq -cn --arg c "$1" --arg o "${2:-ok}" '[{tool_name: "Bash", tool_input:
 run() { batch s1 "$(one "$@")"; }                                     # a Bash call of session s1, and what it answered
 edit() { # <file> <new content>: an Edit of session s1, done before its event as it is in a session
   printf '%s\n' "$2" > "$1"; batch s1 "$(jq -cn --arg f "$1" '[{tool_name: "Edit", tool_input: {file_path: $f, old_string: "x", new_string: "y"}, tool_response: "The file has been updated"}]')"; }
-line() { # <session> [<model>]
-  env CLAUDE_PROJECT_DIR="$P" RUN_LOG_DIR="$L" "$PLUG/hooks/run-record.sh" statusline <<<"{\"session_id\":\"$1\",\"model\":{\"display_name\":\"${2:-Opus}\"},\"cost\":{\"total_cost_usd\":1.5,\"total_duration_ms\":3600000}}"; }
+line() { # <session> [<model> [<tokens of the context>]]
+  env CLAUDE_PROJECT_DIR="$P" RUN_LOG_DIR="$L" "$PLUG/hooks/run-record.sh" statusline <<<"{\"session_id\":\"$1\",\"model\":{\"display_name\":\"${2:-Opus}\"},\"cost\":{\"total_cost_usd\":1.5,\"total_duration_ms\":3600000}${3:+,\"context_window\":{\"total_input_tokens\":$3\}}}"; }
 TODAY='Opus · est. $1.5 · 60 min'
 ago() { jq -c --argjson m "$2" '.steps[-1].began -= $m * 60' "$L/$1.watch.json" > "$W/ago" && cp "$W/ago" "$L/$1.watch.json"; }
 fresh() { rm -f "$L"/*; git -C "$P" switch -q main; git -C "$P" checkout -q .; start s1 289; }
@@ -146,6 +146,8 @@ fresh; run "$F/declare-stop.sh 289 reviewer-unavailable - - x" "declared: u"; fo
 jq -c '.issue = 12345 | .live.what = "AVeryLongFileNameIndeed.cs" | .steps[-1].began -= 99999' "$L/s1.watch.json" > "$W/ago"; cp "$W/ago" "$L/s1.watch.json"
 long="$(line s1 "A model with a very long display name (1M context)")"
 ok "never more than 100 columns, the alert, the issue and the step first" '[ "${#long}" -le 100 ] && [[ "$long" == "LOOP 3x back and forth"*"#12345 · 10 stopped (reviewer-unavailable) "* ]]'
+fresh; is "the size of the context, after the attempt (issue #46)" "#289 · 1 read 0 min · attempt 1/3 · context 367k · $TODAY" "$(line s1 Opus 366892)"
+ok "  a long model's name goes before it does" '[[ "$(line s1 "A model with a very long display name (1M context), and more" 366892)" == *"attempt 1/3 · context 367k · est."* ]]'
 echo '{"steps": [' > "$L/s1.watch.json"; is "a broken state: the line of today" "$TODAY" "$(line s1)"
 run "git status"; ok "  the hook lets the call through, says so in the log, and leaves it aside" '[ "$(grep -c "run-watch.*s1.watch.json" "$L/errors.log")" = 1 ] && [ ! -e "$L/s1.watch.json" ]'
 echo '{"steps": [], "issue": 1}' > "$L/s1.watch.json"; is "a state without a step: the line of today" "$TODAY" "$(line s1)"

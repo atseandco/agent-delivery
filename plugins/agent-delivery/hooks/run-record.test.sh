@@ -42,6 +42,13 @@ runfile() { ls "$L"/run-*.json 2>/dev/null | grep -v published | head -1; }
 out="$(rr statusline <<<'{"session_id":"s1","model":{"display_name":"Opus"},"cost":{"total_cost_usd":0.5,"total_duration_ms":120000}}')"; expect "statusline" 0 $?
 ok "statusline: snapshot written" '[ "$(jq -r .cost_usd "$L/s1.cost.json")" = 0.5 ]'
 ok "statusline: prints a line" '[ "$out" = "Opus · est. \$0.5 · 2 min" ]'
+# The size of the context (issue #46), as Claude Code gives it; without a request yet, it gives none, and nothing is shown
+line() { rr statusline <<<"{\"session_id\":\"s0\",\"model\":{\"display_name\":\"Opus\"},\"cost\":{\"total_cost_usd\":0.5,\"total_duration_ms\":120000}$1}"; }
+ok "statusline: the size of the context" '[ "$(line ",\"context_window\":{\"total_input_tokens\":123456}")" = "Opus · context 123k · est. \$0.5 · 2 min" ]'
+ok "statusline: a small context is not shown as 0k" '[ "$(line ",\"context_window\":{\"total_input_tokens\":400}")" = "Opus · context 1k · est. \$0.5 · 2 min" ]'
+for none in '' ',"context_window":null' ',"context_window":{"total_input_tokens":null}' ',"context_window":{"total_input_tokens":0}' ',"context_window":{"total_input_tokens":"x"}'; do
+  ok "statusline: no size, none shown: ${none:-no key}" '[ "$(line "$none")" = "Opus · est. \$0.5 · 2 min" ]'
+done
 # 2. Another command starts no run
 rr expansion <<<'{"session_id":"s1","command_name":"deliver-bp","command_args":"BP-002"}'; expect "other command" 0 $?
 ok "other command: no run" '[ -z "$(runfile)" ]'
@@ -206,6 +213,25 @@ for broken in '{"run_id": "s17-1", "steps": [{"step": 9, "name": "push", "cycle"
 done
 echo '[]' > "$G/comments.json"; cp "$W/earlier.json" "$L/run-s14-2.json"; rr publish; last_record
 ok "a record closed by an earlier version has neither key: it did not measure" 'jq -e ".run_id == \"s14-2\" and (has(\"steps\") or has(\"alerts\") | not)" "$j" >/dev/null'
+
+# 16. The tokens of each step (issue #46), from the session's transcript, whose path the hook receives; null when it cannot be read, never zero
+TR="$W/projects/s20.jsonl"; mkdir -p "$W/projects/s20/subagents"
+asked() { jq -cn --arg id "$1" --argjson at "$2" --arg c "$3" '{type: "assistant", timestamp: ($at | todate), cwd: "/r", message: {id: $id, model: "m-1", usage: {input_tokens: 1, cache_read_input_tokens: 10, cache_creation_input_tokens: 5, output_tokens: 2},
+  content: [{type: "tool_use", id: ("t" + $id), name: "Bash", input: {command: $c}}]}}'; }
+recorded() { # <session> <transcript path>: a run of that session, closed one second or more after it began, and its record in $j
+  echo '[]' > "$G/comments.json"; rm -f "$L"/run-*.json; rr expansion <<<"{\"session_id\":\"$1\",\"transcript_path\":\"$2\",\"command_name\":\"fix-issue\",\"command_args\":\"290\"}"; se="$(jq -r .started_epoch "$(runfile)")"
+  { asked m0 "$((se - 60))" "ls"; jq -cn --argjson at "$se" '{type: "user", timestamp: ($at | todate), message: {content: "<command-name>/agent-delivery:fix-issue</command-name> secret-text"}}'
+    asked m1 "$se" "gh issue view 290 secret-text"; asked m2 "$se" "/p/review.sh noids /s/secret-text"; } > "$TR"
+  jq -c '.message.id = "a1"' <(asked a1 "$se" x) > "${TR%.jsonl}/subagents/agent-1.jsonl"; echo '{"agentType": "agent-delivery:reviewer"}' > "${TR%.jsonl}/subagents/agent-1.meta.json"
+  rr session-end <<<"{\"session_id\":\"$1\",\"reason\":\"other\"}"; last_record; }
+recorded s20 "$TR"
+ok "the tokens of each step, of this run only" '[ "$(jq -c "[.claude_tokens.steps[] | [.step, .name, .cycle, .requests, .input, .cache_read, .cache_write, .output]]" "$j")" = "[[1,\"read\",null,1,1,10,5,2],[2,\"plan\",null,1,1,10,5,2]]" ]'
+ok "  of each subagent, and the context" '[ "$(jq -c "[(.claude_tokens.subagents[] | [.agent, .step, .requests, .output]), .claude_tokens.context_peak, .claude_tokens.compactions]" "$j")" = "[[\"agent-delivery:reviewer\",2,1,2],16,0]" ]'
+ok "  neither a text, nor the transcript's path, nor what its tools returned" '! grep -qE "secret-text|projects|transcript" "$j" && jq -e ".claude_tokens | has(\"largest\") or has(\"tools\") | not" "$j" > /dev/null'
+recorded s21 "$W/projects/gone.jsonl"; ok "a transcript that is not there: null" 'jq -e "has(\"claude_tokens\") and .claude_tokens == null" "$j" > /dev/null'
+recorded s22 ""; ok "no path was given: null" 'jq -e "has(\"claude_tokens\") and .claude_tokens == null" "$j" > /dev/null'
+echo '[]' > "$G/comments.json"; rm -f "$L"/run-*.json; cp "$W/earlier.json" "$L/run-s14-2.json"; rr publish; last_record
+ok "a record closed by an earlier version does not have the key" 'jq -e "has(\"claude_tokens\") | not" "$j" > /dev/null'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -122,13 +122,13 @@ If it refuses something you believe right, say which check and why, and end: do 
 
 ## 5. Review, push, pull request
 
-The section "Agreement review" of `${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/SKILL.md` applies with the differences that step 4 of the skill gives, and
+"Agreement review", `${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/agreement-review.md`, applies with the differences that step 4 of the skill (`${CLAUDE_PLUGIN_ROOT}/skills/design-bp/steps/write.md`) gives, and
 these: `<step>` is `contract`; the check is the one above; a finding that needs the maintainer, by the list at the top, is a second
 request (step 3), `opened_by` "review". ADR-ORG-017 section 4, an earlier P1 settled at the plan review, does not apply: a P1 still open after the last
 cycle gives a draft, with the finding. A P0 or a regression ends the run, its work pushed with `--unfinished`. The commands `review`, `ran`,
 `push`, `post` with `trace`, and `calls` are those of the skill.
 
-Open one pull request, as step 5 of the skill says, with this body:
+Open one pull request, as step 5 of the skill says (`${CLAUDE_PLUGIN_ROOT}/skills/design-bp/steps/deliver.md`), with this body:
 
 1. First line: the one that `push` printed, with the protected paths and their approval.
 2. The short view, read in two minutes: what is built; each structural choice, with its record; what refuses, and what protects data; what stays open.

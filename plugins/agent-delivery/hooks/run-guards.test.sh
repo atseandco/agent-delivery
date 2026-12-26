@@ -318,11 +318,11 @@ snippets() {
         + [ gsub("\n *```[\\s\\S]*?\n *```"; "\n") | scan("`([^`]+)`")[0] ] )[]
     | gsub("^ +"; "") | gsub("\n +"; "\n")
     | select(test("\\.sh\"? +[^ ]|\\.sh\n|\\$[RS]\\b") and (test("^[a-z-]+\\.sh [a-z-]+$") | not) and (test("\\.test\\.sh") | not))
-    | gsub("\\$\\{CLAUDE_PLUGIN_ROOT\\}"; $plug) | gsub("\\$ARGUMENTS"; "9")
+    | gsub("\\$\\{CLAUDE_PLUGIN_ROOT\\}"; $plug) | gsub("\\$ARGUMENTS|<issue>"; "9")
     | gsub("<[^<>\n]*>"; "x") | gsub("[\\[\\]]"; "")
     | {section: $section, cmd: .}' "$1"
 }
-snippets "$PLUG/skills/fix-issue/SKILL.md" > "$W/7.fix"; snippets "$PLUG/skills/design/SKILL.md" > "$W/7.design"
+for f in "$PLUG"/skills/fix-issue/{SKILL,withheld,stops,agreement-*,steps/*}.md; do snippets "$f"; done > "$W/7.fix"; for f in SKILL exit-codes; do snippets "$PLUG/skills/design/$f.md"; done > "$W/7.design"
 ok "snippets: found in both skills" '[ "$(wc -l < "$W/7.fix")" -ge 20 ] && [ "$(wc -l < "$W/7.design")" -ge 8 ]'
 # Each is one complete command: the script's full path, no variable, operator, cd or second line
 complete() { # <name> <snippets>
@@ -337,7 +337,7 @@ for s in fix-issue design; do
 done
 # Meant to run during a review: the agreement review's commands, the declared stop, and any other
 # call to review.sh, in either skill. design.sh is not: its section 2 waits while Codex runs.
-jq -c 'select((.section | startswith("Agreement review")) or (.cmd | test("/(review|declare-stop)\\.sh |\\$R\\b")))' "$W/7.fix" "$W/7.design" > "$W/7.review"
+jq -c 'select((.section | test("^(Agreement review|One cycle|Deciding|The exit codes of a review|An earlier P1)")) or (.cmd | test("/(review|declare-stop)\\.sh |\\$R\\b")))' "$W/7.fix" "$W/7.design" > "$W/7.review"
 ok "snippets: the review's commands are among them" \
   '(for c in guard compare check repeat mark idsfile noids pending decide codex obligations targeted settle; do grep -qE "review.sh $c |\\\$R $c " "$W/7.review" || exit 1; done; grep -qF "declare-stop.sh" "$W/7.review")'
 hook subagent-start "$(sub SubagentStart s1 "$RV" a7)" >/dev/null
@@ -356,12 +356,12 @@ done
 kill "$SLEEPER"; wait "$SLEEPER" 2>/dev/null; rm -f "$LOCKS/codex.$SLEEPER"; SLEEPER=""
 
 # 8. design-bp (issue #12): each command it gives, run alone, is one the guards let through
-for f in SKILL software-contract; do if [ -f "$PLUG/skills/design-bp/$f.md" ]; then snippets "$PLUG/skills/design-bp/$f.md"; fi; done > "$W/7.bp"
+for f in SKILL software-contract steps/explore steps/decide steps/write steps/deliver; do if [ -f "$PLUG/skills/design-bp/$f.md" ]; then snippets "$PLUG/skills/design-bp/$f.md"; fi; done > "$W/7.bp"
 ok "snippets: found in design-bp" '[ "$(wc -l < "$W/7.bp")" -ge 15 ]'
 ok "snippets: each command of a split is among them" \
   '(for c in "split " "prepare x proposal" "prepare x common" "prepare x revision" "accept x proposal" "codex x proposal" "codex x verdict" "codex x last-verdict" "settle " "post 9 x split" "issues " "next "; do grep -qF "bp.sh $c" "$W/7.bp" || { echo "  absent: $c"; exit 1; }; done)'
 ok "snippets: each command of the contract is among them (issue #19)" \
-  '(for c in "bp.sh contract x x x" "bp.sh design x x x" "bp.sh blocked x x x" "post x x contract" "post x x blocked" "check-contract.sh x"; do grep -qF "$c" "$W/7.bp" || { echo "  absent: $c"; exit 1; }; done)'
+  '(for c in "bp.sh contract 9 x x" "bp.sh design 9 x x" "bp.sh blocked 9 x x" "post 9 x contract" "post 9 x blocked" "check-contract.sh x"; do grep -qF "$c" "$W/7.bp" || { echo "  absent: $c"; exit 1; }; done)'
 complete design-bp "$W/7.bp"
 ok "design-bp: says how to run a command before the first snippet" \
   'awk "/\`\`\`bash/ { exit } { print }" "$PLUG/skills/design-bp/SKILL.md" 2>/dev/null | tr "\n" " " | grep -qF "no variable, no \`cd\`, no operator"'

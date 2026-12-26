@@ -54,11 +54,17 @@ ok "bin: every file is named agent-delivery-*" '[ -n "$cmds" ] && [ -z "$badname
 ok "bin: every file is executable" '[ -z "$notx" ]'
 [ -z "$notx" ] || printf '%s\n' "$notx" | sed 's/^/  /'
 
+# What fix-issue says, in the order of a run (issue #46): SKILL.md holds what serves the whole run, and each other file is read at the step that
+# needs it. FS is all of them but SKILL.md, the issue's number written as in SKILL.md, whose own rules are checked apart
+FX="$PLUG/skills/fix-issue"; FS="$(mktemp)"; trap 'rm -f "$FS"' EXIT
+FILES="steps/1-read steps/2-plan steps/3-change steps/7-review steps/8-deliver steps/10-report withheld stops agreement-review agreement-exits agreement-settle"
+for f in $FILES; do cat "$FX/$f.md" 2>/dev/null; echo; done | sed 's/<issue>/$ARGUMENTS/g' > "$FS"
+
 # 6. The skill reaches its scripts through the plugin root, never through a repository path
-ok "SKILL.md: scripts through \${CLAUDE_PLUGIN_ROOT}" '! grep -nE "(^|[^}])/?\.claude/(skills|hooks|agents|identity)/" "$PLUG/skills/fix-issue/SKILL.md"'
+ok "SKILL.md: scripts through \${CLAUDE_PLUGIN_ROOT}" '! grep -nE "(^|[^}])/?\.claude/(skills|hooks|agents|identity)/" "$PLUG/skills/fix-issue/SKILL.md" "$FS"'
 
 # 7. Step 1 stops when a file the skill reads is missing (issue #9)
-ok "SKILL.md: step 1 runs profile.sh files" 'sed -n "/^## 1\./,/^## 2\./p" "$PLUG/skills/fix-issue/SKILL.md" | grep -qF "profile.sh files"'
+ok "SKILL.md: step 1 runs profile.sh files" 'sed -n "/^## 1\./,/^## 2\./p" "$FS" | grep -qF "profile.sh files"'
 
 # 8. The design skill (issue #11)
 DS="$PLUG/skills/design/SKILL.md"; DA="$PLUG/agents/designer.md"
@@ -76,21 +82,22 @@ ok "agent: designer is not told of a second answer" '[ -f "$DA" ] && ! grep -qiE
 # One path to Codex: review.sh alone runs it and holds the sandbox logic
 runs="$(cd "$PLUG" && git ls-files -co --exclude-standard . | grep -v -E '\.test\.sh$' | grep -E '\.sh$|/bin/' | while IFS= read -r f; do grep -lE '^[^#]*(codex exec|mountinfo|default_permissions)' "$f"; done | paste -sd, -)"
 ok "one script runs codex: review.sh" '[ "$runs" = skills/fix-issue/review.sh ]'
-ok "SKILL.md: fix-issue's step 2 reads the design's checks" 'sed -n "/^## 2\./,/^## 3\./p" "$PLUG/skills/fix-issue/SKILL.md" | grep -qF "design-checks.sh"'
-ok "SKILL.md: the design line's exact format" 'grep -qF "Implements design: <record>, checks <V1, V2 ...>" "$PLUG/skills/fix-issue/SKILL.md"'
+ok "SKILL.md: fix-issue's step 2 reads the design's checks" 'sed -n "/^## 2\./,/^## 3\./p" "$FS" | grep -qF "design-checks.sh"'
+ok "SKILL.md: the design line's exact format" 'grep -qF "Implements design: <record>, checks <V1, V2 ...>" "$FS"'
 
 # 9. A missing setup and what a pull request asks to weigh (issue #17)
-section() { sed -n "/^## $1\./,/^## $2\./p" "$PLUG/skills/fix-issue/SKILL.md"; }
+section() { sed -n "/^## $1\./,/^## $2\./p" "$FS"; }
 ok "SKILL.md: step 1 declares a missing setup as setup, never as failure" 'section 1 2 | grep -qF "reason \`setup\`" && ! section 1 2 | grep -qF "\`failure\`"'
 ok "SKILL.md: step 9 says what to weigh" 'section 9 10 | grep -qF "To weigh before merging"'
 ok "README: names every file the check requires, and the reference template" \
   '(for f in .claude/agent-profile.json .github/pull_request_template.md AGENTS.md CLAUDE.md decisions_index issues.convention instructions templates/pull_request_template.md "profile.sh files"; do grep -qF -- "$f" "$ROOT/README.md" || exit 1; done)'
 
 # 10. The skill that designs a Business Process (issue #12)
-BS="$PLUG/skills/design-bp/SKILL.md"; BR="$PLUG/skills/design-bp/derivation-rules.md"
-ok "skill: design-bp's frontmatter names it" 'front "$BS" | grep -qx "name: design-bp"'
-ok "skill: design-bp runs only when a person asks" 'front "$BS" | grep -qx "disable-model-invocation: true"'
-ok "design-bp: under 500 lines" '[ -f "$BS" ] && [ "$(wc -l < "$BS")" -lt 500 ]'
+BK="$PLUG/skills/design-bp/SKILL.md"; BS="$(mktemp)"; trap 'rm -f "$FS" "$BS"' EXIT
+{ cat "$BK"; for f in explore decide write deliver; do cat "$PLUG/skills/design-bp/steps/$f.md" 2>/dev/null; done; } | sed 's/<issue>/$ARGUMENTS/g' > "$BS"   # in the order of a run
+BR="$PLUG/skills/design-bp/derivation-rules.md"
+ok "skill: design-bp's frontmatter names it" 'front "$BK" | grep -qx "name: design-bp"'
+ok "skill: design-bp runs only when a person asks" 'front "$BK" | grep -qx "disable-model-invocation: true"'
 ok "design-bp: scripts through \${CLAUDE_PLUGIN_ROOT}" '[ -f "$BS" ] && ! grep -nE "(^|[^}])/?\.claude/(skills|hooks|agents|identity)/" "$BS"'
 ok "design-bp: declares no stop, and starts no skill" '[ -f "$BS" ] && ! grep -qF "declare-stop.sh" "$BS"'
 ok "design-bp: applies the agreement review, never a copy" 'grep -qF "Agreement review" "$BS" && ! grep -qF "sandbox" "$BS"'
@@ -111,8 +118,8 @@ ok "design-bp: an issue that the last split does not name is not designed" 'part
 ok "agent: designer knows its call for a split" 'grep -qF "how a feature is split" "$DA"'
 
 # 11. A refused output, the checks of the pull request, a reviewer that cannot start (issue #23)
-FS="$PLUG/skills/fix-issue/SKILL.md"; flat() { tr -s '[:space:]' ' '; }
-ok "SKILL.md: exit 5 is asked for once more, in the same cycle, by a script" 'sed -n "/^### One cycle/,/^### The ledger/p" "$FS" | flat | grep -E "review.sh repeat <dir>/<step>-c<n>-<reviewer>" | grep -qF "same cycle"'
+flat() { tr -s '[:space:]' ' '; }
+ok "SKILL.md: exit 5 is asked for once more, in the same cycle, by a script" 'sed -n "/^### The exit codes of a review/,/^### An earlier P1/p" "$FS" | flat | grep -E "review.sh repeat <dir>/<step>-c<n>-<reviewer>" | grep -qF "same cycle"'
 ok "SKILL.md: step 10 waits for the checks, and declares nothing" 'section 10 11 | sed "/^## Bounds/,\$d" | flat | grep -F "pr-checks.sh" | grep -qF "Declare no stop"'
 ok "SKILL.md: what a container of the run may mount" 'flat < "$FS" | grep -qiE "container .{0,60}mounts only a directory of (its|the) scratch directory"'
 ok "SKILL.md: going on after exit 6, in the same session" 'flat < "$FS" | grep -qE "same session"'
@@ -120,7 +127,7 @@ ok "design-bp: the repeat is within its bounds" 'sed -n "1,/^## 1\./p" "$BS" | f
 ok "README: 1.8.0 and what it needs of a product" 'grep -qF "| 1.8.0 |" "$ROOT/README.md" && grep -qF "pr-checks.sh" "$ROOT/README.md"'
 
 # 12. Both reviewers at the same time, and what they rest on (issue #10)
-cycle() { sed -n "/^### One cycle/,/^### The ledger/p" "$FS" | flat; }
+cycle() { { sed -n "/^### One cycle/,/^### The ledger/p" "$FS"; sed -n "/^### The exit codes of a review/,/^### An earlier P1/p" "$FS"; } | flat; }
 ok "SKILL.md: both inputs first, then both reviewers together, and the cycle waits for both" 'cycle | grep -F "both inputs are built, marked and scanned" | grep -F "start together" | grep -qF "waits for both"'
 ok "SKILL.md: a failure of one does not lose the other" 'cycle | grep -F "is kept" | grep -qF "not asked again"'
 ok "SKILL.md: a repeat does not wait for the other reviewer" 'cycle | grep -qF "does not wait for the other reviewer"'
@@ -218,7 +225,33 @@ ok "SKILL.md: same: decide takes the first output" 'deciding | grep -F "\`same\`
 ok "SKILL.md: the pull request names the input given and the rule" 'section 10 11 | flat | grep -qF "the \`second:\` line"'
 ok "design-bp and design: nothing of it" '! grep -rqE "review.sh (version|second)|second-input" "$PLUG/skills/design-bp" "$PLUG/skills/design"'
 ok "README: 1.21.0, the three words and the rules" 'grep -qF "| 1.21.0 |" "$ROOT/README.md" && grep -qF "## The second cycle of the diff review" "$ROOT/README.md" && grep -qF "second-input.sh" "$ROOT/README.md"'
-ok "plugin.json: 1.22.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.22.0 ]'
+# What enters the context of a session (issue #46). After a compaction, Claude Code keeps "the first 5,000 tokens" of a skill
+# (https://code.claude.com/docs/en/skills#skill-content-lifecycle): each SKILL.md fits in them whole. Measured on the transcripts of three
+# sessions, a token is 2.4 bytes of text; the plugin's path, which Claude Code writes in full in SKILL.md, is counted as 96 bytes
+WHOLE=12000; LONG="$(printf 'x%.0s' $(seq 96))"
+rendered() { sed "s#\${CLAUDE_PLUGIN_ROOT}#$LONG#g" "$1" | wc -c; }
+for k in "$PLUG"/skills/*/SKILL.md; do n="$(basename "$(dirname "$k")")"
+  ok "$n: SKILL.md is under 500 lines, and whole in the first 5,000 tokens ($(rendered "$k") bytes of $WHOLE)" '[ "$(wc -l < "$k")" -lt 500 ] && [ "$(rendered "$k")" -le "$WHOLE" ]'
+done
+# Each file of the plugin that a text of a skill names, by its full path, exists; each text is named by its skill
+absent="$(cd "$PLUG" && grep -noHE '\$\{CLAUDE_PLUGIN_ROOT\}/[A-Za-z0-9_./-]*[A-Za-z0-9]' skills/*/*.md skills/*/steps/*.md 2>/dev/null | sort -u | while IFS= read -r l; do f="${l##*\}/}"; [ -e "$f" ] || echo "$l"; done)"
+ok "skills: every file named exists" '[ -z "$absent" ]'; [ -z "$absent" ] || printf '  %s\n' "$absent"
+lost="$(cd "$PLUG" && git ls-files -co --exclude-standard 'skills/*.md' | grep -vE '/(SKILL|topics/[a-z-]+)\.md$' | while IFS= read -r f; do k="$(cut -d/ -f1,2 <<<"$f")"; grep -qF "\${CLAUDE_PLUGIN_ROOT}/$k/" "$k/SKILL.md" && cat "$k"/*.md "$k"/steps/*.md 2>/dev/null | grep -qF "${f#"$k"/}\`" || echo "$f"; done)"
+ok "skills: every text is named by its skill, whose SKILL.md gives the directory" '[ -z "$lost" ]'; [ -z "$lost" ] || printf '  %s\n' $lost
+# Claude Code replaces \${CLAUDE_PLUGIN_ROOT} and \$ARGUMENTS in SKILL.md alone
+raw="$(cd "$PLUG" && git ls-files -co --exclude-standard 'skills/*.md' | grep -vE '/(SKILL|topics/[a-z-]+)\.md$' | while IFS= read -r f; do grep -lE '\$(ARGUMENTS|[0-9])' "$f"
+  ! grep -qF 'CLAUDE_PLUGIN_ROOT' "$f" || head -n 8 "$f" | flat | grep -qF 'for `${CLAUDE_PLUGIN_ROOT}`' || echo "$f: does not say what to put for the path"; done)"
+ok "skills: a file read at its step says what to put for the issue and the plugin's path" '[ -z "$raw" ]'; [ -z "$raw" ] || printf '  %s\n' "$raw"
+FM="$FX/SKILL.md"; fm() { flat < "$FM"; }
+ok "fix-issue: SKILL.md maps each of the ten steps to its file" '(for r in "1 1-read" "2 2-plan" "3 3-change" "4 3-change" "5 3-change" "6 3-change" "7 7-review" "8 8-deliver" "9 8-deliver" "10 10-report"; do set -- $r; grep -qE "^\| $1 \|.*\`steps/$2.md\`" "$FM" || { echo "  no line for step $1"; exit 1; }; done)'
+ok "fix-issue: a file is read before its step, and again after a compaction" 'fm | grep -F "before you begin the step" | grep -F "after a compaction" | grep -qF "read it again"'
+ok "fix-issue: a long output goes to a file, the conversation gets the result, the counts and the failures" 'fm | grep -F "goes to a file of the scratch directory" | grep -F "exit code" | grep -F "the counts" | grep -qF "each failure"'
+ok "fix-issue: what is cut from the conversation is cut from no reviewer and no check" 'fm | grep -qF "the reviewers still get all of it"'
+ok "fix-issue: SKILL.md holds the rules of the whole run" '(for h in "What is never published" "Bounds of a run" "Guards of a run" "Agreement review"; do grep -qE "^## $h" "$FM" || { echo "  absent: $h"; exit 1; }; done) && fm | grep -F "in doubt, withhold it" | grep -F "Do not merge" | grep -F "declare-stop.sh \$ARGUMENTS <reason>" | grep -qF "Run guard:"'
+ok "fix-issue: an exit code other than 0 of a review is read in its file" 'flat < "$FX/agreement-review.md" | grep -qE "other than .0.*agreement-exits.md"'
+ok "design-bp: SKILL.md gives the file of each mode" '(for r in "explore explore" "write write" "revise deliver"; do set -- $r; grep -E "^- \`$1\`" "$BK" | grep -qF "steps/$2.md" || { echo "  no file for $1"; exit 1; }; done)'
+ok "README: 1.23.0, the tokens of a session, and the record's key" 'grep -qF "| 1.23.0 |" "$ROOT/README.md" && grep -qF "agent-delivery-tokens" "$ROOT/README.md" && grep -qF "\`claude_tokens\`" "$ROOT/README.md"'
+ok "plugin.json: 1.23.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.23.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

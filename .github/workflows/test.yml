@@ -132,6 +132,9 @@ jobs:
           - name: Steps and loops of a run
             run: bash plugins/agent-delivery/hooks/run-watch.test.sh
 
+          - name: Tokens of a session
+            run: bash plugins/agent-delivery/skills/fix-issue/run-tokens.test.sh
+
           - name: Report on the runs
             run: bash plugins/agent-delivery/skills/fix-issue/run-report.test.sh
 
