@@ -144,12 +144,18 @@ dispatcher_alive() { # PID, of the dispatcher of this user
 }
 
 stop_command() {
-  local n; n="$(every_record -exec cat {} + | jq -s '[.[] | select(.state == "started")] | length')"
-  if dispatcher_alive; then
-    kill -TERM "$PID"
-    for ((i = 0; i < (2 * GRACE + 30) * 5; i++)); do dispatcher_alive || break; sleep 0.2; done
-    ! dispatcher_alive || kill -KILL "$PID"
-  elif [ "$n" -eq 0 ] && [ -z "$(marked "AGENT_DELIVERY_DISPATCH=$DISPATCH")" ]; then echo "nothing runs"; return 0; fi
+  local n asked="" end=$(($(now) + 2 * GRACE + 30))
+  [ -d "$DISPATCH" ] || { echo "nothing runs"; return 0; }
+  n="$(every_record -exec cat {} + | jq -s 'map(select(.state == "started")) | length')"
+  # Its lock is taken from it, and kept until all is done: no other dispatcher starts meanwhile, and one that was starting is stopped as well
+  exec 8> "$DISPATCH/.one"
+  until flock -n 8; do
+    if dispatcher_alive; then
+      if [ "$asked" != "$PID" ]; then kill -TERM "$PID"; asked="$PID"; elif [ "$(now)" -ge "$end" ]; then kill -KILL "$PID"; fi
+    elif [ "$(now)" -ge $((end + 30)) ]; then die 1 "another process holds $DISPATCH/.one"; fi
+    sleep 0.2
+  done
+  if [ -z "$asked" ] && [ "$n" -eq 0 ] && [ -z "$(marked "AGENT_DELIVERY_DISPATCH=$DISPATCH")" ]; then echo "nothing runs"; return 0; fi
   stop_all; rm -f "$DISPATCH/dispatcher.json"
   [ -z "$(marked "AGENT_DELIVERY_DISPATCH=$DISPATCH")" ] || die 1 "processes are left: $(marked "AGENT_DELIVERY_DISPATCH=$DISPATCH" | paste -sd ' ' -)"
   echo "stopped: the dispatcher, and $n session(s). No lock of theirs is left; their workspaces may hold work, which \`daily\` names"
@@ -169,29 +175,32 @@ asks() { # an item that cannot start: kept for `daily` when it needs the maintai
   mkdir -p "$DISPATCH/${REPO/\//--}" && jq -n --arg r "$REPO" --argjson n "$N" --arg w "$ERR" --arg at "$(date -u +%FT%TZ)" '{repository: $r, issue: $n, state: "held", at: $at, why: $w}' > "$(held).new" && mv -f "$(held).new" "$(held)"
 }
 
-# What matters in the stream, a short line each (https://code.claude.com/docs/en/agent-sdk/typescript#message-types)
+# What matters in the stream, a short line each. A `rejected` without a time is a limit whose end is not known (https://code.claude.com/docs/en/agent-sdk/typescript#message-types)
 EVENTS='fromjson? | objects
-  | if .type == "system" and .subtype == "init" then {e: "init", mode: .permissionMode, plugins: [.plugins[]?.name]}
-    elif .type == "system" and .subtype == "hook_response" and .hook_event == "PreToolUse" then {e: "hook"}
+  | def results: [.message.content | arrays | .[] | select(.type? == "tool_result" and .is_error? != true) | .tool_use_id];
+    if .type == "system" and .subtype == "init" then {e: "init", mode: .permissionMode, plugins: [.plugins[]?.name]}
     elif .type == "system" and .subtype == "api_retry" and .usage_limit != null then {e: "limit", until: .usage_limit.resets_at}
     elif .type == "rate_limit_event" and .rate_limit_info.status == "rejected" then {e: "limit", until: .rate_limit_info.resetsAt}
     elif .type == "assistant" then {e: "turn"}
-    elif .type == "user" and any(.message.content | arrays | .[]; .type? == "tool_result" and .is_error? != true) then {e: "tool"}
+    elif .type == "user" and results != [] then {e: "tool", ids: results}
     elif .type == "result" then {e: "result", error: .is_error, subtype, status: .api_error_status, cost: .total_cost_usd, denied: (.permission_denials // [] | length)}
     else empty end'
 
-look() { # fails, with ERR, when the plugin's hooks did not run. LIMIT is the time that a quota gave
+look() { # fails, with ERR, when the plugin's hooks did not run. LIMIT is the time that a quota gave, `unknown` for one that gave none
   local said
-  said="$(jq -rs --arg start "$([ -s "$DIR/.claude/logs/runs/$SESSION.start" ] && echo yes)" '
-    (map(select(.e == "init")) | first) as $i | (map(.e) | {tool: index("tool"), hook: index("hook"), at_work: (index("turn") // index("tool") // index("result"))}) as $at
-    | ([.[] | select(.e == "limit") | .until | numbers] | max // 0 | floor),
+  # run-guards.sh, in the plugin, notes each call that it checks, before the tool runs: no other hook can stand for it
+  said="$(jq -rs --rawfile guards <(cat "$DIR/.claude/logs/runs/$SESSION.guards" 2> /dev/null) --arg start "$([ -s "$DIR/.claude/logs/runs/$SESSION.start" ] && echo yes)" '
+    (map(select(.e == "init")) | first) as $i | any(.[]; .e | IN("turn", "tool", "result")) as $at_work
+    | ([.[] | select(.e == "tool") | .ids[]] - ($guards | split("\n"))) as $unseen | map(select(.e == "limit") | .until) as $limits
+    | (if $limits != [] and ($limits | last) == null then "unknown" else ($limits | map(numbers) | max // 0 | floor) end),
       (if $i.mode == "bypassPermissions" then "it started in the mode bypassPermissions, which checks nothing"
        elif $i != null and ($i.plugins | index("agent-delivery")) == null then "the plugin was not loaded"
-       elif $i != null and $at.at_work != null and $start == "" then "the plugin'"'"'s hook at the start of the session left no trace"
-       elif $at.tool != null and ($at.hook == null or $at.hook > $at.tool) then "a tool ran without the plugin'"'"'s hook before it"
+       elif $i != null and $at_work and $start == "" then "the plugin'"'"'s hook at the start of the session left no trace"
+       elif $unseen != [] then "a tool ran without the plugin'"'"'s guard before it"
        else "" end)' "$SEEN" 2> /dev/null)" || return 0   # a line that is being written: the next look reads it
   LIMIT="${said%%$'\n'*}" ERR="$(sed -n 2p <<< "$said")"
-  if [ "$LIMIT" != 0 ] && [ "$LIMIT" != "$NOTED" ]; then edit "$RECORD" --argjson t "$LIMIT" '.limit_until = $t'; NOTED="$LIMIT"; fi
+  if [ "$LIMIT" = unknown ]; then [ "$NOTED" = unknown ] || edit "$RECORD" '.halt = "soft"'; NOTED=unknown   # the dispatcher sees it at once
+  elif [ "$LIMIT" != 0 ] && [ "$LIMIT" != "$NOTED" ]; then edit "$RECORD" --argjson t "$LIMIT" '.limit_until = $t'; NOTED="$LIMIT"; fi
   [ -z "$ERR" ]
 }
 
@@ -201,9 +210,15 @@ finish() { # <why> [<halt>]: soft, nothing more is to start; hard, everything is
 }
 interrupted() { trap '' TERM INT HUP; end_marked "AGENT_DELIVERY_SESSION=$SESSION"; finish "stopped by the stop command, or with the dispatcher: its workspace may hold work"; exit 143; }
 
-reviewer_back() { # the time at which the second reviewer said that its quota comes back; nothing when it gave none
+reviewer_said() { # what the second reviewer said of its quota: only in the output of the scripts that call it, on the lines where they repeat it
+  jq -Rrn '[inputs | fromjson? | objects | .message?.content? | arrays | .[] | objects] as $c
+    | ($c | map(select(.type == "tool_use" and ((.input.command? // "") | tostring | test("/(review|design|bp)\\.sh"))) | .id)) as $ids
+    | $c[] | select(.type == "tool_result" and (.tool_use_id | IN($ids[]))) | .content | if type == "array" then .[] | .text? // empty else . end
+    | strings | split("\n")[] | select(test("^(codex stderr: ERROR|[a-z-]+: Codex reported): .*hit your usage limit"))' "$STREAM" 2> /dev/null
+}
+reviewer_back() { # <those words>: the time at which that quota comes back; nothing when they give none
   local t at
-  t="$(grep -oE 'try again at ([A-Z][a-z]{2} [0-9]{1,2}(st|nd|rd|th), [0-9]{4} )?[0-9]{1,2}:[0-9]{2} [AP]M' "$STREAM" | tail -n 1 | sed -E 's/^try again at //; s/([0-9])(st|nd|rd|th),/\1,/')"
+  t="$(grep -oE 'try again at ([A-Z][a-z]{2} [0-9]{1,2}(st|nd|rd|th), [0-9]{4} )?[0-9]{1,2}:[0-9]{2} [AP]M' <<< "$1" | tail -n 1 | sed -E 's/^try again at //; s/([0-9])(st|nd|rd|th),/\1,/')"
   [ -n "$t" ] && at="$(LC_ALL=C date -d "$t" +%s 2> /dev/null)" || return 0
   # An hour alone is the next one
   if [[ "$t" != *,* ]] && [ "$at" -lt "$(jq -r '.at | fromdateiso8601' "$RECORD")" ]; then at=$((at + 86400)); fi
@@ -211,12 +226,12 @@ reviewer_back() { # the time at which the second reviewer said that its quota co
 }
 
 conclude() { # <exit code>: how the session ended, in its record
-  local rc=0 error subtype status denied why stop back
+  local rc=0 error subtype status denied why stop back limited
   { read -r error; read -r subtype; read -r status; read -r denied; } < <(jq -rs 'map(select(.e == "result")) | last // {error: "none"} | .error, .subtype, .status // "unknown", .denied' "$SEEN" 2> /dev/null)
   # The API, the login or the plan refused, and would refuse the next one as well
-  if [ "$error" = none ] || { [ "$error" = true ] && [ "$subtype" = success ]; }; then
-    if [ "$LIMIT" -gt 0 ]; then finish "its session was ended by a quota, back at $(date -u -d "@$LIMIT" +%FT%TZ)"
-    elif [ "$status" = 429 ]; then finish "its session was ended by a quota that gave no time" soft
+  if [ "$error" = none ] || { [ "$error" = true ] && { [ "$subtype" = success ] || [ "$status" != unknown ]; }; }; then
+    if [ "$LIMIT" != unknown ] && [ "$LIMIT" -gt 0 ]; then finish "its session was ended by a quota, back at $(date -u -d "@$LIMIT" +%FT%TZ)"
+    elif [ "$LIMIT" = unknown ] || [ "$status" = 429 ]; then finish "its session was ended by a quota that gave no time" soft
     else finish "its session could not work (exit $1, API status $status): look at $STREAM and at ${STREAM%.stream}.err" soft; fi
     return
   fi
@@ -228,10 +243,11 @@ conclude() { # <exit code>: how the session ended, in its record
   [ "${denied:-0}" = 0 ] || [ "$denied" = null ] || why="$why. $denied call(s) were denied, since nobody could answer"
   stop="$(pages "repos/$REPO/issues/$N/comments?since=$(jq -r .at "$RECORD")&per_page=100" 2> /dev/null | jq -r --slurpfile p "$PROFILE" --arg at "$(jq -r .at "$RECORD")" \
     '[.[] | select(.created_at >= $at and (.user.login | IN($p[0].logins.agent, $p[0].logins.maintainer))) | .body // "" | split("\n")[0] | sub("\r$"; "") | select(startswith("Run stopped: ")) | ltrimstr("Run stopped: ")] | last // empty')"
-  if [ "$stop" = reviewer-unavailable ] || grep -qE "hit your usage limit[^\"]*try again at" "$STREAM"; then
-    back="$(reviewer_back)"
+  limited="$(reviewer_said)"
+  if [ "$stop" = reviewer-unavailable ] || [ -n "$limited" ]; then
+    back="$(reviewer_back "$limited")"
     if [ -n "$back" ]; then edit "$RECORD" --argjson t "$back" '.limit_until = $t'; finish "$why. The second reviewer's quota was exhausted until $(date -u -d "@$back" +%FT%TZ)"; return; fi
-    [ "$stop" != reviewer-unavailable ] || { finish "$why. The second reviewer was unavailable, and gave no time" soft; return; }
+    finish "$why. The second reviewer was unavailable, and gave no time" soft; return
   fi
   finish "$why"
 }
@@ -243,6 +259,8 @@ worker() { # <name>
   machine_holds || die 1 "$ERR"
   line_of "$1" || usage
   ALONE=1; product "$1"; choose "$1"; show; rm -f "$(held)"; take
+  # The choice took its time, and root may have changed the bounds meanwhile: those read here are those of this session. One worker chooses at a time
+  DAY="" FLOOR=0; machine_holds && fits || die 1 "$ERR"
   mask="$(umask)"; umask 077
   SESSION="$(cat /proc/sys/kernel/random/uuid)" NOTED="" LIMIT=0
   RECORD="$DISPATCH/${REPO/\//--}/$N-$SESSION.json" STREAM="${DISPATCH:?}/${REPO/\//--}/$N-$SESSION.stream" SEEN="$TMP/seen"; : > "$SEEN"
@@ -275,33 +293,44 @@ halt() { # <soft or hard> <why>: a hard one takes the place of a soft one
 }
 once() { [ "${TOLD[$1]:-}" = "$2" ] || { TOLD[$1]="$2"; say "$2"; }; }   # <subject> <words>: said when it changes
 
-totals() { # the day so far: COUNT sessions, SPENT dollars at most, and UNTIL, when a quota is back; fails, with ERR
+totals() { # LIVE sessions under way, and the day so far: COUNT sessions, SPENT dollars at most, and UNTIL, when a quota is back; fails, with ERR
   local day floor; day="$(date -u +%F)"
   read -r COUNT SPENT UNTIL < <(every_record -exec cat {} + | jq -rs --arg d "$day" '"\([.[] | select(.at[:10] == $d)] | length) \([.[] | select(.state == "started" or .at[:10] == $d or (.ended_at // "")[:10] == $d) | .cost // .budget] | add // 0) \([.[].limit_until | numbers] | max // 0 | floor)"' 2> /dev/null) \
     && [ -n "$UNTIL" ] || { ERR="the records of the sessions cannot be read in $DISPATCH"; return 1; }
   # What this very process has seen cannot become less within a day
+  LIVE="$(every_record -exec cat {} + | jq -s 'map(select(.state == "started")) | length')"
   floor="$(jq -n --arg a "$DAY" --arg b "$day" --argjson c "$COUNT" --argjson f "$FLOOR" '$a == $b and $c < $f')"
   [ "$floor" = false ] || { ERR="the records of the sessions in $DISPATCH were changed: $COUNT today, and $FLOOR were seen"; return 1; }
   DAY="$day" FLOOR="$COUNT"
 }
 
+fits() { # whether the bounds that were read leave room for one more session; fails, with ERR and what is in the way, BLOCKED
+  BLOCKED=records; totals || return 1
+  BLOCKED=quota; [ "$UNTIL" -le "$(now)" ] || { ERR="a quota is exhausted: nothing starts before $(date -u -d "@$UNTIL" +%FT%TZ)"; return 1; }
+  BLOCKED=day; [ "$COUNT" -lt "$PER_DAY" ] || { ERR="the bound sessions_per_day is reached: $COUNT of $PER_DAY on $DAY (UTC)"; return 1; }
+  BLOCKED=busy; [ "$LIVE" -lt "$AT_ONCE" ] || { ERR="the bound sessions_at_once is reached: $LIVE of $AT_ONCE"; return 1; }
+  BLOCKED=spent; [ "$(jq -n --argjson s "$SPENT" --argjson u "$USD_SESSION" --argjson d "$USD_DAY" '$s + $u <= $d')" = true ] \
+    || { ERR="the bound usd_per_day is reached: est. \$$SPENT of \$$USD_DAY on $DAY (UTC), and a session may spend \$$USD_SESSION (usd_per_session)"; return 1; }
+}
+
 room() { # whether one more session may start now
-  local more
-  totals || { halt hard "$ERR"; return 1; }
-  if [ "$UNTIL" -gt "$(now)" ]; then once quota "a quota is exhausted: nothing starts before $(date -u -d "@$UNTIL" +%FT%TZ)"; return 1; fi
-  [ "$COUNT" -lt "$PER_DAY" ] || { halt soft "the bound sessions_per_day is reached: $COUNT of $PER_DAY on $DAY (UTC)"; return 1; }
-  [ "${#WORK[@]}" -lt "$AT_ONCE" ] || return 1
-  more="$(jq -n --argjson s "$SPENT" --argjson u "$USD_SESSION" --argjson d "$USD_DAY" '$s + $u <= $d')"
-  if [ "$more" = true ]; then machine_holds && return 0; halt hard "$ERR"; return 1; fi
-  # A session under way may still end below its bound
-  [ "${#WORK[@]}" -gt 0 ] || halt soft "the bound usd_per_day is reached: est. \$$SPENT of \$$USD_DAY on $DAY (UTC), and a session may spend \$$USD_SESSION (usd_per_session)"
+  if fits; then machine_holds && return 0; halt hard "$ERR"; return 1; fi
+  case "$BLOCKED" in
+    records) halt hard "$ERR" ;;
+    quota) once quota "$ERR" ;;
+    day) halt soft "$ERR" ;;
+    spent) [ "$LIVE" -gt 0 ] || halt soft "$ERR" ;;   # a session under way may still end below its bound
+  esac
   return 1
 }
 
 reap() { # the workers that have ended, and what they say
   local pid f
   for pid in "${!WORK[@]}"; do
-    ! jobs -rp | grep -qx "$pid" || continue
+    if jobs -rp | grep -qx "$pid"; then
+      [ "$(jq -r '.halt // ""' "${WORK[$pid]}")" != soft ] || halt soft "#$(jq -r .issue "${WORK[$pid]}"): a quota is exhausted, and gave no time"
+      continue
+    fi
     f="${WORK[$pid]}"; unset "WORK[$pid]"; NEXT=0
     if [ "$(jq -r .state "$f" 2> /dev/null)" = started ]; then end_marked "AGENT_DELIVERY_SESSION=$(jq -r .session "$f")"; close_dead; fi
     say "#$(jq -r .issue "$f"): $(jq -r .why "$f")"
@@ -354,7 +383,7 @@ dispatch() {
   stable_copy
   # The mask of this user is for its sessions, not for what is kept here: a stream holds all that a session read
   (umask 077; mkdir -p "$DISPATCH") && chmod 700 "$DISPATCH" || die 1 "cannot write $DISPATCH"
-  exec 8> "$DISPATCH/.one" && flock -n 8 || die 1 "a dispatcher is already running"
+  exec 8> "$DISPATCH/.one" && flock -n 8 || die 1 "a dispatcher is already running, or being stopped"
   [ -z "$(marked "AGENT_DELIVERY_DISPATCH=$DISPATCH")" ] || die 1 "sessions of an earlier dispatcher are still at work: run \`claude-agent dispatch --stop\` first"
   close_dead; rm -f "$DISPATCH"/.began.*
 

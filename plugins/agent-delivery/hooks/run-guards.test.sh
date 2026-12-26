@@ -399,6 +399,9 @@ for first in subagent codex; do for last in subagent codex; do
   else end_subagent; refused_both "$n, one left" "review.sh codex"; end_codex; fi
   allowed "$n, both ended: an edit" "$(tool s1 Edit "$(edit_in "$P/file.txt")")"
 done; done
+seen() { hook pre-tool-use "$(tool s7 Bash "$(bash_in "$1")" | jq -c --arg i "$2" '. + {tool_use_id: $i}')" > /dev/null; cat "$P/.claude/logs/runs/s7.guards" 2> /dev/null | paste -sd ' ' -; }
+ok "a supervised session: no trace of the calls" '[ -z "$(seen "git status" t1)" ]'
+ok "a session of the dispatcher: each call that the guard has checked, a refused one included" '[ "$(export AGENT_DELIVERY_DISPATCH=x; seen "git status" t2 > /dev/null; seen "git commit --no-verify -m x" t3)" = "t2 t3" ]'
 start_subagent; denied "bp.sh ran waits for both reviewers" "$(tool s1 Bash "$(bash_in "$PLUG/skills/design-bp/bp.sh ran $S 1 --tokens 5")")" "review in progress"; end_subagent
 
 echo "== $pass passed, $fail failed"

@@ -36,6 +36,12 @@ alive() { [ -n "$2" ] && [ "$3" = "$(cat /proc/sys/kernel/random/boot_id)" ] && 
 DISPATCH="${XDG_STATE_HOME:-$HOME/.local/state}/agent-delivery/dispatch"
 records_of() { [ ! -d "$DISPATCH/${1/\//--}" ] || find "$DISPATCH/${1/\//--}" -maxdepth 1 -name '*.json' -exec cat {} + | jq -sc 'sort_by(.at)[]'; }   # <repository>
 
+# at_work <repository>: the sessions of the dispatcher whose worker still runs, as a JSON array
+at_work() {
+  local s pid started boot
+  records_of "$1" | jq -r 'select(.state == "started") | "\(.session) \(.pid) \(.started) \(.boot)"' | while read -r s pid started boot; do ! alive "$pid" "$started" "$boot" || echo "$s"; done | jq -Rsc 'split("\n")'
+}
+
 # dispatched <repository> <issue>: DISPATCHED says that the dispatcher started that item, which only a person may start again; empty when it did not
 dispatched() {
   DISPATCHED="$(records_of "$1" | jq -rs --argjson n "$2" 'map(select(.issue == $n and .session != null and .cleared == null)) | last // empty | "the dispatcher has started it already, on \(.at) in \(.workspace | sub("^.*/"; "")): \(.why)"' | tr -d '\000-\037\177')"

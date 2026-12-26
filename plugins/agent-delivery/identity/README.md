@@ -160,7 +160,7 @@ stops it.
   reached. [`machine.md`](machine.md) says what the machine needs.
 - **Bounds**, in the same file: `sessions_at_once`, `sessions_per_day`, `usd_per_day`, and `usd_per_session`, since what a session spends is known at its end alone. One that cannot be read stops everything. The bounds of a day, once reached, end the dispatcher after the
   sessions under way; it is started again by hand.
-- **Permissions.** It gives none: `claude -p --permission-prompts none` denies what would ask, and the mode is that of the settings. It checks that the plugin is loaded, that its hook left its trace at the start, and that a hook ran before the first tool. If not,
+- **Permissions.** It gives none: `claude -p --permission-prompts none` denies what would ask, and the mode is that of the settings. It checks that the plugin is loaded, that its hook left its trace at the start, and that its guard checked each tool call before the tool ran. If not,
   every session is ended.
 - **Set aside.** An item is started once. If its session ended without a pull request, `daily` names it, with why, and it is not started again until a person clears it or takes it up with `next`. So is an item that
   needs an approval before it starts, which goes on by itself once approved. A design, whose steps each end on the maintainer, is therefore cleared at each step.

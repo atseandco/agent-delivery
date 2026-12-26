@@ -6,7 +6,7 @@
 #   bash plugins/agent-delivery/identity/claude-agent-dispatch.test.sh   # from the repository root
 set -u
 # Each section has a world of its own and runs beside the others: this file starts itself once for each
-SECTIONS=13
+SECTIONS=15
 if [ $# -eq 0 ]; then
   all="$(mktemp -d)"; trap 'rm -rf "${all:?}"' EXIT
   for ((k = 1; k <= SECTIONS; k++)); do bash "$0" "$k" > "$all/$k" 2>&1 & done; wait
@@ -54,8 +54,12 @@ hook() { jq -nc --arg e "$1" --arg s "$S" '{type: "system", subtype: "hook_respo
 start() { mkdir -p .claude/logs/runs; date +%s > ".claude/logs/runs/$S.start"; hook SessionStart; }
 init() { jq -nc --arg s "$S" --arg m "${1:-auto}" --arg p "${2:-agent-delivery}" '{type: "system", subtype: "init", session_id: $s, permissionMode: $m, plugins: [{name: $p, path: "/x"}]}'; }
 turn() { jq -nc '{type: "assistant", message: {content: [{type: "text", text: "x"}]}}'; }
-answer() { jq -nc --arg t "$1" '{type: "user", message: {content: [{type: "tool_result", content: $t}]}}'; }
-tool() { hook PreToolUse; answer "${1:-done}"; }
+ID=0
+answer() { jq -nc --arg t "$1" --arg i "t$ID" '{type: "user", message: {content: [{type: "tool_result", tool_use_id: $i, content: $t}]}}'; }
+tool() { # [<output> [<command>]]: a call that the plugin's guard has seen
+  ID=$((ID + 1)); jq -nc --arg i "t$ID" --arg c "${2:-ls}" '{type: "assistant", message: {content: [{type: "tool_use", id: $i, name: "Bash", input: {command: $c}}]}}'
+  echo "t$ID" >> ".claude/logs/runs/$S.guards"; hook PreToolUse; answer "${1:-done}"; }
+reviewed() { tool "codex stderr: ERROR: You’ve hit your usage limit. Upgrade to Pro, or $1" "bash /x/skills/fix-issue/review.sh codex plan"; }
 limit() { jq -nc --argjson t "$1" '{type: "system", subtype: "api_retry", error: "rate_limit", error_status: 429, usage_limit: {resets_at: $t}}'; }
 result() { jq -nc --argjson c "$1" "{type: \"result\", subtype: \"success\", is_error: false, api_error_status: null, result: \"x\", total_cost_usd: \$c, permission_denials: []} | ${2:-.}"; }
 pr() { ( flock 7; f="$W/api/repos_o_r_pulls.json"; jq --arg n "$N" '. + [{number: (80 + ($n | tonumber)), title: "x", body: "Closes #\($n)", draft: false, labels: [], state: "open", html_url: "p", base: {ref: "main"}, head: {sha: "s80", ref: "feat/\($n)", repo: {full_name: "o/r"}}}]' "$f" > "$f.new" && mv "$f.new" "$f" ) 7> "$W/pulls.lock"; }
@@ -172,7 +176,9 @@ unseen() { # <name> <play> <words>: the session is ended, and so is the other on
   expect "$1: everything stops" "1 " "$(ended) $(locks)"; holds "$1: said" "$3"; expect "$1: no process is left" "" "$(none)"; }
 unseen "no trace of the hook at the start" 'init; turn' "left no trace"
 unseen "a plugin that is not loaded" 'start; init auto other; turn' "was not loaded"
-unseen "a tool without its hook" 'start; init; turn; answer x' "without the plugin's hook"
+unseen "a tool without its hook" 'start; init; turn; answer x' "without the plugin's guard"
+unseen "a tool that another hook alone has seen" 'start; init; turn; hook PreToolUse; answer x' "without the plugin's guard"
+unseen "a later tool that the guard has not seen" 'start; init; turn; tool; ID=77; hook PreToolUse; answer x' "without the plugin's guard"
 unseen "a mode without checks" 'start; init bypassPermissions; turn' "bypassPermissions"
 world; echo 'init; turn; pr; result 1' > "$W/play"; go shop; expect "a session that has ended by then" "1 1 " "$(ended) $(sessions) $(locks)"; holds "a session that has ended by then: said" "left no trace"
 }
@@ -211,9 +217,9 @@ world; echo 'start; init; turn; tool; jq -nc --argjson t $(($(date +%s) + 3)) "{
 upto '[ "$(sessions)" = 2 ]'; expect "a session that a quota ended: the next one after the time given" yes "$([ $(($(sed -n 2p "$W/claude.times") - $(sed -n 1p "$W/claude.times"))) -ge 3 ] && echo yes)"
 world; echo 'start; init; turn; tool; result 1 ".is_error = true | .api_error_status = 429"' > "$W/play"; go shop; expect "a quota without a time: it ends" "1 1" "$(ended) $(sessions)"; holds "a quota without a time: said" "no time"
 STOPPED='says "Run stopped: reviewer-unavailable"; result 2'
-world; echo "start; init; turn; tool \"You've hit your usage limit, or try again at Dec 26th, 2099 11:06 PM.\"; $STOPPED" > "$W/play"; go shop; upto 'finished 4'; sleep 2; expect "the second reviewer's quota: no other item is started without it" 1 "$(sessions)"; holds "the second reviewer's quota: until when" "2099-12-26"
+world; echo "start; init; turn; reviewed \"try again at Dec 26th, 2099 11:06 PM.\"; $STOPPED" > "$W/play"; go shop; upto 'finished 4'; sleep 2; expect "the second reviewer's quota: no other item is started without it" 1 "$(sessions)"; holds "the second reviewer's quota: until when" "2099-12-26"
 stop > /dev/null; go shop; sleep 2; expect "the second reviewer's quota: another dispatcher waits too" 1 "$(sessions)"
-world; echo "start; init; turn; tool \"You've hit your usage limit, or try again at $(LC_ALL=C date -d '-2 min' '+%b %-dth, %Y %-I:%M %p').\"; $STOPPED" > "$W/play.4"; go shop; upto 'finished 5'; expect "the second reviewer's quota is back: the others go on, the item stays aside" "4 5" "$(items)"
+world; echo "start; init; turn; reviewed \"try again at $(LC_ALL=C date -d '-2 min' '+%b %-dth, %Y %-I:%M %p').\"; $STOPPED" > "$W/play.4"; go shop; upto 'finished 5'; expect "the second reviewer's quota is back: the others go on, the item stays aside" "4 5" "$(items)"
 world; echo "start; init; turn; tool x; $STOPPED" > "$W/play"; go shop; expect "a second reviewer that is missing, without a time: it ends" "1 1" "$(ended) $(sessions)"; holds "a second reviewer that is missing: said" "second reviewer"
 }
 
@@ -237,6 +243,23 @@ section_13() {
 world "$BOUNDS + {sessions_at_once: 2}"; rm -f "$W/then"; echo 'start; init; echo "sleep 3" > "$W/then"; sleep 1; result 0 ".is_error = true | .api_error_status = 401"' > "$W/play.4"; go shop
 expect "it ends while another session is being prepared: that one is not abandoned" "1 a pull request closes it" "$(ended) $(record 5 why)"; expect "and its lock is freed" "" "$(locks)"
 world; echo 'start; init; turn; tool; hold' > "$W/play"; go shop; upto '[ "$(sessions)" = 1 ]'; sleep 0.5; : > "$W/sudo.log"; sleep 2; expect "sudo is not asked at every look" 0 "$(grep -c . "$W/sudo.log")"
+}
+
+# 14. A quota, seen as soon as it is met and in the right place; the bounds that hold at the start itself
+section_14() {
+world "$BOUNDS + {sessions_at_once: 2}"; echo 'start; init; turn; tool; jq -nc "{type: \"rate_limit_event\", rate_limit_info: {status: \"rejected\"}}"; touch "$W/met"; hold; result 1 ".is_error = true | .subtype = \"error_during_execution\" | .api_error_status = 429"' > "$W/play.4"
+{ issue 4 First "$AREA"none; } | issues; rm -f "$W/met"; go shop; upto '[ -e "$W/met" ]'; sleep 1; { issue 4 First "$AREA"none; issue 5 Second "$AREA"none; } | issues; sleep 3
+expect "a quota without a time, its session still trying: nothing more is started" 1 "$(sessions)"; touch "$W/go"; expect "and it ends" 1 "$(ended)"; expect "its record says why" 1 "$(record 4 why | grep -c 'gave no time')"
+world; echo 'start; init; turn; tool "codex stderr: ERROR: You’ve hit your usage limit, or try again at Dec 26th, 2099 11:06 PM." "cat notes.md"; result 2' > "$W/play.4"; go shop; upto 'finished 5'; expect "words about a quota that the reviewer did not say stop nothing" "4 5" "$(items)"
+world; jq -n "$BOUNDS + {usd_per_session: 100}" > "$W/etc/later"; echo 'rm -f "$W/etc/machine.json"; cp "$W/etc/later" "$W/etc/machine.json"; chmod 444 "$W/etc/machine.json"' > "$W/then"; go shop; upto '[ ! -e "$W/then" ]'; sleep 3; expect "bounds that change while an item is chosen hold for it" "0 " "$(sessions) $(locks)"
+}
+
+# 15. The stop and the start of another dispatcher; a session at work in daily
+section_15() {
+world; echo 'start; init; turn; tool; hold' > "$W/play"; go shop; upto '[ "$(sessions)" = 1 ]'; sleep 0.5; daily; expect "daily: a session at work is not set aside" 0 "$(grep -c 'Set aside' "$W/out")"
+world; echo 'trap "" TERM; start; init; turn; tool; hold; hold' > "$W/play"; go shop; upto '[ "$(sessions)" = 1 ]'; sleep 0.5; kill -KILL "$(jq .pid "$STATE/dispatcher.json")"; ended > /dev/null
+stop > "$W/said" & s=$!; sleep 1; go shop; expect "no dispatcher starts while one is being stopped" 1 "$(ended)"; holds "no dispatcher starts while one is being stopped: said" "already running, or being stopped"; wait $s; expect "and the stop is complete" " " "$(locks) $(none)"
+world; go shop; upto '[ -e "$STATE/dispatcher.json" ]'; stop > /dev/null; flock "$STATE/.one" sleep 2 & sleep 0.3; at=$(date +%s%N); stop > /dev/null; expect "the stop waits for one that is starting" yes "$([ $(($(date +%s%N) - at)) -gt 1000000000 ] && echo yes)"
 }
 
 "section_$1"
