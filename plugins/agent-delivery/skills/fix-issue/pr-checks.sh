@@ -5,8 +5,8 @@
 #   pr-checks.sh <pull request number>
 #   pr-checks.sh --now <pull request number> [<required check>...]   as they are, without waiting nor noting anything for a run
 #                              (skills/board/daily.sh, issue #47); then, for each name given, "required: <name>, passed", "not passed"
-#                              or "not seen". "@<App id>:<name>" counts that App's check runs alone; a bare name counts the commit
-#                              status of that name too. When the statuses could not be read, each one is "not seen"; when the checks
+#                              or "not seen". "@<App id>:<name>" needs a check run of that App. A commit status of the
+#                              name counts too: it may fail either form, and stands alone for a bare name only. When the statuses could not be read, each one is "not seen"; when the checks
 #                              could not be read, nothing is said of them
 #
 # Printed: one line with the pull request, its commit and the counts; then "failed: <check>, <conclusion>,
@@ -116,6 +116,6 @@ jq -r "$CLEAN"'.[] | select(.status != "completed") | "still running: \(.name | 
 [ $# -eq 0 ] || read_ "$T/statuses" "repos/{owner}/{repo}/commits/$sha/status?per_page=100" || { echo null > "$T/statuses"; echo '[]' > "$T/all"; }
 for name in "$@"; do
   app=""; if [[ "$name" =~ ^@([0-9]+):(.+)$ ]]; then app="${BASH_REMATCH[1]}"; name="${BASH_REMATCH[2]}"; fi
-  jq -r --arg n "$name" --arg app "$app" --slurpfile s "$T/statuses" "$CLEAN"'[ (.[] | select(.name == $n and ($app == "" or (.app.id | tostring) == $app))),
-      ($s[0][]?.statuses[]? | select($app == "" and .context == $n) | {status: "completed", conclusion: .state}) ] | "required: \($n | clean), " + (if length == 0 then "not seen" elif all(.[]; .status == "completed" and passed) then "passed" else "not passed" end)' "$T/all"
+  jq -r --arg n "$name" --arg app "$app" --slurpfile s "$T/statuses" "$CLEAN"'map(select(.name == $n and ($app == "" or (.app.id | tostring) == $app)))
+      | (if $app != "" and . == [] then . else . + [ $s[0][]?.statuses[]? | select(.context == $n) | {status: "completed", conclusion: .state} ] end) | "required: \($n | clean), " + (if length == 0 then "not seen" elif all(.[]; .status == "completed" and passed) then "passed" else "not passed" end)' "$T/all"
 done

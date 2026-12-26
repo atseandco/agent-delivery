@@ -19,6 +19,7 @@ slurp=0; q=""; path=""
 while [ $# -gt 0 ]; do case "$1" in --method) [ "$2" = GET ] || exit 1; shift 2 ;; --paginate) shift ;; --slurp) slurp=1; shift ;; --jq) q="$2"; shift 2 ;; -*) exit 1 ;; *) path="$1"; shift ;; esac; done
 path="${path/\{owner\}\/\{repo\}/o/r}"; f="$W/api/$(sed -E 's/\?.*//; s#/#_#g' <<< "$path").json"
 [ -f "$f" ] || { echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1; }
+[[ "$path" != */timeline* ]] || [ ! -f "$W/api/later" ] || cp "$W/api/later" "$W/api/repos_o_r_pulls_8.json"   # it changes while it is read
 if [ "$slurp" = 1 ]; then jq '[.]' "$f"; elif [ -n "$q" ]; then jq -r "$q" "$f"; else cat "$f"; fi
 G
 chmod +x "$W/bin/gh"; export W
@@ -110,6 +111,8 @@ fresh; rm "$W/api/repos_o_r_issues_8_timeline.json"; reads "a timeline that cann
 fresh; jq '.critical_areas[0].paths = ["src/**"]' "$W/p/.claude/agent-profile.json" > "$W/x"; jq -n --arg c "$(base64 -w0 "$W/x")" '{content: $c}' | put repos/o/r/contents/.claude/agent-profile.json; reads "the areas are those of main, not of the clone" "src/a.ts is in a sensitive or critical area"
 fresh; rm "$W/api/repos_o_r_contents_.claude_agent-profile.json.json"; reads "the profile of main that cannot be read" "the profile of main could not be read"
 fresh; edit repos/o/r/pulls/8 '.base.ref = "release"'; echo '[]' | put repos/o/r/rules/branches/release; echo '{}' | put repos/o/r/branches/release; reads "another base branch" "it goes into release, whose profile was not read"
+fresh; jq '.base.ref = "release"' "$W/api/repos_o_r_pulls_8.json" > "$W/api/later"; reads "another base while it was read" "it changed while it was read"
+fresh; jq '.head.sha = "3333333333333333333333333333333333333333"' "$W/api/repos_o_r_pulls_8.json" > "$W/api/later"; reads "another commit while it was read" "it changed while it was read"
 need() { fresh; echo "[{\"type\": \"required_status_checks\", \"parameters\": {\"required_status_checks\": [{\"context\": \"build\", \"integration_id\": $1}]}}]" | put repos/o/r/rules/branches/main; edit "repos/o/r/commits/$SHA/check-runs" '.check_runs[0].app = {id: 7}'; }
 need 9; reads "a required check by another App" "required check build: not seen"
 need 7; holds "a required check by its App" "You may merge" "$(daily)"

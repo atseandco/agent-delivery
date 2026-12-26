@@ -47,7 +47,7 @@ sheet() { # <number>; the pull request is in $tmp/pull.<number>
       | map(if (.app // 0) > 0 then "@\(.app):\(.context)" else .context end) | unique[]')
   else required=false; fi
   in_product bash "$fix/pr-checks.sh" --now "$n" ${names[@]+"${names[@]}"} > "$tmp/checks" 2> /dev/null || true
-  [ "$(api "repos/$repo/pulls/$n" --jq .head.sha 2> /dev/null)" = "$sha" ] || moved=true
+  [ "$(api "repos/$repo/pulls/$n" --jq '.head.sha + " " + .base.ref' 2> /dev/null)" = "$sha $base" ] || moved=true
   jq -rn -L "$fix" -L "$here" --slurpfile p "$pull" --argjson f "$files" --argjson c "$classes" --arg a "$area" --argjson m "$moved" --argjson r "$required" --rawfile k "$tmp/checks" --slurpfile t "$tmp/traces" --slurpfile b "$tmp/board" --argjson e "$replaced" --arg o "$policy" \
     'include "daily"; {pull: $p[0], replaced: $e, policy: (if $o == "" then null else $o end), issues: [$b[0].closing | to_entries[] | select(.value | index($p[0].number)) | .key], moved: $m, files: $f, classes: $c, area: (if $a == "" then null else $a end), required: $r, checks: ($k | split("\n") | map(select(. != ""))), traces: $t[0]} | sheet'
 }

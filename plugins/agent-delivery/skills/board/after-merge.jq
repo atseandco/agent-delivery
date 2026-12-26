@@ -39,8 +39,7 @@ def evidence_rows:
           elif .in then .rows += [{name: $c[0], text: ($c[1:] | map(select(. != "")) | join(", "))}] else . end end)
   | [ .rows[] | select(.text | ascii_downcase | sub("\\.$"; "") | IN("", "-", "–", "—", "none", "n/a", "todo", "tbd") | not) ];
 def evidence($rows): # of a line of Done when
-  def same: gsub("[*_]"; "") | ascii_downcase; (. | same) as $line
-  | [ $rows[] | (.name | same) as $name | select($name == $line or ($name | sub("^#?[0-9]+[.):]\\s+"; "")) == $line) | .text ]
+  . as $line | [ $rows[] | select(.name == $line or (.name | sub("^#?[0-9]+[.):]\\s+"; "")) == $line) | .text ]
   | if length == 0 then "not shown by this command" else join("; ") end;
 
 # ---- the runs and the deployments --------------------------------------------------------------------------------------

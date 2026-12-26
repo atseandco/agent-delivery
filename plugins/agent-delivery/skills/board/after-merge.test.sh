@@ -197,6 +197,13 @@ ignored() { # main starts to hold a file that this clone ignores and has
 ignored; out="$(am --post 8)"; expect "an ignored file that main would overwrite: kept, on the branch it was on" "mine feat/x" "$(cat "$W/p/local") $(git -C "$W/p" branch --show-current)"
 holds "an ignored file that main would overwrite: said" "clean-up: refused, $(printf main) holds files that this clone ignores and has: local" "$out"
 
+ignored; mkdir "$W/src/café"; echo x > "$W/src/café/result"; git -C "$W/src" rm -q local; git -C "$W/src" add -A -f; git -C "$W/src" commit -qm dir; git -C "$W/src" push -q "$W/origin.git" main
+echo café > "$W/p/.git/info/exclude"; rm "$W/p/local"; echo mine > "$W/p/café"; out="$(am --post 8)"
+expect "an ignored file where main has a directory, an accent in its name: kept, on the branch it was on" "mine feat/x" "$(cat "$W/p/café") $(git -C "$W/p" branch --show-current)"
+holds "an ignored file where main has a directory: said" "holds files that this clone ignores and has: café" "$out"
+fresh; edit repos/o/r/issues/5 '.body = "## Done when\n\n1. Set USETLS\n2. set x"'; edit repos/o/r/pulls/8 '.body = "## Verification\n\n### Done when\n\n| Done when | Evidence |\n|---|---|\n| 1. Set USE_TLS | a |\n| 2. Set X | b |"'
+expect "a line that differs by its case or by a sign: not its evidence" 2 "$(am 8 | grep -c "| not shown by this command |")"
+
 # 9. From elsewhere, and what it asks of GitHub
 fresh; out="$(cd "$W" && PATH="$W/bin:$PATH" bash "$HERE/after-merge.sh" 8 "$W/p" 2>&1; echo "exit $?")"; expect "from elsewhere" "exit 0" "$(tail1 "$out")"
 expect "without --post, no write is asked of GitHub" "" "$(grep -E -- '-F body|--method [^G]|-X' "$W/gh.log")"

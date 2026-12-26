@@ -129,6 +129,9 @@ case_; { run_ 1 build completed success | jq '.app = {id: 7}'; run_ 2 lint compl
 P --now 50 @7:build @8:build lint legacy
 ok "now: a check counts from the App that is required, and a commit status of that name counts too" \
   '[ "$(grep "^required: " "$W/log")" = "$(printf "required: build, passed\nrequired: build, not seen\nrequired: lint, not passed\nrequired: legacy, passed")" ]'
+echo '{"statuses": [{"context": "build", "state": "failure"}]}' > "$W/gh/status"; P --now 50 @7:build @8:build
+ok "now: a commit status that failed counts against the check of the App that is required, and one alone does not stand for it" \
+  '[ "$(grep "^required: " "$W/log")" = "$(printf "required: build, not passed\nrequired: build, not seen")" ]'
 echo "HTTP 403: no" > "$W/gh/status.err"; P --now 50 build; ok "now: commit statuses that cannot be read: nothing is said to have passed" 'grep -qxF "required: build, not seen" "$W/log"'
 case_; echo "HTTP 403: Resource not accessible" > "$W/gh/runs.1.err"; P --now 50 build
 expect "now: refused" 0 $?; ok "now: refused, said, and no required check is said to have passed" 'grep -qF "not read" "$W/log" && ! grep -q "^required" "$W/log"'

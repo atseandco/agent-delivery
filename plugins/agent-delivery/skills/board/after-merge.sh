@@ -156,8 +156,8 @@ g() { git -C "$top" "$@"; }
 # The files that this clone ignores and that a branch to be checked out holds, or whose place it takes: git would overwrite them in silence
 ignored_and_held() {
   local ref
-  for ref in "refs/heads/$default" "refs/remotes/origin/$default"; do ! g rev-parse -q --verify "$ref" > /dev/null || g ls-tree -r --name-only --full-tree "$ref" || return 1; done > "$tmp/held"
-  g ls-files --others --ignored --exclude-standard > "$tmp/ignored" || return 1
+  for ref in "refs/heads/$default" "refs/remotes/origin/$default"; do ! g rev-parse -q --verify "$ref" > /dev/null || g ls-tree -r -z --name-only --full-tree "$ref" || return 1; done | tr '\n\0' '\1\n' > "$tmp/held" || return 1
+  g ls-files -z --others --ignored --exclude-standard | tr '\n\0' '\1\n' > "$tmp/ignored" || return 1
   awk 'NR == FNR { held[$0]; d = $0; while (sub("/[^/]*$", "", d)) dirs[d]; next }
     { hit = ($0 in held) || ($0 in dirs); d = $0; while (!hit && sub("/[^/]*$", "", d)) hit = d in held; if (hit) print }' "$tmp/held" "$tmp/ignored"
 }
