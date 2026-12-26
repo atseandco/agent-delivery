@@ -6,7 +6,7 @@
 #      pulls: [{number, title, body, draft, base, labels, checks: {total, open, failed} | null when unread}],
 #      blockers: {"<n>" or "<owner>/<name>#<n>": [{ref, state}] | null when unread},
 #      documents: [{bp, file, issue, status}], stale: [bp whose process changed after its contract],
-#      designs: {"<n>": {mode, contract, stuck: {why, next} | null, unanswered, missing, pull: {number, url} | null, processes}}, what design-bp's own script says,
+#      designs: {"<n>": {mode, contract, stuck: {why, next} | null, foundation: {url, waits: [{kind, what, issue}]} | null, unanswered, missing, pull: {number, url} | null, processes}}, what design-bp's own script says,
 #        contract: {state, id, unanswered, missing, blocked: <URL of a report that nothing settles> | null, pull} | null,
 #      attempts: {"<n>": {total, limit, last}}}
 # Out: {repository, head, rows: [{kind, number, title, station, group, why, next, priority, rank}], totals,
@@ -69,6 +69,12 @@ def closes($repo): [(.body // "") | gsub("<!--[\\s\\S]*?(?:-->|$)"; "") | scan("
     elif ($d.missing | length) > 0 then approve($d; $what)
     else design("yours"; "\($what) waits for a word of yours") end;
 
+  # A foundation that is missing, as the record on the issue says it: its issue is awaited, or, without one, the maintainer.
+  def foundation($f; $blk): ([$f.waits[].issue | numbers | "#\(.)"]) as $own | ($blk - $own) as $others
+    | ("waits for a foundation: \([$f.waits[] | "\(.kind), \(if (.issue | type) == "number" then "#\(.issue)" else .what end)"] | join("; "))"
+        + if ($others | length) > 0 then "; and for \($others | join(", "))" else "" end) as $why
+    | if ($own | length) == ($f.waits | length) then row("issue"; "04 Design"; "blocked"; $why; "nothing yet") else row("issue"; "04 Design"; "yours"; $why; "settle it: \($f.url)") end;
+
   # A feature: design-bp's own script says where it stands. Its title may name a process, "BP-nnn", which counts while no design of
   # its own is under way: a change of validated documents names them too.
   def feature($blk):
@@ -76,7 +82,8 @@ def closes($repo): [(.body // "") | gsub("<!--[\\s\\S]*?(?:-->|$)"; "") | scan("
     | ($s.designs[.number | tostring] // null) as $d
     | ($d != null and ($d.stuck | not) and ($d.mode == "explore" or ($d.mode == "done" and $d.contract == null))) as $idle
     | def unread: row("issue"; "04 Design"; "unknown"; "where its design stands could not be read"; "run the board again");
-      if $whole and sub_total > 0 and $d == null then unread
+      if $d.foundation? then foundation($d.foundation; $blk)
+      elif $whole and sub_total > 0 and $d == null then unread
       elif $whole and sub_total > 0 and $idle then deliver($id)
       elif ($blk | length) > 0 then row("issue"; (if $whole then "05 Planning" else "04 Design" end); "blocked"; "waits for \($blk | join(", "))"; "nothing yet")
       elif marked($b.by_hand) then by_hand(if $whole then "05 Planning" else "04 Design" end)

@@ -23,6 +23,11 @@ Decide from these sources, naming them, which one the feature is:
 - **Anything else**: go on. Whether it is one Business Process or several, new or existing, is not yours to decide,
   nor the maintainer's: two models decide it below, on evidence, and always reach a result. Ask nobody.
 
+### The foundations
+
+Read `${CLAUDE_PLUGIN_ROOT}/skills/design-bp/steps/foundations.md` and do what it says, before the split. The split and the explorations are refused without
+its answer in their `<dir>`: a process of a split that is taken up in a new one gets its own, before its brief.
+
 ### The split
 
 Write `split-brief.md`, with exactly these sections:

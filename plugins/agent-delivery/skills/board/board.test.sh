@@ -76,6 +76,16 @@ expect "design: the checks of its pull request cannot be read" "04 Design|unknow
 expect "design: its pull request is not among those read" "04 Design|unknown|look at p1" "$(feat '.mode = "waiting" | .pull = {number: 9, url: "p1"}')"
 expect "design: a path to approve" "04 Design|yours|approve these paths on the issue" "$(feat '.mode = "write" | .missing = ["a.md"]')"
 expect "design: what holds it back is told, with what frees it" "04 Design|yours|answer: u3" "$(feat '.mode = "write" | .stuck = {why: "a question stays open", next: "answer: u3"}')"
+# A foundation that is missing (atseandco/agent-delivery#52)
+FD='{url: "f1", waits: [{kind: "storage", what: "a place for photographs", issue: 4}]}'
+why() { base | jq --argjson i "$(issue 5 Invite '["story"]')" '.issues = [$i] | .designs = {"5": ('"$IDLE"' | '"$1"')} | '"${2:-.}" > "$W/s.json"; bash "$HERE/board.sh" render --json "$W/s.json" | jq -r '.rows[] | "\(.station)|\(.group)|\(.why)|\(.next)"'; }
+B4='.blockers = {"5": [{ref: "#4", state: "open"}]}'
+expect "foundation: its issue is awaited, by the link" "04 Design|blocked|waits for a foundation: storage, #4|nothing yet" "$(why ".mode = \"waiting\" | .foundation = $FD" "$B4")"
+expect "foundation: the same when GitHub refused the link" "04 Design|blocked|waits for a foundation: storage, #4|nothing yet" "$(why ".mode = \"waiting\" | .foundation = $FD")"
+expect "foundation: another blocker is still told" "04 Design|blocked|waits for a foundation: storage, #4; and for #9|nothing yet" "$(why ".mode = \"waiting\" | .foundation = $FD" "$B4 | .blockers[\"5\"] += [{ref: \"#9\", state: \"open\"}]")"
+expect "foundation: without an issue, it waits for the maintainer" "04 Design|yours|waits for a foundation: storage, a place for photographs|settle it: f1" "$(why ".mode = \"waiting\" | .foundation = ($FD | .waits[0].issue = null)")"
+expect "foundation: while the contract is written" "04 Design|blocked|waits for a foundation: storage, #4|nothing yet" "$(why ".mode = \"done\" | .contract = {state: \"waiting\", id: \"BP-001\", unanswered: [], missing: [], pull: null} | .foundation = $FD")"
+expect "foundation: none awaited" "04 Design|blocked|waits for #4|nothing yet" "$(why ".foundation = null" "$B4")"
 expect "design: several processes name the issue" "04 Design|yours|say which one it is about" "$(feat '.processes = ["BP-001", "BP-003"]')"
 C='.mode = "done" | .contract = {state: "write", id: "BP-001", unanswered: [], missing: [], pull: null}'
 expect "contract: to write" "04 Design|ready|$D" "$(feat "$C")"
@@ -249,6 +259,12 @@ split 17 | jq -s . | put repos/o/r/issues/16/comments
 holds "collected: a split that no longer names the issue sends to its origin" "next: /agent-delivery:design-bp 16, or close this one if it is dropped" "$(board item 15)"
 { split 15; said m "Split: two processes, not one" 8; } | jq -s . | put repos/o/r/issues/16/comments
 holds "collected: a contested split sends to its origin" "next: /agent-delivery:design-bp 16"$'\n' "$(board item 15)"
+# A foundation that is missing: the record on the issue reaches the board, even behind GitHub's own link
+issue 18 Photos '["story"]' | jq '.issue_dependencies_summary = {blocked_by: 1}' | jq -s . | put repos/o/r/issues; issue 18 Photos '["story"]' | jq '.user = {login: "m"} | .html_url = "u"' | put repos/o/r/issues/18
+echo '[{"number": 19, "state": "open", "repository_url": "https://api.invalid/repos/o/r"}]' | put repos/o/r/issues/18/dependencies/blocked_by; echo '{"number": 19, "state": "open"}' | put repos/o/r/issues/19
+said a "BP foundations: 1 missing"$'\n\n<!-- design-bp: {"missing": [{"kind": "storage", "what": "a place for photographs", "issue": 19}]} -->' 9 | jq -s . | put repos/o/r/issues/18/comments
+holds "collected: a feature that waits for a foundation" $'group: blocked\nwhy: waits for a foundation: storage, #19' "$(board item 18)"
+echo '[]' | put repos/o/r/issues/18/comments; holds "collected: the same link without a record is a blocker like any other" "why: waits for #19" "$(board item 18)"
 cp "$W/profile.kept" "$W/p/.claude/agent-profile.json"; cp "$W/issues.kept" "$W/api/repos_o_r_issues.json"; cat "$W/all.log" >> "$GH_LOG"
 expect "only GET was asked of GitHub" "0" "$(grep -cE -- '(-X|--method) *[^G ]|--input| -[fF] |-field' "$GH_LOG")"
 expect "nothing changed in the checkout, FETCH_HEAD included" "$BEFORE" "$(git -C "$W/p" for-each-ref; ls -a "$W/p/.git")"

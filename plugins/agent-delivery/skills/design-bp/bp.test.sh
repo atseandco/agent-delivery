@@ -92,6 +92,7 @@ ok "then how the feature was split, in one line" 'sed -n 3p "$F" | grep -qF "one
 ok "each question under its subject" 'grep -qxF "### Inviting" "$F"'
 ok "it says that the recommendations were applied together" 'grep -qE "Q1, Q2.*applied together.*S1" "$F"'
 ok "options, consequences, recommendation" 'grep -qF "**Q2**" "$F" && grep -qF "a. one" "$F" && grep -qF "c2" "$F" && grep -qE "Recommended: a" "$F"'
+ok "what the feature stands on, with its paths" 'sed -n "/^## What it stands on/,/^## Drafts/p" "$F" | grep -F "who may invite" | grep -qF "docs/domain/access.md"'
 ok "the paths to approve, and how to answer" 'grep -qxF -e "- \`docs/bp/BP-003-invite/process.md\`" "$F" && grep -qF "Paths: yes" "$F"'
 ok "nothing dropped in silence" 'grep -qF "answered by docs/decisions.md" "$F"'
 hold() { mkdir -p "$AGENT_WITHHELD_DIR/o__r"; jq -n --arg t "$1" '{id: "W1", session: "", titles: [$t], quotes: [], places: [], words: []}' > "$AGENT_WITHHELD_DIR/o__r/W1.json"; }

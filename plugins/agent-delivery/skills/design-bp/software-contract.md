@@ -21,7 +21,7 @@ commands show: a command holds no variable.
 
 - `write`: step 2 when it prints `request: none`; otherwise step 4, from the branch it names if that is on origin. When it says that a pull
   request was closed without merge, read why first, and say it.
-- `waiting`: name each unanswered question, each file not approved, the report not settled or the pull request that waits to be read, with
+- `waiting`: name each missing foundation, each unanswered question, each file not approved, the report not settled or the pull request that waits to be read, with
   its URL. End.
 - `revise`: step 6.
 - `validated`: name the next step it prints. End.

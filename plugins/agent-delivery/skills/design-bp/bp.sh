@@ -4,12 +4,16 @@
 # what the reviewers are given and what may be pushed. SKILL.md says when each command runs. No
 # model takes part in any of it. split.sh holds the split of a feature (issue #21), check.sh checks the
 # documents, contract.sh holds the software contract that follows them (issue #19), check-contract.sh checks it.
+# foundations.sh says whether what the product has is enough before any of it (atseandco/agent-delivery#52).
 #
 #   bp.sh mode      <issue> <dir>              prints the mode, first line "mode: <mode>", then what
 #                                              it rests on, read from GitHub and origin/main; writes
 #                                              <dir>/view.json, and <dir>/decisions.md, what was
 #                                              posted and answered
 #   bp.sh numbers                              the BP numbers held, held once, cited, and the next free
+#   bp.sh foundations <issue> <dir> <foundations.json>   checks the answer that what exists is enough, which
+#                                              the split and the explorations need in their <dir>, or the
+#                                              list of what is missing, which it renders
 #   bp.sh split     <issue> <dir> <brief.md>   starts a split; the brief holds exactly the sections
 #                                              "## Needs" (a line per need, - N1: "<exact words of the
 #                                              issue>"), "## Touched", "## Drafts and superseded" and
@@ -41,7 +45,8 @@
 #                                              technical question is settled, the files to approve, what is asked
 #   bp.sh blocked   <issue> <dir> <why.md>     renders the report that the contract cannot be written from the
 #                                              documents as they are, with its evidence
-#   bp.sh post      <issue> <dir> <split|decisions|open|trace|contract|blocked>   scans and posts what was rendered
+#   bp.sh post      <issue> <dir> <foundations|split|decisions|open|trace|contract|blocked>   scans and posts what was
+#                                              rendered; for foundations, links the issue to those it names
 #   bp.sh review    <issue> <dir> 1            writes both reviewers' inputs for a cycle
 #   bp.sh review    <issue> <dir> 2 <claude.json|invalid> <codex.json|invalid> <changes.md>
 #   bp.sh ran       <dir> <cycle> [--refused] [--model <id>] [--tokens <n>] [--seconds <n>]   the reviewer
@@ -54,7 +59,7 @@
 #   bp.sh calls     <dir>                      every call with its model, effort, tokens, seconds
 #
 # The modes: explore, no decision file is posted (the lines "split:" then say whether the feature is split,
-# and whether the maintainer contests it); waiting, a question
+# and whether the maintainer contests it); waiting, a foundation is missing (lines "foundation:"), a question
 # has no answer, or the pull request is open and nothing was asked; write, every question is
 # answered and no pull request is open (a line "open:" then names a question left once both series
 # were used, which no comment settles yet: nothing is reviewed before one does); revise, the maintainer asked for something on the pull
@@ -109,6 +114,7 @@ CALL_PREFIX=bp
 . "$HERE/../design/calls.sh"
 . "$HERE/split.sh"
 . "$HERE/contract.sh"
+. "$HERE/foundations.sh"
 
 get() { "$FIX/profile.sh" get "$1"; }
 setup() { # the profile's values
@@ -220,7 +226,8 @@ view() {
         elif (.unanswered | length) > 0 then "waiting"
         elif .pull.state? == "open" then (if (.requests | length) > 0 then "revise" else "waiting" end)
         else "write" end)' <<< "$v")" || die 2 "cannot tell where #$n stands"
-  contract_view "$n" "$v"
+  v="$(contract_view "$n" "$v")" || exit $?
+  foundations_view "$v"
 }
 look() { view "$1" > "$D/view.tmp" || exit $?; mv "$D/view.tmp" "$D/view.json"; }  # <issue>
 v() { jq -r "$@" "$D/view.json"; }
@@ -267,6 +274,7 @@ cmd_mode() { # <issue> <dir>
     (.requests[] | "request: \(.url): \(.body | one)"),
     empty'
   contract_lines
+  foundations_lines
 }
 in_mode() { # <mode>...: the mode the last look gave
   local m; m="$(v .mode)"
@@ -331,6 +339,7 @@ cmd_brief() { # <issue> <dir> <brief.md>
   placed
   [ ! -e "$D/state.json" ] || die 2 "$D already holds explorations: use another directory"
   check_brief "$3" Triage Touched "Drafts and superseded" Commit
+  founded "$1"
   bash "$REVIEW" scan "$3" || exit $?
   bash "$REVIEW" guard "$D/guard.start" || exit $?
   cp -- "$3" "$D/brief.md"
@@ -464,6 +473,7 @@ cmd_decisions() { # <issue> <dir> <file.json>
   if [ "$n" -ge "$SERIES_MAX" ]; then die 12 "$SERIES_MAX series of questions are posted, and there is no third: leave the question still open with bp.sh open, for the maintainer to settle or to cut the scope"
   elif [ "$n" -eq 0 ]; then
     in_mode explore; placed
+    founded "$1"
     [ -f "$D/state.json" ] && accepted explore-claude && accepted explore-codex || die 12 "the decision file comes after both explorations"
   else
     [ "$(v '.unanswered | length')" -eq 0 ] || die 12 "what was posted waits for its answers: $(v '[.unanswered[].id] | join(", ")')"
@@ -547,7 +557,7 @@ cmd_decisions() { # <issue> <dir> <file.json>
   prot="$(jq -r '.paths[], .contract' "$D/about.json" | protected | jq -Rn '[inputs]')" || die 2 "cannot tell the protected paths"
   f="$D/decisions-$((n + 1)).md"
   [ "$n" -gt 0 ] || cp -- "$D/place.json" "$D/head.json"; [ "$n" -eq 0 ] || echo null > "$D/head.json"
-  jq -r --slurpfile place "$D/head.json" --argjson poffset "$poffset" --slurpfile about "$D/about.json" --argjson prot "$prot" --argjson offset "$offset" --argjson sit "$sit" --argjson n "$n" \
+  jq -r --argjson founds "$(if [ "$n" -eq 0 ]; then jq .stands_on "$D/foundations.json"; else echo null; fi)" --slurpfile place "$D/head.json" --argjson poffset "$poffset" --slurpfile about "$D/about.json" --argjson prot "$prot" --argjson offset "$offset" --argjson sit "$sit" --argjson n "$n" \
      --argjson cited "$(grep -qxF -- "$(jq -r .bp "$D/about.json")" <<< "$CITED" && echo true || echo false)" "$ONE"'
     def items(f): if length == 0 then "None." else .[] | f end;
     def letter: [97 + .] | implode;
@@ -588,6 +598,7 @@ cmd_decisions() { # <issue> <dir> <file.json>
       (if $n == 0 then
         "## Rules that a source already gives", "", (.rules // [] | items("- \(.rule | one) (\(.source | one))")), "",
         "## What it touches", "", (.impact // [] | items("- `\(.path | one)`: \(.what | one)")), "",
+        "## What it stands on", "", "Nothing is missing before it can be built.", "", ($founds | items("- \(.kind), \(.need | one): \(.paths | map("`\(.)`") | join(", "))\(if .use == "extend" then ", to extend: \(.why | one)" else "" end)")), "",
         "## Drafts and superseded documents, not followed", "", (.drafts // [] | items("- `\(.path | one)`: \(.what | one)")), "",
         "## Merged or set aside", "", "A and B are the two explorations, C the split. What is merged bears its origins above.", "", (.set_aside // [] | items("- \(.id): \(.why | one)")), "" else empty end),
       (if $n == 0 or (.technical // [] | length) > 0 then "## Left to the contract", "", (.technical // [] | items("- \(one)")), "" else empty end),
@@ -623,10 +634,10 @@ send() { # <issue or pull request> <file>
   url="$(gh api "repos/$REPOSITORY/issues/$1/comments" -F "body=@$2" --jq '.html_url')" || die 2 "could not post on #$1. Look at it before posting again: a request that fails may still have arrived"
   echo "bp: posted $url"
 }
-cmd_post() { # <issue> <dir> <split|decisions|open|trace>
+cmd_post() { # <issue> <dir> <foundations|split|decisions|open|trace>
   local f="" checked=""
   number "$1"; setup; outside "$2"; f="$D/trace.md"; checked="$D/checked.json"
-  case "$3" in split|decisions|open|trace|contract|blocked) ;; *) die 2 "nothing named $3 is posted: split, decisions, open, trace, contract or blocked" ;; esac
+  case "$3" in foundations|split|decisions|open|trace|contract|blocked) ;; *) die 2 "nothing named $3 is posted: foundations, split, decisions, open, trace, contract or blocked" ;; esac
   mkdir -p "$D"; look "$1"
   if [ "$3$(v .work.phase)" = tracecontract ]; then f="$D/contract-trace.md"; checked="$D/contract-checked.json"; fi
   case "$3" in
@@ -634,6 +645,8 @@ cmd_post() { # <issue> <dir> <split|decisions|open|trace>
       [ -f "$f" ] || die 12 "no request waits to be posted: bp.sh contract writes it"
       [ "$(v .contract)" = null ] || in_state write revise ;;
     blocked) f="$D/blocked.md"; in_state write revise ;;
+    foundations) f="$D/foundations.md"; foundable
+      [ -f "$f" ] || die 12 "nothing is missing: bp.sh foundations writes what is" ;;
     split) f="$D/split.md"; in_mode explore; followed
       [ "$(v .place)" = null ] || die 12 "a split is already posted: $(v .place.url)"
       [ -f "$D/split-result.json" ] || die 12 "no split has ended in $D"
@@ -648,6 +661,7 @@ cmd_post() { # <issue> <dir> <split|decisions|open|trace>
   [ -f "$f" ] || die 12 "nothing to post at $f"
   [ "$3" = trace ] || [ "$(cat "$f.sha256" 2> /dev/null)" = "$(sha "$f")" ] || die 5 "$f changed since it was rendered: change its JSON, and render it again"
   send "$1" "$f"
+  [ "$3" != foundations ] || foundations_links "$1"
 }
 cmd_revised() { # <issue> <dir> <reply.md>
   number "$1"; setup; outside "$2"
@@ -820,10 +834,10 @@ cmd_push() { # <issue> <dir> [--unfinished]
   v 'if (.proposed | length) == 0 then empty else "bp: for the short view, each proposed choice:", (.proposed[] | "- \(.id), \(.title): \(if .change.text? then "\(.change.text | gsub("[[:space:]]+"; " ")) (changed by the maintainer)" else .choice end)") end'
 }
 
-usage="usage: bp.sh mode <issue> <dir> | numbers | split <issue> <dir> <brief.md> | prepare <dir> [proposal|common|revision] | accept <dir> [proposal|common|revision] [--model <id>] [--tokens <n>] [--seconds <n>] | codex <dir> [proposal|verdict|last-verdict] | settle <dir> <checks.json> | issues <issue> <dir> <issues.json> | next <issue> <dir> | brief <issue> <dir> <brief.md> | decisions <issue> <dir> <file.json> | open <issue> <dir> <question.md> | post <issue> <dir> <split|decisions|open|trace|contract|blocked> | review <issue> <dir> <1|2> [<claude.json|invalid> <codex.json|invalid> <changes.md>] | ran <dir> <cycle> [--refused] [options] | push <issue> <dir> [--unfinished] | revised <issue> <dir> <reply.md> | design <issue> <dir> <brief.md> | contract <issue> <dir> <request.json> | blocked <issue> <dir> <why.md> | calls <dir>"
+usage="usage: bp.sh mode <issue> <dir> | numbers | foundations <issue> <dir> <foundations.json> | split <issue> <dir> <brief.md> | prepare <dir> [proposal|common|revision] | accept <dir> [proposal|common|revision] [--model <id>] [--tokens <n>] [--seconds <n>] | codex <dir> [proposal|verdict|last-verdict] | settle <dir> <checks.json> | issues <issue> <dir> <issues.json> | next <issue> <dir> | brief <issue> <dir> <brief.md> | decisions <issue> <dir> <file.json> | open <issue> <dir> <question.md> | post <issue> <dir> <foundations|split|decisions|open|trace|contract|blocked> | review <issue> <dir> <1|2> [<claude.json|invalid> <codex.json|invalid> <changes.md>] | ran <dir> <cycle> [--refused] [options] | push <issue> <dir> [--unfinished] | revised <issue> <dir> <reply.md> | design <issue> <dir> <brief.md> | contract <issue> <dir> <request.json> | blocked <issue> <dir> <why.md> | calls <dir>"
 cmd="${1:-}"; [ $# -eq 0 ] || shift
 case "$cmd:$#" in
-  mode:2|numbers:0|split:3|settle:2|issues:3|next:2|brief:3|prepare:1|codex:1|decisions:3|open:3|post:3|review:3|review:6|push:2|push:3|revised:3|design:3|contract:3|blocked:3|calls:1) "cmd_$cmd" "$@" ;;
+  mode:2|numbers:0|foundations:3|split:3|settle:2|issues:3|next:2|brief:3|prepare:1|codex:1|decisions:3|open:3|post:3|review:3|review:6|push:2|push:3|revised:3|design:3|contract:3|blocked:3|calls:1) "cmd_$cmd" "$@" ;;
   prepare:2|codex:2) "split_$cmd" "$@" ;;
   accept:[1-8]) case "${2:-}" in ''|--*) cmd_accept "$@" ;; *) split_accept "$@" ;; esac ;;
   ran:[2-9]) cmd_ran "$@" ;;

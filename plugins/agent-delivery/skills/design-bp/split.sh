@@ -41,6 +41,7 @@ cmd_split() { # <issue> <dir> <brief.md>
         elif $m.n != "\($n)" then "\"## Needs\": N\($n) is expected, and N\($m.n) is given"
         elif ($m.w | one) as $q | $text | contains($q) | not then "N\($n): the issue does not hold these words: \($m.w)" else empty end')"
   [ -z "$problems" ] || die 10 "$problems"
+  founded "$1"
   bash "$REVIEW" scan "$brief" || exit $?
   bash "$REVIEW" guard "$D/guard.start" || exit $?
   section "$brief" Needs | jq -Rn --slurpfile w "$D/view.json" '[inputs | capture("^[-*] N[0-9]+: \"(?<words>.*)\"[[:space:]]*$") | . + {maintainer: false}]
@@ -453,9 +454,24 @@ point() { # <the issue split> <the issue that existed> <process> <the split>: sa
     "<!-- design-bp: \({split_from: $n} | tojson) -->"' <<< "$4" > "$D/origin-$2.md"
   send "$2" "$D/origin-$2.md"
 }
+unusable() { # <n>: why this issue cannot be named as one that is open; nothing when it can
+  local e
+  if ! e="$(gh api "repos/$REPOSITORY/issues/$1" 2> "$D/given.err")"; then
+    grep -qE 'HTTP (404|410)' "$D/given.err" || die 2 "cannot read issue #$1: $(tail -1 "$D/given.err")"
+    echo "#$1 does not exist"; return
+  fi
+  jq -r --argjson i "$1" 'if .number != $i then "#\($i) is now another issue, \(.html_url)" elif has("pull_request") then "#\($i) is a pull request" elif .state != "open" then "#\($i) is closed" else empty end' <<< "$e"
+}
+blocked_by() { # <issue> <the issue that blocks it>: GitHub's own link, once
+  local blocked id
+  blocked="$(gh api --paginate "repos/$REPOSITORY/issues/$1/dependencies/blocked_by?per_page=100" --jq '.[].number' 2> /dev/null || true)"
+  ! grep -qxF -- "$2" <<< "$blocked" || return 0
+  id="$(gh api "repos/$REPOSITORY/issues/$2" --jq .id)" || die 2 "cannot read #$2"
+  try "#$1 blocked by #$2" "repos/$REPOSITORY/issues/$1/dependencies/blocked_by" -F "issue_id=$id"
+}
 
 cmd_issues() { # <issue> <dir> <issues.json>
-  local n="$1" mine known k p e num id given pool had opened="" title body label parent repo_labels blocked dep said="" REFUSED="" dropped="" out
+  local n="$1" mine known k p e num id given pool had opened="" title body label parent repo_labels dep said="" REFUSED="" dropped="" out
   number "$n"; setup; outside "$2"; mkdir -p "$D"; look "$n"; in_mode explore; recorded
   jq -e '.issues | type == "array"' "$3" > /dev/null 2>&1 || die 2 "not {issues: [...]}: $3"
   refuse "$(sq -r --slurpfile w "$D/view.json" 'include "split"; $w[0].split.data as $d
@@ -485,11 +501,7 @@ cmd_issues() { # <issue> <dir> <issues.json>
   given="$(jq -c --slurpfile w "$D/view.json" '[.issues[] | select(.issue != null) | select($w[0].split.data.processes[.process - 1].issue == null) | {process, issue}]' "$3")"
   while IFS= read -r num; do
     if [ "$num" = "$n" ]; then said="$said${said:+$'\n'}#$num is the issue that was split"; continue; fi
-    if ! e="$(gh api "repos/$REPOSITORY/issues/$num" 2> "$D/given.err")"; then
-      grep -qE 'HTTP (404|410)' "$D/given.err" || die 2 "cannot read issue #$num: $(tail -1 "$D/given.err")"
-      said="$said${said:+$'\n'}#$num does not exist"; continue
-    fi
-    e="$(jq -r --argjson i "$num" 'if .number != $i then "#\($i) is now another issue, \(.html_url)" elif has("pull_request") then "#\($i) is a pull request" elif .state != "open" then "#\($i) is closed" else empty end' <<< "$e")"
+    e="$(unusable "$num")" || exit $?
     [ -z "$e" ] || said="$said${said:+$'\n'}$e"
   done < <(jq -r '.[].issue' <<< "$given")
   refuse "$said"
@@ -555,10 +567,7 @@ cmd_issues() { # <issue> <dir> <issues.json>
   done < <(jq -r '.goal as $g | .processes | to_entries[] | select(.key + 1 != $g) | .key + 1' <<< "$known")
   while IFS=$'\t' read -r num dep; do
     [ -n "$num" ] || continue
-    blocked="$(gh api --paginate "repos/$REPOSITORY/issues/$num/dependencies/blocked_by?per_page=100" --jq '.[].number' 2> /dev/null || true)"
-    grep -qxF -- "$dep" <<< "$blocked" && continue
-    id="$(gh api "repos/$REPOSITORY/issues/$dep" --jq .id)" || die 2 "cannot read #$dep"
-    try "#$num blocked by #$dep" "repos/$REPOSITORY/issues/$num/dependencies/blocked_by" -F "issue_id=$id"
+    blocked_by "$num" "$dep"
   done < <(jq -r '.processes as $p | $p[] | .issue as $i | .depends_on[] | "\($i)\t\($p[.process - 1].issue)"' <<< "$known")
   dropped="$(jq -r --argjson d "$known" --argjson n "$n" '[$d.processes[].issue] as $used | .[] | select(.state == "open" and (.number | IN($used[]) | not)) | "dropped: #\(.number), \(.process.title | gsub("[[:space:]]+"; " ")): the split no longer has it. It is left open: closing it is the maintainer'"'"'s"' <<< "$pool")"
   [ -z "$REFUSED" ] || echo "$REFUSED"; [ -z "$dropped" ] || echo "$dropped"

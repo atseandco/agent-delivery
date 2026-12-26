@@ -40,7 +40,8 @@ which this file alone comes back, read it again.
 | Step | What it does | Its file |
 | --- | --- | --- |
 | 1 | The mode | below |
-| 2 | Triage, split, issues, brief, two explorations | `steps/explore.md` |
+| 2 | Triage, foundations, split, issues, brief, two explorations | `steps/explore.md` |
+| 2, and any later step | Whether what the product has is enough to carry the feature | `steps/foundations.md` |
 | 3 | The decision file, a second series, the question left | `steps/decide.md` |
 | 4 | The documents, their check and their review, and what to leave on GitHub when a run ends | `steps/write.md` |
 | 5, 6 | The pull request; what the maintainer asks on it | `steps/deliver.md` |
@@ -60,12 +61,12 @@ A script computes it; do only what it says. Exit `3`: the profile lacks somethin
 
 - `explore`: step 2, `steps/explore.md`. Its `split:` lines say whether the feature is split already. `split: none yet` or `to make`: from the
   triage, unless the issue asks for the contract of a process validated already: `software-contract.md` says what to do. A recorded split where this issue is `this issue`: go to "The issues, and the next process", which also resumes it. An issue that
-  is a process of another one's split: go to "Brief of the exploration".
+  is a process of another one's split: go to "The foundations", then "Brief of the exploration".
   When a `split:` line says that the maintainer contests the split that this issue comes from, and that nothing is designed here:
   give the comment's URL, name the issue that was split, on which the next run is to be started, and end.
   When it says that the last split does not name this issue, and that nothing is designed here: give the record's URL, name the issue that was
   split, on which `issues` is run again, or say that this one is dropped, and that only the maintainer closes it. End.
-- `waiting`: name each unanswered question, and each proposed choice refused or questioned, with its URL and the reason printed, or the pull request that waits to be
+- `waiting`: name each missing foundation (`foundation:`) with what it waits for, each unanswered question, and each proposed choice refused or questioned, with its URL and the reason printed, or the pull request that waits to be
   read. End.
 - `write`: step 4, `steps/write.md`. When it prints `open:`, a question left by an earlier run is still unanswered: give that question
   and its URL, say that one comment of the maintainer on the issue, in their own words, settles it or cuts the scope, and end. Write
@@ -73,5 +74,8 @@ A script computes it; do only what it says. Exit `3`: the profile lacks somethin
 - `revise`: step 6, `steps/deliver.md`, then `steps/write.md` for its check and its review.
 - `done`: both documents are validated. When a line `contract:` follows, read `${CLAUDE_PLUGIN_ROOT}/skills/design-bp/software-contract.md` whole, and go on
   there, in this same run: it takes the place of steps 2 to 6.
+
+In any mode, a line `foundations: to look at again` says that what was missing is settled: do `steps/foundations.md` first, with the maintainer's words, then the
+mode's own step. And when a foundation turns out to be missing, whatever the step, go to `steps/foundations.md`: never design it, never work around it.
 
 `<dir>/decisions.md` holds what was posted and what was answered, as the script read it.

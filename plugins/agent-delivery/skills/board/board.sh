@@ -45,8 +45,9 @@ unread() {
 }
 api() { (cd "$top" && gh api --method GET "$@"); }
 pages() { api --paginate --slurp "$1" | jq 'add // []'; }
-# The issues at a station that wait for a second reading; of a list of numbers, or of all with null.
-rows() { jq -f "$here/board.jq" "$tmp/snap.json" | jq -r --arg s "$1" --argjson o "$2" '.rows[] | select($o == null or (.number | IN($o[]))) | select(.kind == "issue" and .next == "run the board again" and .station == $s) | .number'; }
+# The issues at a station that wait for a second reading, and the blocked features, whose blocker may be a foundation; of a list of numbers, or of all with null.
+rows() { jq -f "$here/board.jq" "$tmp/snap.json" | jq -r --arg s "$1" --argjson o "$2" '.rows[] | select($o == null or (.number | IN($o[]))) | select(.kind == "issue" and
+    (.next == "run the board again" and .station == $s or $s == "04 Design" and .group == "blocked" and (.station | IN("04 Design", "05 Planning")))) | .number'; }
 
 # The value of <key> in the front matter that opens a file read on stdin.
 front() {
@@ -175,6 +176,7 @@ snapshot() { # <checkout> [<n>] -> $tmp/out.json; with <n>, what only the other 
         stuck: (if .bp == null and .parent.contested? != null then {why: "the split of #\(.parent.number), which it comes from, is contested", next: "/agent-delivery:design-bp \(.parent.number)"}
           elif .bp == null and .orphan != null then {why: "the last split of #\(.orphan.number) does not name it", next: "/agent-delivery:design-bp \(.orphan.number), or close this one if it is dropped"}
           elif .mode != "done" and .open != null and (.open.settled | not) then {why: "a question of its design stays open", next: "answer: \(.open.url)"} else null end),
+        foundation: (.foundations | if . != null and (.waits | length) > 0 then {url, waits} else null end),
         contract: (.contract | if type != "object" or .state == null then null else {state, id, unanswered: urls, missing: (.missing // []),
           blocked: (if .blocked != null and .blocked.settled == null then .blocked.url else null end), pull: open_pull} end)}}' "$tmp/bp-$n/view.json" >> "$tmp/designs.nd"
   done < <(rows "04 Design" "$near")
