@@ -68,14 +68,17 @@ declared() { # fails, with ERR, unless the file of root says so
 }
 
 not_isolated() { # why this environment is not an isolated one, a reason a line; nothing when it is
-  local s uid owner said
+  local s uid owner said mine later
   uid="$(id -u)"
   [ "$uid" -ne 0 ] || echo "this user is root"
   declared || echo "$ERR"
   # The groups of this process, and those that its user gets at the next login
-  ! { id -Gn; id -Gn "$(id -un)"; } | tr ' ' '\n' | grep -qx docker || echo "this user is in the docker group, which gives the rights of root"
+  # Every answer below is read whole before it is searched: under pipefail, a `grep -q` that ends first makes its pipe fail, and the refusal is lost
+  mine="$(id -Gn)" && later="$(id -Gn "$(id -un)")" && [ -n "$mine" ] && [ -n "$later" ] || echo "the groups of this user cannot be told"
+  [[ " $mine $later " != *" docker "* ]] || echo "this user is in the docker group, which gives the rights of root"
   if command -v sudo > /dev/null 2>&1; then
-    if sudo -n true < /dev/null > /dev/null 2>&1 || LC_ALL=C sudo -n -l < /dev/null 2> /dev/null | grep -q NOPASSWD; then echo "this user can use sudo without a password"; fi
+    said="$(LC_ALL=C sudo -n -l < /dev/null 2> /dev/null)"
+    if sudo -n true < /dev/null > /dev/null 2>&1 || [[ "$said" == *NOPASSWD* ]]; then echo "this user can use sudo without a password"; fi
   fi
   while IFS= read -r s; do
     [ -S "$s" ] && [ -w "$s" ] || continue
@@ -289,6 +292,7 @@ halt() { # <soft or hard> <why>: a hard one takes the place of a soft one
   [ "$HALT" != hard ] && [ "$HALT" != "$1" ] || return 0
   HALT="$1"; say "$2. $([ "$1" = hard ] && echo "Everything stops" || echo "Nothing more is started; what is under way ends first")"
 }
+running() { local all; all="$(jobs -rp)"; [[ $'\n'"$all"$'\n' == *$'\n'"$1"$'\n'* ]]; }   # <pid>: a worker of this dispatcher
 once() { [ "${TOLD[$1]:-}" = "$2" ] || { TOLD[$1]="$2"; say "$2"; }; }   # <subject> <words>: said when it changes
 
 totals() { # LIVE sessions under way, and the day so far: COUNT sessions, SPENT dollars at most, and UNTIL, when a quota is back; fails, with ERR
@@ -330,7 +334,7 @@ room() { # whether one more session may start now
 reap() { # the workers that have ended, and what they say
   local pid f
   for pid in "${!WORK[@]}"; do
-    if jobs -rp | grep -qx "$pid"; then
+    if running "$pid"; then
       [ "$(jq -r '.halt // ""' "${WORK[$pid]}")" != soft ] || halt soft "#$(jq -r .issue "${WORK[$pid]}"): a quota is exhausted, and gave no time"
       continue
     fi
@@ -345,9 +349,10 @@ begin() { # <name>: one worker; succeeds once its session is on its way
   local pid out="$DISPATCH/.said"
   setsid env AGENT_DELIVERY_DISPATCH="$DISPATCH" bash "$SELF" dispatch --session "$1" < /dev/null > "$out" 2>&1 8>&- &
   pid=$!
-  while [ "$HALT" != hard ] && [ ! -e "$DISPATCH/.began.$pid" ] && jobs -rp | grep -qx "$pid"; do nap "$TICK"; reap; done
+  while [ "$HALT" != hard ] && [ ! -e "$DISPATCH/.began.$pid" ] && running "$pid"; do nap "$TICK"; reap; done
   if [ -e "$DISPATCH/.began.$pid" ]; then
     WORK[$pid]="$(cat "$DISPATCH/.began.$pid")"; rm -f "$DISPATCH/.began.$pid"
+    FLOOR=$((FLOOR + 1))   # seen, before the records are read again
     TOLD[$1]=""; say "$(jq -r '"#\(.issue) of \(.name) starts in \(.workspace | sub("^.*/"; "")): \(.command)"' "${WORK[$pid]}")"
     return 0
   fi

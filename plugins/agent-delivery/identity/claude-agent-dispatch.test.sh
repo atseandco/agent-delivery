@@ -9,7 +9,11 @@ set -u
 SECTIONS=16
 if [ $# -eq 0 ]; then
   all="$(mktemp -d)"; trap 'rm -rf "${all:?}"' EXIT
-  for ((k = 1; k <= SECTIONS; k++)); do bash "$0" "$k" > "$all/$k" 2>&1 & done; wait
+  # As many at once as there are processors: beyond that they only wait for each other
+  for ((k = 1; k <= SECTIONS; k++)); do
+    [ "$(jobs -rp | wc -l)" -lt "$(nproc)" ] || wait -n
+    bash "$0" "$k" > "$all/$k" 2>&1 &
+  done; wait
   for ((k = 1; k <= SECTIONS; k++)); do sed '$d' "$all/$k"; tail -n 1 "$all/$k" | grep -E '^== [0-9]+ passed, [0-9]+ failed$' || { tail -n 1 "$all/$k"; echo "FAIL section $k did not end"; echo "== 0 passed, 1 failed"; }; done > "$all/said"
   if grep 'command not found' "$all/said" > "$all/lost"; then sed 's/^/FAIL /' "$all/lost" >> "$all/said"; echo "== 0 passed, 1 failed" >> "$all/said"; fi
   grep -v '^== ' "$all/said"
@@ -82,7 +86,7 @@ world() { # [<bounds> [<profile edit>]]: two issues that can start, in an enviro
   echo "dev users" > "$W/groups"; echo "dev users" > "$W/groups.db"; echo "Num Path" > "$W/unix"
   fresh "${2:-.}"; machine "${1:-$BOUNDS}"; : > "$W/gh.log"; : > "$W/out"; }
 go() { rm -f "$W/rc"; (cd "$W" && bash "$LAUNCHER" dispatch "$@" > "$W/out" 2>&1; echo $? > "$W/rc") & }
-upto() { local i; for ((i = 0; i < 200; i++)); do ! eval "$1" 2> /dev/null || return 0; sleep 0.1; done; echo "  (waited in vain for: $1)" >&2; return 1; }
+upto() { local i; for ((i = 0; i < 600; i++)); do ! eval "$1" 2> /dev/null || return 0; sleep 0.1; done; echo "  (waited in vain for: $1)" >&2; return 1; }
 ended() { upto '[ -s "$W/rc" ]'; cat "$W/rc" 2> /dev/null || echo "still there"; }
 sessions() { grep -c . "$W/claude.runs"; }
 items() { grep -oE 'fix-issue [0-9]+$' "$W/claude.runs" | cut -d ' ' -f 2 | paste -sd ' ' -; }
@@ -114,6 +118,9 @@ refused() { go shop; expect "$1: refused" 1 "$(ended)"; holds "$1: said" "$2"; e
 world; touch "$W/root"; refused "root" "this user is root"
 world; echo "dev docker" > "$W/groups"; refused "the docker group" "docker group"
 world; echo "dev docker" > "$W/groups.db"; refused "the docker group, at the next login" "docker group"
+world; : > "$W/groups.db"; refused "groups that cannot be told" "the groups of this user cannot be told"
+world; { echo "dev docker"; seq -f 'group%g' 30000; } | paste -sd ' ' - > "$W/groups"; refused "the docker group, before many others" "docker group"
+world; { echo "    (root) NOPASSWD: /usr/bin/apt"; seq -f '    (root) /usr/bin/x%g' 30000; } > "$W/sudo.list"; refused "one command of sudo without a password, before many others" "sudo without a password"
 world; touch "$W/sudo.free"; refused "sudo without a password" "sudo without a password"
 world; echo "    (root) NOPASSWD: /usr/bin/apt" > "$W/sudo.list"; refused "one command of sudo without a password" "sudo without a password"
 world; socket "$W/docker.sock"; refused "the socket of a root Docker" "$W/docker.sock"
@@ -251,7 +258,7 @@ world "$BOUNDS + {sessions_at_once: 2}"; echo 'start; init; turn; tool; jq -nc "
 { issue 4 First "$AREA"none; } | issues; rm -f "$W/met"; go shop; upto '[ -e "$W/met" ]'; sleep 1; { issue 4 First "$AREA"none; issue 5 Second "$AREA"none; } | issues; sleep 3
 expect "a quota without a time, its session still trying: nothing more is started" 1 "$(sessions)"; touch "$W/go"; expect "and it ends" 1 "$(ended)"; expect "its record says why" 1 "$(record 4 why | grep -c 'gave no time')"
 world; echo 'start; init; turn; tool "codex stderr: ERROR: You’ve hit your usage limit, or try again at Dec 26th, 2099 11:06 PM." "cat notes.md"; result 2' > "$W/play.4"; go shop; upto 'finished 5'; expect "words about a quota that the reviewer did not say stop nothing" "4 5" "$(items)"
-world; jq -n "$BOUNDS + {usd_per_session: 100}" > "$W/etc/later"; echo 'rm -f "$W/etc/machine.json"; cp "$W/etc/later" "$W/etc/machine.json"; chmod 444 "$W/etc/machine.json"' > "$W/then"; go shop; upto '[ ! -e "$W/then" ]'; sleep 3; expect "bounds that change while an item is chosen hold for it" "0 " "$(sessions) $(locks)"
+world; jq -n "$BOUNDS + {usd_per_session: 100}" > "$W/etc/later"; echo 'rm -f "$W/etc/machine.json"; cp "$W/etc/later" "$W/etc/machine.json"; chmod 444 "$W/etc/machine.json"' > "$W/then"; go shop; upto 'grep -q "the bound usd_per_day is reached" "$STATE/.said" && [ -z "$(locks)" ]'; expect "bounds that change while an item is chosen hold for it" "0 " "$(sessions) $(locks)"
 }
 
 # 15. The stop and the start of another dispatcher; a session at work in daily
@@ -265,7 +272,7 @@ world; go shop; upto '[ -e "$STATE/dispatcher.json" ]'; stop > /dev/null; flock 
 # 16. What another process does at the same moment
 section_16() {
 world "$BOUNDS + {sessions_at_once: 2}"; echo 'start; init; turn; tool; echo "sleep 4" > "$W/then"; sleep 1; jq -nc "{type: \"rate_limit_event\", rate_limit_info: {status: \"rejected\"}}"; hold; result 0 ".is_error = true | .api_error_status = 429"' > "$W/play.4"; go shop
-upto '[ "$(record 4 halt)" = soft ]'; sleep 5; expect "a quota without a time, met while an item is being prepared: it does not start" "4 4.json" "$(items) $(locks)"; touch "$W/go"; expect "and it ends" 1 "$(ended)"
+upto 'grep -q "nothing more is to start after #4" "$STATE/.said" && [ "$(locks)" = 4.json ]'; expect "a quota without a time, met while an item is being prepared: it does not start" "4 4.json" "$(items) $(locks)"; touch "$W/go"; expect "and it ends" 1 "$(ended)"
 world; printf '#!/bin/bash\n/bin/cat "$@"; r=$?; case "$*" in *.guards) sleep 0.5 ;; esac; exit $r\n' > "$W/bin/cat"; chmod +x "$W/bin/cat"   # the reading ends later than it was made
 echo 'start; init; turn; for i in $(seq 40); do tool; done; pr; result 2' > "$W/play"; go shop; upto 'finished 4'; expect "calls that the guard notes while the dispatcher reads: seen" "a pull request closes it" "$(record 4 why)"; rm -f "$W/bin/cat"
 world; mkdir -p "$STATE"; flock "$STATE/.stop" sleep 5 & sleep 0.3; go shop; expect "nothing starts while a stop is under way" "1 0" "$(ended) $(sessions)"; holds "nothing starts while a stop is under way: said" "being stopped"
