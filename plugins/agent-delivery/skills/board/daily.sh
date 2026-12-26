@@ -62,7 +62,7 @@ aside() { # of the issues that the board lists as such: one that a pull request 
     def said: gsub("[\\x00-\\x1f\\x7f]+"; " ");
     ([$b[0].rows[] | select(.kind == "issue")] | INDEX(.number)) as $rows
     | [group_by(.issue)[] | last | select(.cleared == null and (.state != "started" or (.session | IN($busy[]) | not))) | $rows[.issue | tostring] as $r | select($r != null and (.state != "held" or $r.group == "ready"))
-        | {back: (.state == "ended" and .back != null), line: "  #\(.issue)  \($r.title | said): \(.why | said)\n      \(if .state == "held" then "seen" else "in \(.workspace | sub("^.*/"; "")), started" end) on \(.at)"}]
+        | {back: (.state == "ended" and .back != null and .blocked == null), line: "  #\(.issue)  \($r.title | said): \(.why | said)\(if .back != null and .blocked != null then ". It could not come back: \(.blocked | said). It is tried again while the dispatcher runs" else "" end)\n      \(if .state == "held" then "seen" else "in \(.workspace | sub("^.*/"; "")), started" end) on \(.at)"}]
     | (map(select(.back).line) | if . == [] then empty else "\nComes back by itself (\(length)), while the dispatcher runs: nothing to do", .[] end),
       (map(select(.back | not).line) | if . == [] then empty else "\nSet aside by the dispatcher (\(length)): it does not start them again by itself", .[], "  Once settled: claude-agent dispatch --clear <name> <issue>, or claude-agent next <name> --issue <issue>" end)'
 }

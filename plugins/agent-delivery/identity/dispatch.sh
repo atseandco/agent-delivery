@@ -189,18 +189,19 @@ due() { # <name> [<issue>]: the items whose time has come, by their last session
   every_record -exec jq -c '. + {file: input_filename}' {} + | jq -rs --arg n "$1" --arg i "${2:-}" --argjson now "$(now)" 'map(select(.session != null)) | group_by([.repository, .issue])[] | sort_by(.at, .returns) | last
     | select(.name == $n and .state == "ended" and .cleared == null and (.back | type) == "number" and .back <= $now and ($i == "" or "\(.issue)" == $i)) | "\(.issue) \(.file)"'
 }
-picture() { # <clone> <file>: what is in it: its commit, its branch, and each file that git does not ignore, as review.sh reads them
-  { git -C "$1" rev-parse HEAD && { git -C "$1" symbolic-ref -q HEAD || echo detached; }; } > "$2" \
+picture() { # <clone> <file>: what is in it: its commit, its branch, its index, and each file that git does not ignore, as review.sh reads them
+  { git -C "$1" rev-parse HEAD && { git -C "$1" symbolic-ref -q HEAD || echo detached; } && git -C "$1" ls-files --stage; } > "$2" \
     && (cd "$1" && CLAUDE_PROJECT_DIR="$1" bash "$FIX/review.sh" guard "$2.files") > /dev/null 2>&1 && cat "$2.files" >> "$2" && rm -f "$2.files"
 }
 as_left() { # <clone>: fails, with ERR, unless its work is as the session left it. What another hand did there since is a person's: the item stays aside
-  local base
+  # Fetched, never merged: the work tree stays as it is
+  [ "$DRY" -eq 1 ] || "${AS[@]}" git -C "$1" fetch -q origin "+refs/heads/$DEFAULT:refs/remotes/origin/$DEFAULT" 2> /dev/null || { ERR="$DEFAULT could not be fetched"; return 1; }
   if ! picture "$1" "$TMP/picture"; then ERR="what it holds cannot be told"; return 1; fi
   if ! cmp -s "$TMP/picture" "${BACK%.json}.left"; then ERR="its workspace has changed since"
-  # The bounds and the logins that decide of this start are those of the profile: not one that the session changed
-  elif ! base="$(git -C "$1" merge-base HEAD "refs/remotes/origin/$DEFAULT")" || ! git -C "$1" diff --quiet "$base" -- .claude/agent-profile.json; then ERR="its branch changes the profile"
+  # The bounds, the limits and the logins that decide of this start are those of the profile that the default branch holds now
+  elif ! git -C "$1" show "refs/remotes/origin/$DEFAULT:.claude/agent-profile.json" 2> /dev/null | cmp -s - "$1/.claude/agent-profile.json"; then ERR="its profile is not that of $DEFAULT"
   else return 0; fi
-  edit "$BACK" --arg w "$ERR" '.back = null | .why += ". It does not come back by itself: \($w)"'
+  [ "$DRY" -eq 1 ] || edit "$BACK" --arg w "$ERR" '.back = null | .why += ". It does not come back by itself: \($w)"'
   return 1
 }
 held() { echo "$DISPATCH/${REPO/\//--}/$N.held.json"; }
@@ -252,7 +253,8 @@ look() { # fails, with ERR, when the plugin's hooks did not run. LIMIT is the ti
   LIMIT="${said%%$'\n'*}" ERR="$(sed -n 2p <<< "$said")"
   # The hook believes this record: what it says must be what was measured here
   if [ "$(jq -r .waited "$RECORD" 2> /dev/null)" != "$WAITED" ]; then ERR="its record was changed"; return 1; fi
-  waited=$((GAP + $(sed -n 3p <<< "$said"))); [ "$waited" -le "$WAITED" ] || { edit "$RECORD" --argjson w "$waited" '.waited = $w' && WAITED="$waited"; }
+  said="$((GAP + $(sed -n 3p <<< "$said")))"; [ "$said" -ge "$WAITED" ] || said="$WAITED"
+  edit "$RECORD" --argjson w "$said" --argjson at "$waited" '.waited = $w | .looked = $at' && WAITED="$said"
   if [ "$LIMIT" = unknown ]; then [ "$NOTED" = unknown ] || edit "$RECORD" '.halt = "soft"'; NOTED=unknown   # the dispatcher sees it at once
   elif [ "$LIMIT" != 0 ] && [ "$LIMIT" != "$NOTED" ]; then edit "$RECORD" --argjson t "$LIMIT" '.limit_until = $t'; NOTED="$LIMIT"; fi
   [ -z "$ERR" ]
@@ -300,12 +302,14 @@ conclude() { # <exit code>: how the session ended, in its record
   if [ "$stop" = reviewer-unavailable ] || [ -n "$limited" ]; then
     back="$(reviewer_back "$limited")"
     if [ -n "$back" ]; then
-      edit "$RECORD" --argjson t "$back" '.limit_until = $t'; why="$why. The second reviewer's quota was exhausted until $(date -u -d "@$back" +%FT%TZ)"
-      # The one reason to come back. A minute more: the reviewer does not give the seconds
+      why="$why. The second reviewer's quota was exhausted until $(date -u -d "@$back" +%FT%TZ)"
+      # A minute more, for everything that waits for it: the reviewer does not give the seconds
+      back=$((back + 60)); edit "$RECORD" --argjson t "$back" '.limit_until = $t'
+      # The one reason to come back
       if [ "$stops" = reviewer-unavailable ] && [ "$subtype" = success ]; then
         returns="$(jq .returns "$RECORD")"
         if [ "$returns" -ge "$RETURNS" ]; then why="$why. It came back $returns times already"
-        elif picture "$DIR" "${RECORD%.json}.left"; then edit "$RECORD" --argjson t "$((back + 60))" '.back = $t'; why="$why. It comes back by itself after that"
+        elif picture "$DIR" "${RECORD%.json}.left"; then edit "$RECORD" --argjson t "$back" '.back = $t'; why="$why. It comes back by itself after that"
         else why="$why. What its workspace holds could not be told"; fi
       fi
       finish "$why"; return
@@ -405,6 +409,8 @@ room() { # whether one more session may start now
   return 1
 }
 
+account() { jq -c '[.waited, .ended_at, .returns, .total]' "$1" 2> /dev/null; }   # <record>: what its return is counted from
+
 reap() { # the workers that have ended, and what they say
   local pid f
   for pid in "${!WORK[@]}"; do
@@ -414,13 +420,19 @@ reap() { # the workers that have ended, and what they say
     fi
     f="${WORK[$pid]}"; unset "WORK[$pid]"; NEXT=0
     if [ "$(jq -r .state "$f" 2> /dev/null)" = started ]; then end_marked "AGENT_DELIVERY_SESSION=$(jq -r .session "$f")"; close_dead; fi
+    KEPT[$f]="$(account "$f")"
     say "#$(jq -r .issue "$f"): $(jq -r .why "$f")"
     case "$(jq -r '.halt // ""' "$f")" in hard) halt hard "#$(jq -r .issue "$f"): the hooks of the plugin are the guards of a session" ;; soft) halt soft "the next session would end the same way" ;; esac
   done
 }
 
 begin() { # <name> [<issue>]: one worker; succeeds once its session is on its way
-  local pid out="$DISPATCH/.said"
+  local pid f="" out="$DISPATCH/.said"
+  if [ -n "${2:-}" ]; then
+    f="$(due "$1" "$2" | cut -d ' ' -f 2-)"; [ -n "$f" ] || return 1
+    # Of a session that this very process saw end, as for the counts of the day
+    [ -z "${KEPT[$f]:-}" ] || [ "${KEPT[$f]}" = "$(account "$f")" ] || { halt hard "#$2: its record was changed since its session ended"; return 1; }
+  fi
   setsid env AGENT_DELIVERY_DISPATCH="$DISPATCH" bash "$SELF" dispatch --session "$@" < /dev/null > "$out" 2>&1 8>&- &
   pid=$!
   while [ "$HALT" != hard ] && [ ! -e "$DISPATCH/.began.$pid" ] && running "$pid"; do nap "$TICK"; reap; done
@@ -431,23 +443,29 @@ begin() { # <name> [<issue>]: one worker; succeeds once its session is on its wa
     return 0
   fi
   once "$*" "$1: $([ -n "${2:-}" ] && echo "#$2 does not come back now" || echo "nothing starts"). $(tail -n 4 "$out")"
+  # For `daily`, until a later try succeeds
+  [ -z "$f" ] || edit "$f" --arg w "$(tail -n 1 "$out" | sed 's/^claude-agent: //' | plain)" '.blocked = $w'
   return 1
 }
 
 simulate() { # <name>...
-  local reasons n
+  local reasons n i
   reasons="$(not_isolated)"
   if [ -n "$reasons" ]; then echo "A real run is refused here:"; sed 's/^/  - /' <<< "$reasons"; else echo "This environment is declared isolated."; fi
   if bounds; then echo "Bounds: $AT_ONCE session(s) at once, $PER_DAY a day, est. \$$USD_DAY a day, \$$USD_SESSION a session"; else echo "Bounds: $ERR; a real run would stop there"; fi
   for n in "$@"; do
     echo; echo "== $n"
+    for i in $(due "$n" | cut -d ' ' -f 1); do
+      echo "#$i comes back: its session would be taken up again, before any other item"
+      (ALONE=1 DRY=1 NAME="$n"; BACK="$(due "$n" "$i" | cut -d ' ' -f 2-)"; line_of "$n"; product "$n"; choose "$n" "$i"; show; echo "Simulated : nothing was started, locked or written") 2>&1
+    done
     (ALONE=1 DRY=1; line_of "$n"; product "$n"; choose "$n"; show; echo "Simulated : nothing was started, locked or written; the clone is read as it is, not brought up to date") 2>&1
   done
   return 0
 }
 
 dispatch() {
-  local mode=run n i why names=() turns=()
+  local mode=run k n i why names=() turns=()
   case "${1:-}" in
     --session) [ $# -eq 2 ] || [ $# -eq 3 ] || usage; worker "${@:2}"; return ;;
     --dry-run) mode=dry; shift ;;
@@ -472,7 +490,7 @@ dispatch() {
   [ -z "$(marked "AGENT_DELIVERY_DISPATCH=$DISPATCH")" ] || die 1 "sessions of an earlier dispatcher are still at work: run \`claude-agent dispatch --stop\` first"
   close_dead; rm -f "$DISPATCH"/.began.*
 
-  declare -gA WORK=() TOLD=()
+  declare -gA WORK=() TOLD=() KEPT=()
   HALT="" NEXT=0 DAY="" FLOOR=0
   jq -n --argjson p "$$" --arg s "$(started_of $$)" --arg b "$(cat /proc/sys/kernel/random/boot_id)" --arg at "$(date -u +%FT%TZ)" '{pid: $p, started: $s, boot: $b, at: $at}' > "$DISPATCH/dispatcher.json" || die 1 "cannot write $DISPATCH"
   trap 'halt hard "asked to stop"' TERM INT HUP
@@ -486,9 +504,9 @@ dispatch() {
     if [ "$HALT" = soft ] && [ "${#WORK[@]}" -eq 0 ]; then break; fi
     if [ -z "$HALT" ] && [ "$(now)" -ge "$NEXT" ]; then
       why=none
-      # What comes back goes first: its workspace holds work
-      mapfile -t turns < <(for n in "${names[@]}"; do due "$n" | sed "s/^\([0-9]*\) .*/$n \1/"; done; printf '%s\n' "${names[@]}")
-      for n in "${turns[@]}"; do read -r n i <<< "$n"; room || { why=full; break; }; ! begin "$n" $i || why=started; done
+      # What comes back goes first: its workspace holds work. Read after the quota, so that what is due when it ends is seen
+      turns=(); if room; then mapfile -t turns < <(for n in "${names[@]}"; do due "$n" | sed "s/^\([0-9]*\) .*/$n \1/"; done; printf '%s\n' "${names[@]}"); else why=full; fi
+      for k in "${!turns[@]}"; do read -r n i <<< "${turns[$k]}"; [ "$k" -eq 0 ] || room || { why=full; break; }; ! begin "$n" $i || why=started; done
       # A quota and a full house are looked at again at the next tick, on this computer alone; GitHub, after POLL
       [ "$why" != none ] || NEXT=$(($(now) + POLL))
     fi

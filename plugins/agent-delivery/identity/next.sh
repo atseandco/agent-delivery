@@ -116,17 +116,19 @@ free() {
 unused() {
   local at changes branch n
   [ -z "${HELD[$1]:-}" ] || { ERR="the launch of #${HELD[$1]} holds it"; return 1; }
-  if [ -n "$BACK" ]; then as_left "$1"; return; fi
   waits() { jq -r --arg b "$1" --arg r "$REPO" 'first(.[] | select(.head.ref == $b and (.head.repo.full_name // "" | ascii_downcase) == ($r | ascii_downcase)) | "#\(.number)") // empty' "$TMP/pulls"; }
-  at="$(git -C "$1" symbolic-ref -q --short HEAD)" || { ERR="it is on no branch, not on $DEFAULT"; return 1; }
-  if [ "$at" != "$DEFAULT" ]; then
-    n="$(waits "$at")"; ERR="it is on $at, ${n:+whose pull request $n is open}"; [ -n "$n" ] || ERR="${ERR}not on $DEFAULT"; return 1
+  if [ -z "$BACK" ]; then
+    at="$(git -C "$1" symbolic-ref -q --short HEAD)" || { ERR="it is on no branch, not on $DEFAULT"; return 1; }
+    if [ "$at" != "$DEFAULT" ]; then
+      n="$(waits "$at")"; ERR="it is on $at, ${n:+whose pull request $n is open}"; [ -n "$n" ] || ERR="${ERR}not on $DEFAULT"; return 1
+    fi
+    changes="$(git -C "$1" status --porcelain --untracked-files=normal)" || { ERR="git status failed"; return 1; }
+    [ -z "$changes" ] || { ERR="its work tree is not clean: $(cut -c 4- <<< "$changes" | head -n 8 | paste -sd ' ' -)"; return 1; }
   fi
-  changes="$(git -C "$1" status --porcelain --untracked-files=normal)" || { ERR="git status failed"; return 1; }
-  [ -z "$changes" ] || { ERR="its work tree is not clean: $(cut -c 4- <<< "$changes" | head -n 8 | paste -sd ' ' -)"; return 1; }
   while IFS= read -r branch; do
     n="$(waits "$branch")"; [ -z "$n" ] || { ERR="its branch $branch has an open pull request, $n"; return 1; }
   done < <(git -C "$1" for-each-ref --format='%(refname:short)' refs/heads)
+  [ -z "$BACK" ] || as_left "$1"
 }
 update() { # <clone>
   to_default "$1" "$DEFAULT" "$TMP" "${AS[@]}" || return 1
@@ -250,12 +252,13 @@ product() { # <name>, whose line is I: its workspaces, and what is open in them
 }
 
 choose() { # <name> [<issue>]: the workspace DIR and the item ROW, or nothing starts
-  local d f rc chosen="${2:-}" found="" rows=()
+  local d f rc chosen="${2:-}" found="" rows=(); ERR=""
   for d in "${CLONES[@]}"; do
     [ -z "$BACK" ] || [ "$d" = "$(jq -r .workspace "$BACK")" ] || continue
     if free "$d"; then found="$d"; break; fi
     echo "$(shown "$d") is not free: $ERR"
   done
+  [ -n "$found" ] || [ -z "$BACK" ] || die 1 "its workspace cannot be used: ${ERR:-it is no longer in the table}"
   [ -n "$found" ] || die 1 "no workspace of $1 is free"
   DIR="$found" PROFILE="$found/.claude/agent-profile.json"
 
@@ -278,7 +281,7 @@ choose() { # <name> [<issue>]: the workspace DIR and the item ROW, or nothing st
 show() {
   local n
   echo
-  echo "Workspace : $(shown "$DIR"), on $DEFAULT at $(git -C "$DIR" rev-parse --short=7 HEAD)"
+  echo "Workspace : $(shown "$DIR"), on $(git -C "$DIR" symbolic-ref -q --short HEAD || echo "no branch") at $(git -C "$DIR" rev-parse --short=7 HEAD)"
   jq -r '"Item      : #\(.number) \(.title)\(if .priority then "  [\(.priority)]" else "" end)\nWhy       : \(.why)\nCommand   : \(.next)"' <<< "$ROW" | tr -d '\000-\011\013-\037\177'
   for n in ${NOTES[@]+"${NOTES[@]}"}; do echo "Note      : $n"; done
 }

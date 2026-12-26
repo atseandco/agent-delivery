@@ -6,7 +6,7 @@
 #   bash plugins/agent-delivery/identity/claude-agent-dispatch.test.sh   # from the repository root
 set -u
 # Each section has a world of its own and runs beside the others: this file starts itself once for each
-SECTIONS=22
+SECTIONS=23
 if [ $# -eq 0 ]; then
   all="$(mktemp -d)"; trap 'rm -rf "${all:?}"' EXIT
   # As many at once as there are processors: beyond that they only wait for each other
@@ -105,7 +105,7 @@ none() { grep -lzs "^AGENT_DELIVERY_DISPATCH=$STATE$" /proc/[0-9]*/environ | pas
 daily() { (cd "$P/shop-dv1" && bash "$ST/plugins/agent-delivery/skills/board/daily.sh") > "$W/out" 2>&1; }
 starts() { paste -sd ' ' "$W/starts" 2> /dev/null; }   # each start, in order: 4, or 4back when its session was taken up again
 latest() { cat "$REC/$1"-*.json 2> /dev/null | jq -rs "sort_by(.at, .returns) | last.$2"; }
-due_in() { local f; for f in "$REC/$1"-*.json; do jq --argjson t $(($(date +%s) + $2)) 'if .back then .back = $t else . end | if .limit_until then .limit_until = $t + 2 else . end' "$f" > "$W/due" && cp "$W/due" "$f"; done; }   # <issue> <seconds>: as if the reviewer had given that time. The item is due before anything may start, so that it is seen first
+due_in() { local f; for f in "$REC/$1"-*.json; do jq --argjson t $(($(date +%s) + $2)) 'if .back then .back = $t else . end | if .limit_until then .limit_until = $t else . end' "$f" > "$W/due" && cp "$W/due" "$f"; done; }   # <issue> <seconds>: as if the reviewer had given that time.
 socket() { python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$1"; }
 clear_item() { script -qec "bash '$LAUNCHER' dispatch --clear $*" /dev/null > "$W/said" 2>&1; }
 
@@ -324,7 +324,7 @@ FIRST='start; init; turn; git switch -qc feat/x; echo work > new.ts; echo more >
 SECOND='again; init; cat new.ts src/a.ts > "$W/left"; git branch --show-current >> "$W/left"; [ ! -e ".claude/logs/runs/$S.reviewer" ] || echo stale >> "$W/left"; bound; turn; tool; pr; result 5'
 back() { echo "if [ -z \"\$BACK\" ]; then ${1:-$FIRST}; else ${2:-$SECOND}; fi" > "$W/play.4"; }
 section_19() {
-world; back "${FIRST/turn;/turn; aged 520;}"; go shop; upto 'finished 4'; sleep 1.5; expect "before the time given, nothing starts" 4 "$(starts)"; daily; holds "daily: it comes back by itself" "Comes back by itself (1)"; expect "daily: it is not set aside" 0 "$(grep -c 'Set aside' "$W/out")"
+world; back "${FIRST/turn;/turn; aged 520;}"; go shop; upto 'finished 4'; sleep 1.5; expect "before the time given, nothing starts" 4 "$(starts)"; expect "nothing else may start before it comes back" true "$(cat "$REC"/4-*.json | jq '.back != null and .back == .limit_until')"; daily; holds "daily: it comes back by itself" "Comes back by itself (1)"; expect "daily: it is not set aside" 0 "$(grep -c 'Set aside' "$W/out")"
 stop > /dev/null; go shop; sleep 1; at=$(($(date +%s) + 22)); due_in 4 22; upto '[ "$(sessions)" -ge 2 ]'; expect "at that time, another dispatcher takes it up again, before any other item" "4 4back" "$(starts | cut -d ' ' -f 1,2)"
 expect "not before that time" yes "$([ "$(sed -n 2p "$W/claude.times")" -ge "$at" ] && echo yes)"; upto 'finished 5'
 expect "the same session, in the same workspace" "$(sed -n '1s/|.*--session-id \([^ ]*\).*/ \1/p' "$W/claude.runs")" "$(sed -n '2s/|.*--resume \([^ ]*\).*/ \1/p' "$W/claude.runs")"
@@ -357,11 +357,23 @@ stays "a branch that changes the profile" "${FIRST/echo work/jq \".run_bounds.at
 section_22() {
 stays() { world; back "$2"; go shop; upto 'finished 4'; eval "${3:-:}"; due_in 4 0; settled; expect "$1: it does not come back" 0 "$(grep -c back "$W/starts")"; }
 stays "the attempts of the issue are used up" "$FIRST" 'N=4; for _ in 1 2; do jq --arg at "$(date -u +%FT%TZ)" ". + [{user: {login: \"bot\"}, body: \"Run stopped: failure\", created_at: \$at}]" "$W/api/repos_o_r_issues_4_comments.json" > "$W/c4"; cp "$W/c4" "$W/api/repos_o_r_issues_4_comments.json"; done'
+daily; holds "the attempts of the issue are used up: daily says it" "attempts out of 2"; expect "the attempts of the issue are used up: daily promises no return" 0 "$(grep -c 'Comes back by itself' "$W/out")"
 stays "a pull request closes it" "$FIRST" 'pull "Closes #4" feat/other'
 world; back "$FIRST"; go shop; upto 'finished 4'; clear_item shop 4; due_in 4 0; upto '[ "$(sessions)" = 2 ]'; expect "a person cleared it: it starts afresh, elsewhere" "4 4 shop-dv2" "$(starts) $(sed -n "2s#^$P/##; 2s#|.*##p" "$W/claude.runs")"
 stays "a person took it up" "$FIRST" 'stop > /dev/null; echo "start; init; result 0" > "$W/play.4"; OUT="$W/next.out" nx yes shop --issue 4 > /dev/null; go shop; sleep 0.5'
 world; back "$FIRST" 'echo "No conversation found with session ID: $S" >&2; exit 1'; go shop; upto 'finished 4'; due_in 4 0; upto 'finished 5'; expect "a session that cannot be found again: set aside, the others go on" "4 4back 5" "$(starts)"; expect "a session that cannot be found again: said" 1 "$(latest 4 why | grep -c 'could not be taken up again')"
 world; back "$FIRST" 'init; turn; hold'; go shop; upto 'finished 4'; due_in 4 0; expect "a return whose hooks left no trace: everything stops" "1 " "$(ended) $(locks)"; holds "a return whose hooks left no trace: said" "left no trace"
+}
+
+# 23. What the first review of this work found
+section_23() {
+stays() { world; back "$2"; go shop; upto 'finished 4'; eval "${3:-:}"; due_in 4 0; settled; expect "$1: it does not come back" 0 "$(grep -c back "$W/starts")"; }
+stays "the profile of main has changed since" "$FIRST" 'profile ".run_bounds.minutes_per_run = 8"'; daily; holds "the profile of main has changed since: said" "its profile is not that of main"
+stays "other work staged since, under the same files" "${FIRST/echo work > new.ts/echo staged > new.ts; git add new.ts; echo work > new.ts}" 'git -C "$P/shop-dv1" update-index --cacheinfo "100644,$(echo mine | git -C "$P/shop-dv1" hash-object -w --stdin),new.ts"'
+stays "its branch has an open pull request that does not name the item" "$FIRST" 'pull "x" feat/x'; daily; holds "its branch has an open pull request: daily says it" "has an open pull request, #80"; holds "its branch has an open pull request: for the person" "Set aside by the dispatcher (1)"
+world; back; go shop; upto 'grep -q "#4: its session ended" "$W/out"'; f="$(ls "$REC"/4-*.json)"; jq '.waited = 9999' "$f" > "$W/x"; cp "$W/x" "$f"; due_in 4 0; expect "the time left out is changed before the return: everything stops" "1 4" "$(ended) $(starts)"; holds "the time left out is changed: said" "its record was changed"
+world; back; go shop; upto 'finished 4'; stop > /dev/null; due_in 4 0; was="$(cat "$REC"/4-*.json | sha256sum) $(git -C "$P/shop-dv1" status --porcelain | sha256sum)"; go --dry-run shop; expect "the simulation of a return" 0 "$(ended)"
+holds "the simulation of a return: the item, first" "#4 comes back: its session would be taken up again"; holds "the simulation of a return: its workspace" "shop-dv1, on feat/x"; expect "the simulation of a return: nothing is changed or started" "$was 1" "$(cat "$REC"/4-*.json | sha256sum) $(git -C "$P/shop-dv1" status --porcelain | sha256sum) $(sessions)"
 }
 
 "section_$1"

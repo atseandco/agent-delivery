@@ -299,7 +299,7 @@ echo '[]' > "$W/t.json"; jq -s . <(cm_file "$W/43.body") > "$W/c.json"; attempts
 # for that very session, while its worker lives; for anything else, the time counts
 . "$PLUG/identity/sessions.sh"
 Q="$W/dispatch"; mkdir -p "$Q/o--r"; L="$P/.claude/logs/runs"
-rec() { jq -n --argjson p "$$" --arg s "$(started_of $$)" --arg b "$(cat /proc/sys/kernel/random/boot_id)" "{session: \"q1\", state: \"started\", pid: \$p, started: \$s, boot: \$b, waited: 7200} | ${1:-.}" > "$Q/o--r/4-q1${2:-}.json"; }
+rec() { jq -n --argjson p "$$" --arg s "$(started_of $$)" --arg b "$(cat /proc/sys/kernel/random/boot_id)" "{session: \"q1\", state: \"started\", pid: \$p, started: \$s, boot: \$b, waited: 7200, looked: 9999999999} | ${1:-.}" > "$Q/o--r/4-q1${2:-}.json"; }
 unwatched() { AGENT_DELIVERY_DISPATCH="${D_:-$Q}" AGENT_DELIVERY_SESSION="${S_:-q1}" hook pre-tool-use "$(tool q1 Bash ls)" > "$W/47.out" 2>&1; }
 since() { echo $(( $(date +%s) - $1 * 60 )) > "$L/q1.start"; }
 denied() { jq -r .hookSpecificOutput.permissionDecision "$W/47.out" 2> /dev/null | grep -qx deny; }
@@ -311,6 +311,10 @@ D_="$W/none" unwatched; ok "no record: the time counts" denied
 for e in '.state = "ended"' '.pid = 1' '.boot = "x"' '.session = "q2"' '.waited = "7200"' '.waited = -1' '.waited = 7200000' 'del(.waited)' '.waited = null'; do rec "$e"; unwatched; ok "a record with $e: the time counts" denied; done
 echo "{" > "$Q/o--r/4-q1.json"; unwatched; ok "a record that cannot be read: the time counts" denied
 rec '.state = "ended" | .waited = 0'; rec . .1; unwatched; ok "of a session that came back, the record of the one at work" '[ ! -s "$W/47.out" ]'
+# The worker looks every few seconds: past the bound, the hook waits for its next look, which may hold the end of a wait
+rm -f "$Q/o--r/4-q1.1.json"; rec '.waited = 0 | .looked = 1'; (sleep 1.5; rec) & unwatched; ok "the end of a wait that the worker has not written yet is awaited" '[ ! -s "$W/47.out" ]'; wait $!
+rec '.waited = 0'; at=$(date +%s); unwatched; ok "past the bound, after that look: refused at once" 'denied && [ $(( $(date +%s) - at )) -le 3 ]'
+rec '.waited = 0 | .looked = 1'; at=$(date +%s); unwatched; ok "a worker that looks no more: refused all the same" 'denied && [ $(( $(date +%s) - at )) -le 25 ]'; rec
 # declare-stop.sh and pr-checks.sh read the same time
 ok "the start, shifted by the wait" '[ "$(AGENT_DELIVERY_DISPATCH="$Q" AGENT_DELIVERY_SESSION=q1 CLAUDE_PROJECT_DIR="$P" bash "$H" began q1 < /dev/null)" = $(( $(cat "$L/q1.start") + 7200 )) ]'
 ok "the start, as it is, of a supervised session" '[ "$(CLAUDE_PROJECT_DIR="$P" bash "$H" began q1 < /dev/null)" = "$(cat "$L/q1.start")" ]'
