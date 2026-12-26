@@ -38,6 +38,8 @@ def closes($repo): [(.body // "") | gsub("<!--[\\s\\S]*?(?:-->|$)"; "") | scan("
   # The issue whose design, or contract, has the maintainer's requests to answer on this pull request.
   def revised_by: .number as $n | [$s.designs | to_entries[] | select((.value | .mode == "revise" and .pull.number? == $n)
     or (.value.contract | .state? == "revise" and .pull.number? == $n)) | .key][0];
+  # The issue whose design, or contract, has this pull request and waits for a foundation.
+  def unfounded_by: .number as $n | [$s.designs | to_entries[] | select(.value | .foundation? != null and (.pull.number? == $n or .contract.pull.number? == $n)) | .key][0];
   # An issue that design-bp opened for a process of a split, wherever it stands: its mark, by a login of the profile.
   def split_child: (.user.login? | . != null and IN($s.profile.logins.agent?, $s.profile.logins.maintainer?))
     and ((.body // "") | gsub("\r"; "") | [scan("(?m)^<!-- design-bp: (.*) -->$")[0]] | last // "null" | (fromjson? // null) | .split_from? != null);
@@ -48,6 +50,7 @@ def closes($repo): [(.body // "") | gsub("<!--[\\s\\S]*?(?:-->|$)"; "") | scan("
     elif .checks.failed > 0 then row("pull"; "07 Quality"; "yours"; "\(.checks.failed) check(s) failed, and the run that opened it has ended"; "read the failure: run the check again, or open an issue for the correction")
     elif .checks.open > 0 then row("pull"; "07 Quality"; "moving"; "its checks are still running"; "wait")
     elif .checks.total == 0 then row("pull"; "07 Quality"; "yours"; "no check has reported: a commit just pushed, or nothing runs on it"; "look at it")
+    elif unfounded_by then row("pull"; "07 Quality"; "blocked"; "the design of #\(unfounded_by) waits for a foundation"; "nothing yet")
     elif revised_by then row("pull"; "07 Quality"; "blocked"; "what you asked on it is still to be done"; "nothing yet: /agent-delivery:design-bp \(revised_by) revises it")
     else row("pull"; "07 Quality"; "yours"; "every check has ended, none failed"; "read, approve and merge") end;
 
@@ -73,7 +76,7 @@ def closes($repo): [(.body // "") | gsub("<!--[\\s\\S]*?(?:-->|$)"; "") | scan("
   def foundation($f; $blk): ([$f.waits[].issue | numbers | "#\(.)"]) as $own | ($blk - $own) as $others
     | ("waits for a foundation: \([$f.waits[] | "\(.kind), \(if (.issue | type) == "number" then "#\(.issue)" else .what end)"] | join("; "))"
         + if ($others | length) > 0 then "; and for \($others | join(", "))" else "" end) as $why
-    | if ($own | length) == ($f.waits | length) then row("issue"; "04 Design"; "blocked"; $why; "nothing yet") else row("issue"; "04 Design"; "yours"; $why; "settle it: \($f.url)") end;
+    | if ($own | length) == ($f.waits | length) then row("issue"; "04 Design"; "blocked"; $why; "nothing yet") else row("issue"; "04 Design"; "yours"; $why; "settle it, \"Foundations: \" and your own words: \($f.url)") end;
 
   # A feature: design-bp's own script says where it stands. Its title may name a process, "BP-nnn", which counts while no design of
   # its own is under way: a change of validated documents names them too.

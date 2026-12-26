@@ -561,8 +561,8 @@ path. The answer is one of two:
   feature as blocked by each issue named.
 
 An absent business rule is no foundation: it is a question of the decision file. A later step that finds a foundation missing, in the documents or in the contract, comes back to this one,
-and its record makes that mode wait too. The wait ends once each issue named is closed and, for a line without an issue number, once the maintainer comments in their own words,
-which settles the whole record. Start the command again then: it looks at the foundations again, and goes on where it was. The agents never take a blocked-by link off: to do without
+and its record makes that mode wait too. A line that names an issue by its number waits until that issue is closed. A comment of the maintainer with a line that begins with
+`Foundations:` and their own words settles the whole record: what was decided, which issue carries it, or that the feature goes without. No other comment does. Start the command again then: it looks at the foundations again, and goes on where it was. The agents never take a blocked-by link off: to do without
 an issue named, say so on the feature and take off its link.
 
 The [board](#see-where-the-work-stands) shows it, from the record and without a model: `waits for a foundation: storage, #12`, under "Blocked", or under "Waits for you" when a line has no issue.

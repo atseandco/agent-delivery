@@ -148,7 +148,7 @@ and each `dropped:` one: an issue that the split no longer has, which only the m
 ${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh next <issue> <dir>
 ```
 
-Go on with the process it names, in this same session. When it is another issue than the one given, say its number, take that
+Go on with the process it names, in this same session. Whether it is this issue or another, do "The foundations" before its brief when `<dir>` holds no `foundations.json`. When it is another issue than the one given, say its number, take that
 number in place of <issue> and a new `<dir>` in every command that follows, and start with step 1 there.
 
 A maintainer who wants another split says so without being asked: a comment on the issue that was split, before its decision file,

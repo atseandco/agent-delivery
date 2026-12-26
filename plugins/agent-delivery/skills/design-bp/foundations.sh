@@ -12,8 +12,8 @@
 # it needs: issue, the number of an open issue or the title of one to open; or decision, what is to be decided. The other is null.
 #
 # "enough" posts nothing. "missing" posts "BP foundations: ..." on the issue, which GitHub then marks as blocked by each issue named.
-# The record waits until the issues that it names are closed and, for a line without a number, until the maintainer comments
-# in their own words, which settles all of it. The next run then looks at the foundations again.
+# Each line of the record waits until the issue whose number it names is closed. A comment of the maintainer with a line that begins with
+# "Foundations:" and their own words settles all of it, and nothing else settles a line without a number. The next run then looks again.
 
 FOUNDATIONS=(provider storage security cost quota "shared component")
 
@@ -69,9 +69,10 @@ cmd_foundations() { # <issue> <dir> <foundations.json>
       (.missing | to_entries[] | "missing \(.key + 1)" as $at | .value | kind($at),
         (if .what | blank then "\($at): it does not say what" else empty end), (if pathless then "\($at): a claim without a path of the repository: what comes nearest" else empty end),
         (if .why | blank then "\($at): it does not say why what exists does not do" else empty end),
-        (if .issue == $self then "\($at): #\($self) is the feature itself"
+        (if (.issue | . != null and type != "number" and (type != "string" or blank)) or (.decision | . != null and (type != "string" or blank)) then "\($at): issue is a number, a title or null, and decision a text or null"
+         elif .issue == $self then "\($at): #\($self) is the feature itself"
          elif (.issue | type) == "number" and (.issue < 1 or .issue != (.issue | floor)) then "\($at): issue is a number, or a title"
-         elif [(.issue, .decision) | select(blank | not)] | length != 1 then "\($at): it names one thing that it needs, an issue or a decision" else empty end)) end' "$3" 2> /dev/null)" || die 5 "$3 does not have the form that the header of foundations.sh gives"
+         elif ([.issue, .decision] | map(select(. != null)) | length) != 1 then "\($at): it names one thing that it needs, an issue or a decision" else empty end)) end' "$3" 2> /dev/null)" || die 5 "$3 does not have the form that the header of foundations.sh gives"
   refuse "$problems"
   while IFS= read -r p; do
     case "/$p/" in //*|*/../*|*/./*) problems="$problems${problems:+$'\n'}$p: not a path from the root of the repository"; continue ;; esac
@@ -95,15 +96,17 @@ cmd_foundations() { # <issue> <dir> <foundations.json>
     (if (.stands_on | length) > 0 then "## What exists already", "", (.stands_on[] | "- **\(.kind)**: \(.need | one): \(paths)\(if .use == "extend" then ", to extend: \(.why | one)" else "" end)"), "" else empty end),
     "## How to go on", "",
     (if any(.missing[]; (.issue | type) == "number") then "This issue is marked as blocked by each issue above, and the design goes on once they are closed. " else "" end)
-      + (if any(.missing[]; (.issue | type) != "number") then "For a line without an issue number, say here, in your own words, what was decided, or which issue carries it. " else "" end)
-      + "To do without one of them, say so here, and take off its blocked-by link if it has one. Then start the command again: it looks at the foundations again first.", "",
+      + (if any(.missing[]; (.issue | type) != "number") then "For a line without an issue number, comment here `Foundations: ` and, in your own words, what was decided, or which issue carries it. " else "" end)
+      + "To do without one of them, say it the same way, `Foundations: ` and your own words, and take off its blocked-by link if it has one. No other comment ends the wait. Then start the command again: it looks at the foundations again first.", "",
     ({missing: [.missing[] | {kind, what: (.what | one), issue, decision}]} | hidden)' "$3" > "$D/foundations.md"
   bash "$REVIEW" scan "$D/foundations.md" > /dev/null || exit $?
   rendered "$D/foundations.md" "what is missing"
   jq -r "$ONE $NEEDS"'"foundations: missing, \(.missing | length): post it, then end", (.missing[] | "- \(.kind), \(.what | one): it needs \(needs)")' "$3"
 }
-foundations_links() { # <issue>: GitHub's own links to the issues that the rendered record names. One that it refuses is named
+awaited() { [ "$(v '.foundations.waits // [] | length')" -gt 0 ]; }
+unfounded() { ! awaited || die 12 "a foundation is missing, and nothing is asked meanwhile: $(v .foundations.url)"; }
+foundations_links() { # <issue>, the numbers on stdin: GitHub's own links to the issues that the record names. One that it refuses is named
   local n REFUSED=""
-  while IFS= read -r n; do blocked_by "$1" "$n"; done < <(sed -n 's/^<!-- design-bp: \(.*\) -->$/\1/p' "$D/foundations.md" | jq -r '[.missing[].issue | numbers] | unique[]')
+  while IFS= read -r n; do blocked_by "$1" "$n"; done
   [ -z "$REFUSED" ] || echo "$REFUSED"
 }

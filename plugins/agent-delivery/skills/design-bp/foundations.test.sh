@@ -48,6 +48,8 @@ bad "a missing line without a path" '.missing[0].paths = []' "missing 1" lacks
 bad "a missing line with a path that main does not hold" '.missing[0].paths = ["src/photos"]' "src/photos" lacks
 bad "a missing line that does not say why what exists does not do" '.missing[0].why = " "' "missing 1" lacks
 bad "a missing line that names neither a decision nor an issue" '.missing[0].issue = null' "missing 1" lacks
+bad "a missing line with an empty issue beside its decision" '.missing[0] |= (.issue = "" | .decision = "where")' "missing 1" lacks
+bad "a missing line with a decision that is no text" '.missing[0] |= (.issue = null | .decision = 3)' "missing 1" lacks
 bad "a missing line that names both" '.missing[0].decision = "where"' "missing 1" lacks
 bad "an issue that does not exist" '.missing[0].issue = 99' "#99" lacks
 bad "the feature itself" '.missing[0].issue = 7' "#7" lacks
@@ -68,15 +70,20 @@ ok "  the feature is blocked by it, by GitHub's own link" '[ "$(jq -c ".issues[\
 ok "waiting: mode names the foundation, its issue and the record" '[ "$(mode)" = waiting ] && says "foundation: storage, a place for photographs: waits for #12" && says "$(jq -r ".comments[\"7\"][-1].html_url" "$GH_STUB")"'
 cp "$GH_STUB" "$W/gap.json"
 B foundations 7 "$W/g2" "$F"; expect "not looked at again while it waits" 12 $?
-B post 7 "$W/g" foundations; expect "not posted twice" 12 $?
+B post 7 "$W/g" foundations; expect "posted again: only the links are looked at" 0 $?; ok "  one record" '[ "$(posted)" = 1 ]'
+db '.issues["7"].blocked_by = []'; B post 7 "$W/new" foundations; expect "a run that stopped before its links: the next one sets them, from the record" 0 $?
+ok "  the link, and no second record" '[ "$(jq -c ".issues[\"7\"].blocked_by" "$GH_STUB")" = "[12000]" ] && [ "$(posted)" = 1 ]'
 foundations > "$W/e.json"; mkdir -p "$W/x"; B split 7 "$W/e2" "$W/one.md"; expect "no split while it waits" 12 $?
 db '.issues["12"].state = "closed"'; ok "its issue closed: the run resumes from GitHub, and looks again" '[ "$(mode)" = explore ] && ! says "waits for #12" && grep -q "^foundations: to look at again" "$W/log"'
 B foundations 7 "$W/again" "$W/e.json"; expect "  now enough" 0 $?
 B split 7 "$W/again" "$W/one.md"; expect "  and the split follows" 0 $?
 db '.issues["12"].state = "open"'; ok "opened again: it waits again" '[ "$(mode)" = waiting ]'
-say stranger "Go on without it."; say bot "Go on without it."; ok "another login does not settle it" '[ "$(mode)" = waiting ]'
-say maint "What is this?"; ok "a question back does not either" '[ "$(mode)" = waiting ]'
-say maint "Go on without photographs."; ok "the maintainer's own words do" '[ "$(mode)" = explore ] && grep -qE "^foundations: to look at again, .*https://github.invalid/c" "$W/log"'
+say stranger "Foundations: go on without it."; say bot "Foundations: go on without it."; ok "another login does not settle it" '[ "$(mode)" = waiting ]'
+say maint "Foundations: what is this?"; ok "a question back does not either" '[ "$(mode)" = waiting ]'
+say maint "I will look at the foundations on Monday."; ok "nor a comment that says something else" '[ "$(mode)" = waiting ]'
+say maint $'> Foundations: go on\n\nNo.'; ok "nor a quoted line" '[ "$(mode)" = waiting ]'
+say maint "Foundations:"; ok "nor an answer without a word" '[ "$(mode)" = waiting ]'
+say maint $'Thanks.\n**Foundations:** go on without photographs.'; ok "the maintainer's own words do" '[ "$(mode)" = explore ] && grep -qE "^foundations: to look at again, .*https://github.invalid/c" "$W/log"'
 
 start; gap '.missing[0] |= (.issue = null | .decision = "where photographs are kept")'; expect "missing, with a decision to take" 0 $?
 B post 7 "$W/g" foundations; expect "posted" 0 $?
@@ -108,6 +115,9 @@ B post 7 "$W/g" foundations; expect "  posted" 0 $?
 ok "  the design waits, its answers kept" '[ "$(mode)" = waiting ] && says "foundation: storage" && [ "$(answer Q1)" = "a|-" ]'
 db '.issues["12"].state = "closed"'; ok "  then goes on where it was" '[ "$(mode)" = write ] && grep -q "^foundations: to look at again" "$W/log"'
 B foundations 7 "$W/l2" "$W/e.json"; expect "  enough" 0 $?
+db '.issues["12"].state = "open" | .pulls = [{number: 50, html_url: "https://github.invalid/pull/50", state: "open", merged_at: null, user: {login: "bot"}, head: {ref: "docs/bp-003-invite", repo: {full_name: "o/r"}}}]'; say maint "Shorter, please." 50; G push -q origin main:docs/bp-003-invite
+ok "  with a change asked on its pull request: it is told, never that nothing is asked" '[ "$(mode)" = waiting ] && says "Shorter, please." && ! says "nothing is asked on it"'
+db '.pulls = []'; decisions 1 '.questions[0].opened_by = "Q1"' > "$W/second.json"; B decisions 7 "$W/l3" "$W/second.json"; expect "no second series while it waits" 12 $?; ok "  named" 'says "a foundation is missing"'
 # In the contract that follows the documents
 mkdir -p "$P/docs/bp/BP-003-invite"; for f in process acceptance; do doc BP-003 validated > "$P/docs/bp/BP-003-invite/$f.md"; done; G add -A; G commit -qm documents; G push -q origin main
 db '.comments["7"] |= .[:2] | .issues["12"].state = "open"'; ok "the contract is to write" '[ "$(mode)" = done ] && says "contract: write"'

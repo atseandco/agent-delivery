@@ -66,7 +66,7 @@ A script computes it; do only what it says. Exit `3`: the profile lacks somethin
   give the comment's URL, name the issue that was split, on which the next run is to be started, and end.
   When it says that the last split does not name this issue, and that nothing is designed here: give the record's URL, name the issue that was
   split, on which `issues` is run again, or say that this one is dropped, and that only the maintainer closes it. End.
-- `waiting`: name each missing foundation (`foundation:`) with what it waits for, each unanswered question, and each proposed choice refused or questioned, with its URL and the reason printed, or the pull request that waits to be
+- `waiting`: name each missing foundation (`foundation:`) with what it waits for: its issue closed, or a comment `Foundations: <their own words>` of the maintainer, which no other comment replaces. Name each unanswered question, and each proposed choice refused or questioned, with its URL and the reason printed, or the pull request that waits to be
   read. End.
 - `write`: step 4, `steps/write.md`. When it prints `open:`, a question left by an earlier run is still unanswered: give that question
   and its URL, say that one comment of the maintainer on the issue, in their own words, settles it or cuts the scope, and end. Write

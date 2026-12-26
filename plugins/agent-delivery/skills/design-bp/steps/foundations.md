@@ -12,7 +12,7 @@ Go through the six kinds, written so: `provider`, `storage`, `security`, `cost`,
 - **Extend** only when reuse does not do, and `why` says so.
 - **Missing** when the feature, once people really use it, needs something that nobody has decided, and that is not its own to decide: a provider or where it
   runs, a first spending, a choice that another issue holds open, a component that has to exist first. The test is whether it is decided, not whether the design
-  could be written meanwhile: a point that is open only for production is missing too, and the maintainer may say to go on without it. One gap is one line.
+  could be written meanwhile: a point that is open only for production is missing too, and the maintainer may say to go on without it (`Foundations:` and their own words, on the issue). One gap is one line.
 
 A draft or a superseded decision gives nothing. A path is one that you opened, never one that you suppose. What the feature does not need goes in `not_needed`, never a point that is open.
 
@@ -45,7 +45,7 @@ Exit `5`: correct what each line names, at its source.
   ${CLAUDE_PLUGIN_ROOT}/skills/design-bp/bp.sh post <issue> <dir> foundations
   ```
 
-  A `refused:` line is a link that GitHub did not take: say it. The record holds without it.
+  Run again, it posts nothing twice, and sets a link that a stopped run left out. A `refused:` line is a link that GitHub did not take: say it. The record holds without it.
 
 **Found missing later**, in an exploration, a document, a review or the contract: come back here, with the missing line and what is known already. Once a
 document is begun, first leave the work on GitHub, as the end of `steps/write.md` says. Then post, and end: the next run takes up the same mode.

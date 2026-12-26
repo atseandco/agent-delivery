@@ -83,8 +83,12 @@ B4='.blockers = {"5": [{ref: "#4", state: "open"}]}'
 expect "foundation: its issue is awaited, by the link" "04 Design|blocked|waits for a foundation: storage, #4|nothing yet" "$(why ".mode = \"waiting\" | .foundation = $FD" "$B4")"
 expect "foundation: the same when GitHub refused the link" "04 Design|blocked|waits for a foundation: storage, #4|nothing yet" "$(why ".mode = \"waiting\" | .foundation = $FD")"
 expect "foundation: another blocker is still told" "04 Design|blocked|waits for a foundation: storage, #4; and for #9|nothing yet" "$(why ".mode = \"waiting\" | .foundation = $FD" "$B4 | .blockers[\"5\"] += [{ref: \"#9\", state: \"open\"}]")"
-expect "foundation: without an issue, it waits for the maintainer" "04 Design|yours|waits for a foundation: storage, a place for photographs|settle it: f1" "$(why ".mode = \"waiting\" | .foundation = ($FD | .waits[0].issue = null)")"
+expect "foundation: without an issue, it waits for the maintainer" "04 Design|yours|waits for a foundation: storage, a place for photographs|settle it, \"Foundations: \" and your own words: f1" "$(why ".mode = \"waiting\" | .foundation = ($FD | .waits[0].issue = null)")"
 expect "foundation: while the contract is written" "04 Design|blocked|waits for a foundation: storage, #4|nothing yet" "$(why ".mode = \"done\" | .contract = {state: \"waiting\", id: \"BP-001\", unanswered: [], missing: [], pull: null} | .foundation = $FD")"
+for k in "documents|.mode = \"waiting\" | .pull = {number: 9, url: \"p1\"}" "contract|.mode = \"done\" | .contract = {state: \"waiting\", id: \"BP-001\", unanswered: [], missing: [], pull: {number: 9, url: \"p1\"}}"; do
+  expect "foundation: the pull request of the ${k%%|*} is not to merge meanwhile" "07 Quality|blocked|the design of #5 waits for a foundation|nothing yet" \
+    "$(why "${k#*|} | .foundation = $FD" '.pulls = [{number: 9, title: "docs", body: "Refs #5", draft: false, base: "main", labels: [], checks: {total: 1, open: 0, failed: 0}}]' | grep '^07')"
+done
 expect "foundation: none awaited" "04 Design|blocked|waits for #4|nothing yet" "$(why ".foundation = null" "$B4")"
 expect "design: several processes name the issue" "04 Design|yours|say which one it is about" "$(feat '.processes = ["BP-001", "BP-003"]')"
 C='.mode = "done" | .contract = {state: "write", id: "BP-001", unanswered: [], missing: [], pull: null}'

@@ -262,6 +262,7 @@ ok "design-bp: the foundations come after the triage and before the split" 'part
 ok "foundations: no model, no question, nothing designed, no issue opened" 'fo | grep -F "call no model, ask the maintainer nothing" | grep -F "Never design what is missing" | grep -qF "Open no issue"'
 ok "foundations: reuse first, and an absent rule is a question" 'fo | grep -E "Reuse first.*Extend.*only when reuse does not do" | grep -F "absent business rule" | grep -qF "is no foundation"'
 ok "foundations: any later step comes back to it, and the next run goes on from there" 'flat < "$BK" | grep -F "whatever the step, go to" | grep -qF "foundations: to look at again" && fo | grep -F "Found missing later" | grep -qF "takes up the same mode"'
+ok "design-bp: a recorded split taken up in a new directory gets its foundations before the brief" 'part "### The issues" "### Brief" | flat | grep -F "Whether it is this issue or another" | grep -qF "The foundations"'
 ok "README: 1.28.0, the step, its record and the board" 'grep -qF "| 1.28.0 |" "$ROOT/README.md" && grep -qF "### The foundations" "$ROOT/README.md" && grep -qF "BP foundations" "$ROOT/README.md" && grep -qF "waits for a foundation" "$ROOT/README.md"'
 ok "plugin.json: 1.28.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.28.0 ]'
 

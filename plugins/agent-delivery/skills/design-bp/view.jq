@@ -32,8 +32,8 @@
 # by a request; the last report that the contract cannot be written, with the comment that settles it; the
 # last design record posted after the decision file, with the outcome of each of its choices; the last trace.
 #
-# "foundations" is the last record of what is missing before the feature can be designed, with the first comment of the
-# maintainer that settles it.
+# "foundations" is the last record of what is missing before the feature can be designed, with the first later comment of the
+# maintainer that settles it: a line of theirs begins with "Foundations:", and their own words follow, which ask nothing back.
 #
 # "words" are what the maintainer wrote on the issue after the first decision file, one entry for each
 # comment, a quoted line replaced by U+0001 so that nothing reads across it: a source, word for word.
@@ -99,6 +99,9 @@ def cut:
 def words: lines | map(if test("^[[:space:]]*>") then "\u0001" else . end) | join("\n");
 def settles: gsub("\u0001"; "") | lines | map(select(test("^[[:space:]*`+•-]*paths?[[:space:]]*[:=]"; "i") | not)) | join("\n") | trim
   | test("[\\p{L}\\p{N}]") and (endswith("?") | not);
+# After "Foundations:", the maintainer's own words on what is missing
+def founds: gsub("\u0001"; "") | lines | (map(test("^[[:space:]*_]*foundations?[*_]*[[:space:]]*:"; "i")) | index(true)) as $at
+  | $at != null and (.[$at:] | join("\n") | sub("^[^:]*:"; "") | trim | test("[\\p{L}\\p{N}]") and (endswith("?") | not));
 
 def interpret($letters):
   . as $rest
@@ -144,7 +147,7 @@ def own: "^[[:space:]:=.)–—-]*" as $start | "[[:space:].,;!]*" as $stop
     | if $a == null then null elif $a.range then {reason: "\($a.range) is a range, which answers nothing: answer one by one", url: $a.url} else ($a.rest | interpret($letters)) + {url: $a.url} end;
   {
     foundations: (posted("foundations") | last // null | if . == null then . else . as $f
-      | {url, missing: .data.missing, settled: ([$said[] | select(.i > $f.i and (.body | words | settles))][0].url // null)} end),
+      | {url, missing: .data.missing, settled: ([$said[] | select(.i > $f.i and (.body | words | founds))][0].url // null)} end),
     split: ($splits[-1] // null | if . then {id, url, body, data} else . end),
     named: ([$splits[] | .data.processes[] | select(.issue != null) | {number: .issue, process: {title, actor, trigger, outcome, changes}}] | reverse | unique_by(.number)),
     origins: (posted("origin") | map(.data.split_from) | reverse),

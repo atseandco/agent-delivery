@@ -268,7 +268,7 @@ cmd_mode() { # <issue> <dir>
        (if .trace then "trace: \(.trace.url), \(if .trace_current then "of the branch'"'"'s documents" else "of other documents than the branch'"'"'s" end)" else empty end)
      else empty end),
     (if .pull == null or .mode == "done" then empty
-     elif .pull.state == "open" then "pull request: \(.pull.url), open\(if .mode == "waiting" and (.unanswered | length) == 0 then ", and nothing is asked on it: it waits for the maintainer to read and merge it" else "" end)"
+     elif .pull.state == "open" then "pull request: \(.pull.url), open\(if .mode == "waiting" and (.unanswered | length) == 0 and (.requests | length) == 0 then ", and nothing is asked on it: it waits for the maintainer to read and merge it" else "" end)"
      elif .pull.merged then "pull request: \(.pull.url), merged, and a document is not validated on main"
      else "pull request: \(.pull.url), closed without merge: read why before writing again" end),
     (.requests[] | "request: \(.url): \(.body | one)"),
@@ -468,6 +468,7 @@ ONE='def one: tostring | gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "
 cmd_decisions() { # <issue> <dir> <file.json>
   local n offset poffset sit kind bp problems exist folder f extra prot
   number "$1"; setup; outside "$2"; mkdir -p "$D"; look "$1"
+  unfounded
   n="$(v '.series | length')"; offset="$(v '.questions | length')"; sit="$(v '.situations | length')"; poffset="$(v '.proposed | length')"
   jq -e 'type == "object"' "$3" > /dev/null 2>&1 || die 2 "not a JSON object: $3"
   if [ "$n" -ge "$SERIES_MAX" ]; then die 12 "$SERIES_MAX series of questions are posted, and there is no third: leave the question still open with bp.sh open, for the maintainer to settle or to cut the scope"
@@ -639,6 +640,11 @@ cmd_post() { # <issue> <dir> <foundations|split|decisions|open|trace>
   number "$1"; setup; outside "$2"; f="$D/trace.md"; checked="$D/checked.json"
   case "$3" in foundations|split|decisions|open|trace|contract|blocked) ;; *) die 2 "nothing named $3 is posted: foundations, split, decisions, open, trace, contract or blocked" ;; esac
   mkdir -p "$D"; look "$1"
+  # A record that waits is not posted twice. A run may have stopped before all its links: they are looked at again.
+  if [ "$3" = foundations ] && awaited; then
+    v '[.foundations.waits[].issue | numbers] | unique[]' | foundations_links "$1"
+    echo "bp: posted already, $(v .foundations.url), and its links looked at"; return
+  fi
   if [ "$3$(v .work.phase)" = tracecontract ]; then f="$D/contract-trace.md"; checked="$D/contract-checked.json"; fi
   case "$3" in
     contract) f="$D/contract-request-$(($(v '.contract.requests // [] | length') + 1)).md"
@@ -652,7 +658,7 @@ cmd_post() { # <issue> <dir> <foundations|split|decisions|open|trace>
       [ -f "$D/split-result.json" ] || die 12 "no split has ended in $D"
       [ -f "$f" ] || die 12 "one process: nothing is posted, the decision file says it"
       [ "$(jq -r .contest "$D/split-state.json")" = "$(last_contest)" ] || die 12 "the maintainer contests the split since: make it again, in a new directory" ;;
-    decisions) [ "$(v .bp)" != null ] || placed; f="$D/decisions-$(($(v '.series | length') + 1)).md"
+    decisions) unfounded; [ "$(v .bp)" != null ] || placed; f="$D/decisions-$(($(v '.series | length') + 1)).md"
       [ -f "$f" ] || die 12 "no decision file waits to be posted: bp.sh decisions writes it" ;;
     open) f="$D/open.md"; in_mode write; ! still_open || die 12 "a question is open already: $(v .open.url)" ;;
     trace) [ -f "$f" ] && [ -f "$checked" ] || die 12 "no trace: the check without a model writes it once it finds no defect"
@@ -661,7 +667,7 @@ cmd_post() { # <issue> <dir> <foundations|split|decisions|open|trace>
   [ -f "$f" ] || die 12 "nothing to post at $f"
   [ "$3" = trace ] || [ "$(cat "$f.sha256" 2> /dev/null)" = "$(sha "$f")" ] || die 5 "$f changed since it was rendered: change its JSON, and render it again"
   send "$1" "$f"
-  [ "$3" != foundations ] || foundations_links "$1"
+  [ "$3" != foundations ] || sed -n 's/^<!-- design-bp: \(.*\) -->$/\1/p' "$f" | jq -r '[.missing[].issue | numbers] | unique[]' | foundations_links "$1"
 }
 cmd_revised() { # <issue> <dir> <reply.md>
   number "$1"; setup; outside "$2"
