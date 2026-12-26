@@ -256,7 +256,7 @@ ok "fix-issue: SKILL.md holds the rules of the whole run" '(for h in "What is ne
 ok "fix-issue: an exit code other than 0 of a review is read in its file" 'flat < "$FX/agreement-review.md" | grep -qE "other than .0.*agreement-exits.md"'
 ok "design-bp: SKILL.md gives the file of each mode" '(for r in "explore explore" "write write" "revise deliver"; do set -- $r; grep -E "^- \`$1\`" "$BK" | grep -qF "steps/$2.md" || { echo "  no file for $1"; exit 1; }; done)'
 ok "README: 1.23.0, the tokens of a session, and the record's key" 'grep -qF "| 1.23.0 |" "$ROOT/README.md" && grep -qF "agent-delivery-tokens" "$ROOT/README.md" && grep -qF "\`claude_tokens\`" "$ROOT/README.md"'
-ok "plugin.json: 1.25.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.25.0 ]'
+ok "plugin.json: 1.26.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.26.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

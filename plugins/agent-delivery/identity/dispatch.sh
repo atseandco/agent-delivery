@@ -147,8 +147,9 @@ stop_command() {
   local n asked="" end=$(($(now) + 2 * GRACE + 30))
   [ -d "$DISPATCH" ] || { echo "nothing runs"; return 0; }
   n="$(every_record -exec cat {} + | jq -s 'map(select(.state == "started")) | length')"
-  # Its lock is taken from it, and kept until all is done: no other dispatcher starts meanwhile, and one that was starting is stopped as well
-  exec 8> "$DISPATCH/.one"
+  # .stop first, which a dispatcher reads as it starts; then the lock of the one that runs. Both are kept until all is done
+  exec 7> "$DISPATCH/.stop" 8> "$DISPATCH/.one"
+  flock -w $((2 * GRACE + 60)) 7 || die 1 "another stop is under way"
   until flock -n 8; do
     if dispatcher_alive; then
       if [ "$asked" != "$PID" ]; then kill -TERM "$PID"; asked="$PID"; elif [ "$(now)" -ge "$end" ]; then kill -KILL "$PID"; fi
@@ -188,7 +189,9 @@ EVENTS='fromjson? | objects
 
 look() { # fails, with ERR, when the plugin's hooks did not run. LIMIT is the time that a quota gave, `unknown` for one that gave none
   local said
-  # run-guards.sh, in the plugin, notes each call that it checks, before the tool runs: no other hook can stand for it
+  # run-guards.sh, in the plugin, notes each call that it checks, before the tool runs: no other hook can stand for it. The stream is
+  # copied first, so that the note of every result in the copy is there when the notes are read
+  cp "$SEEN" "$TMP/look" || return 0
   said="$(jq -rs --rawfile guards <(cat "$DIR/.claude/logs/runs/$SESSION.guards" 2> /dev/null) --arg start "$([ -s "$DIR/.claude/logs/runs/$SESSION.start" ] && echo yes)" '
     (map(select(.e == "init")) | first) as $i | any(.[]; .e | IN("turn", "tool", "result")) as $at_work
     | ([.[] | select(.e == "tool") | .ids[]] - ($guards | split("\n"))) as $unseen | map(select(.e == "limit") | .until) as $limits
@@ -197,7 +200,7 @@ look() { # fails, with ERR, when the plugin's hooks did not run. LIMIT is the ti
        elif $i != null and ($i.plugins | index("agent-delivery")) == null then "the plugin was not loaded"
        elif $i != null and $at_work and $start == "" then "the plugin'"'"'s hook at the start of the session left no trace"
        elif $unseen != [] then "a tool ran without the plugin'"'"'s guard before it"
-       else "" end)' "$SEEN" 2> /dev/null)" || return 0   # a line that is being written: the next look reads it
+       else "" end)' "$TMP/look" 2> /dev/null)" || return 0   # a line that is being written: the next look reads it
   LIMIT="${said%%$'\n'*}" ERR="$(sed -n 2p <<< "$said")"
   if [ "$LIMIT" = unknown ]; then [ "$NOTED" = unknown ] || edit "$RECORD" '.halt = "soft"'; NOTED=unknown   # the dispatcher sees it at once
   elif [ "$LIMIT" != 0 ] && [ "$LIMIT" != "$NOTED" ]; then edit "$RECORD" --argjson t "$LIMIT" '.limit_until = $t'; NOTED="$LIMIT"; fi
@@ -210,12 +213,6 @@ finish() { # <why> [<halt>]: soft, nothing more is to start; hard, everything is
 }
 interrupted() { trap '' TERM INT HUP; end_marked "AGENT_DELIVERY_SESSION=$SESSION"; finish "stopped by the stop command, or with the dispatcher: its workspace may hold work"; exit 143; }
 
-reviewer_said() { # what the second reviewer said of its quota: only in the output of the scripts that call it, on the lines where they repeat it
-  jq -Rrn '[inputs | fromjson? | objects | .message?.content? | arrays | .[] | objects] as $c
-    | ($c | map(select(.type == "tool_use" and ((.input.command? // "") | tostring | test("/(review|design|bp)\\.sh"))) | .id)) as $ids
-    | $c[] | select(.type == "tool_result" and (.tool_use_id | IN($ids[]))) | .content | if type == "array" then .[] | .text? // empty else . end
-    | strings | split("\n")[] | select(test("^(codex stderr: ERROR|[a-z-]+: Codex reported): .*hit your usage limit"))' "$STREAM" 2> /dev/null
-}
 reviewer_back() { # <those words>: the time at which that quota comes back; nothing when they give none
   local t at
   t="$(grep -oE 'try again at ([A-Z][a-z]{2} [0-9]{1,2}(st|nd|rd|th), [0-9]{4} )?[0-9]{1,2}:[0-9]{2} [AP]M' <<< "$1" | tail -n 1 | sed -E 's/^try again at //; s/([0-9])(st|nd|rd|th),/\1,/')"
@@ -243,7 +240,8 @@ conclude() { # <exit code>: how the session ended, in its record
   [ "${denied:-0}" = 0 ] || [ "$denied" = null ] || why="$why. $denied call(s) were denied, since nobody could answer"
   stop="$(pages "repos/$REPO/issues/$N/comments?since=$(jq -r .at "$RECORD")&per_page=100" 2> /dev/null | jq -r --slurpfile p "$PROFILE" --arg at "$(jq -r .at "$RECORD")" \
     '[.[] | select(.created_at >= $at and (.user.login | IN($p[0].logins.agent, $p[0].logins.maintainer))) | .body // "" | split("\n")[0] | sub("\r$"; "") | select(startswith("Run stopped: ")) | ltrimstr("Run stopped: ")] | last // empty')"
-  limited="$(reviewer_said)"
+  # What review.sh kept of the second reviewer's last call, when that call failed
+  limited="$(grep -s 'usage limit' "$DIR/.claude/logs/runs/$SESSION.reviewer")"
   if [ "$stop" = reviewer-unavailable ] || [ -n "$limited" ]; then
     back="$(reviewer_back "$limited")"
     if [ -n "$back" ]; then edit "$RECORD" --argjson t "$back" '.limit_until = $t'; finish "$why. The second reviewer's quota was exhausted until $(date -u -d "@$back" +%FT%TZ)"; return; fi
@@ -305,7 +303,12 @@ totals() { # LIVE sessions under way, and the day so far: COUNT sessions, SPENT 
 }
 
 fits() { # whether the bounds that were read leave room for one more session; fails, with ERR and what is in the way, BLOCKED
+  local since
   BLOCKED=records; totals || return 1
+  # A session of this dispatcher after which nothing is to start, even while another one is being prepared
+  since="$(jq -r .at "$DISPATCH/dispatcher.json" 2> /dev/null)"
+  BLOCKED=halted; ERR="$(every_record -exec cat {} + | jq -rs --arg t "$since" 'map(select((.halt // "") != "" and (.state == "started" or .ended_at > $t))) | last // empty | "nothing more is to start after #\(.issue): \(if .state == "started" then "a quota is exhausted, and gave no time" else .why end)"')"
+  [ -z "$ERR" ] || return 1
   BLOCKED=quota; [ "$UNTIL" -le "$(now)" ] || { ERR="a quota is exhausted: nothing starts before $(date -u -d "@$UNTIL" +%FT%TZ)"; return 1; }
   BLOCKED=day; [ "$COUNT" -lt "$PER_DAY" ] || { ERR="the bound sessions_per_day is reached: $COUNT of $PER_DAY on $DAY (UTC)"; return 1; }
   BLOCKED=busy; [ "$LIVE" -lt "$AT_ONCE" ] || { ERR="the bound sessions_at_once is reached: $LIVE of $AT_ONCE"; return 1; }
@@ -318,7 +321,7 @@ room() { # whether one more session may start now
   case "$BLOCKED" in
     records) halt hard "$ERR" ;;
     quota) once quota "$ERR" ;;
-    day) halt soft "$ERR" ;;
+    day|halted) halt soft "$ERR" ;;
     spent) [ "$LIVE" -gt 0 ] || halt soft "$ERR" ;;   # a session under way may still end below its bound
   esac
   return 1
@@ -384,12 +387,15 @@ dispatch() {
   # The mask of this user is for its sessions, not for what is kept here: a stream holds all that a session read
   (umask 077; mkdir -p "$DISPATCH") && chmod 700 "$DISPATCH" || die 1 "cannot write $DISPATCH"
   exec 8> "$DISPATCH/.one" && flock -n 8 || die 1 "a dispatcher is already running, or being stopped"
+  # Read once .one is held: a stop that comes later finds this dispatcher
+  { exec 7> "$DISPATCH/.stop" && flock -n 7; } || die 1 "a dispatcher is being stopped"
+  exec 7>&-
   [ -z "$(marked "AGENT_DELIVERY_DISPATCH=$DISPATCH")" ] || die 1 "sessions of an earlier dispatcher are still at work: run \`claude-agent dispatch --stop\` first"
   close_dead; rm -f "$DISPATCH"/.began.*
 
   declare -gA WORK=() TOLD=()
   HALT="" NEXT=0 DAY="" FLOOR=0
-  jq -n --argjson p "$$" --arg s "$(started_of $$)" --arg b "$(cat /proc/sys/kernel/random/boot_id)" '{pid: $p, started: $s, boot: $b}' > "$DISPATCH/dispatcher.json" || die 1 "cannot write $DISPATCH"
+  jq -n --argjson p "$$" --arg s "$(started_of $$)" --arg b "$(cat /proc/sys/kernel/random/boot_id)" --arg at "$(date -u +%FT%TZ)" '{pid: $p, started: $s, boot: $b, at: $at}' > "$DISPATCH/dispatcher.json" || die 1 "cannot write $DISPATCH"
   trap 'halt hard "asked to stop"' TERM INT HUP
   trap 'rm -f "$DISPATCH/dispatcher.json"' EXIT
   say "dispatcher: ${names[*]}; $AT_ONCE session(s) at once, $PER_DAY a day, est. \$$USD_DAY a day, \$$USD_SESSION a session"

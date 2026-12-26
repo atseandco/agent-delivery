@@ -1094,6 +1094,7 @@ run_codex() { # <codex|ask> input out prefix schema [codex argument...]
     else MODEL_CHECK="same"; fi
   fi
   log_call "$prefix" "$rc" "$seconds" "$out"
+  local kept=""; [ -z "${AGENT_DELIVERY_DISPATCH:-}" ] || kept="$REPO/.claude/logs/runs/${AGENT_DELIVERY_SESSION:-none}.reviewer"
 
   # an output that did not come from a completed call never has the usual name
   if [ -e "$out" ] && { [ "$wrc" -ne 0 ] || [ "$rc" -ne 0 ]; }; then mv -f -- "$out" "$out.partial"; fi
@@ -1105,8 +1106,11 @@ run_codex() { # <codex|ask> input out prefix schema [codex argument...]
   if [ "$rc" -ne 0 ] || [ ! -s "$out" ]; then
     echo "codex: UNAVAILABLE (exit $rc, output $( [ -s "$out" ] || [ -s "$out.partial" ] && echo present || echo missing ), model asked $LEVEL_MODEL), STOP, not retried"
     tail -5 "$prefix.stderr" | sed 's/^/codex stderr: /'
+    # In a session that nobody watches, its last error is kept for identity/dispatch.sh, which reads there when a quota is back
+    if [ -n "$kept" ]; then mkdir -p "${kept%/*}" && { grep '^ERROR: ' "$prefix.stderr" || true; } | tail -n 1 > "$kept" || echo "codex: its error could not be kept in $kept"; fi
     return 6
   fi
+  [ -z "$kept" ] || rm -f -- "$kept"
 }
 
 cmd_codex() {

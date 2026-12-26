@@ -6,7 +6,7 @@
 #   bash plugins/agent-delivery/identity/claude-agent-dispatch.test.sh   # from the repository root
 set -u
 # Each section has a world of its own and runs beside the others: this file starts itself once for each
-SECTIONS=15
+SECTIONS=16
 if [ $# -eq 0 ]; then
   all="$(mktemp -d)"; trap 'rm -rf "${all:?}"' EXIT
   for ((k = 1; k <= SECTIONS; k++)); do bash "$0" "$k" > "$all/$k" 2>&1 & done; wait
@@ -59,7 +59,7 @@ answer() { jq -nc --arg t "$1" --arg i "t$ID" '{type: "user", message: {content:
 tool() { # [<output> [<command>]]: a call that the plugin's guard has seen
   ID=$((ID + 1)); jq -nc --arg i "t$ID" --arg c "${2:-ls}" '{type: "assistant", message: {content: [{type: "tool_use", id: $i, name: "Bash", input: {command: $c}}]}}'
   echo "t$ID" >> ".claude/logs/runs/$S.guards"; hook PreToolUse; answer "${1:-done}"; }
-reviewed() { tool "codex stderr: ERROR: You’ve hit your usage limit. Upgrade to Pro, or $1" "bash /x/skills/fix-issue/review.sh codex plan"; }
+reviewed() { echo "ERROR: You’ve hit your usage limit. Upgrade to Pro, or $1" > ".claude/logs/runs/$S.reviewer"; tool "Command running in background with ID: b1"; }   # what review.sh keeps
 limit() { jq -nc --argjson t "$1" '{type: "system", subtype: "api_retry", error: "rate_limit", error_status: 429, usage_limit: {resets_at: $t}}'; }
 result() { jq -nc --argjson c "$1" "{type: \"result\", subtype: \"success\", is_error: false, api_error_status: null, result: \"x\", total_cost_usd: \$c, permission_denials: []} | ${2:-.}"; }
 pr() { ( flock 7; f="$W/api/repos_o_r_pulls.json"; jq --arg n "$N" '. + [{number: (80 + ($n | tonumber)), title: "x", body: "Closes #\($n)", draft: false, labels: [], state: "open", html_url: "p", base: {ref: "main"}, head: {sha: "s80", ref: "feat/\($n)", repo: {full_name: "o/r"}}}]' "$f" > "$f.new" && mv "$f.new" "$f" ) 7> "$W/pulls.lock"; }
@@ -241,7 +241,7 @@ sleep 100 & BG+=($!); lock 9 shop-dv2 $!; stop > /dev/null; expect "stop leaves 
 # 13. What the dispatcher does while something is under way
 section_13() {
 world "$BOUNDS + {sessions_at_once: 2}"; rm -f "$W/then"; echo 'start; init; echo "sleep 3" > "$W/then"; sleep 1; result 0 ".is_error = true | .api_error_status = 401"' > "$W/play.4"; go shop
-expect "it ends while another session is being prepared: that one is not abandoned" "1 a pull request closes it" "$(ended) $(record 5 why)"; expect "and its lock is freed" "" "$(locks)"
+expect "it ends while another item is being prepared: that one does not start" "1 4" "$(ended) $(items)"; expect "nor is it abandoned: no lock, no process" " " "$(locks) $(none)"
 world; echo 'start; init; turn; tool; hold' > "$W/play"; go shop; upto '[ "$(sessions)" = 1 ]'; sleep 0.5; : > "$W/sudo.log"; sleep 2; expect "sudo is not asked at every look" 0 "$(grep -c . "$W/sudo.log")"
 }
 
@@ -260,6 +260,15 @@ world; echo 'start; init; turn; tool; hold' > "$W/play"; go shop; upto '[ "$(ses
 world; echo 'trap "" TERM; start; init; turn; tool; hold; hold' > "$W/play"; go shop; upto '[ "$(sessions)" = 1 ]'; sleep 0.5; kill -KILL "$(jq .pid "$STATE/dispatcher.json")"; ended > /dev/null
 stop > "$W/said" & s=$!; sleep 1; go shop; expect "no dispatcher starts while one is being stopped" 1 "$(ended)"; holds "no dispatcher starts while one is being stopped: said" "already running, or being stopped"; wait $s; expect "and the stop is complete" " " "$(locks) $(none)"
 world; go shop; upto '[ -e "$STATE/dispatcher.json" ]'; stop > /dev/null; flock "$STATE/.one" sleep 2 & sleep 0.3; at=$(date +%s%N); stop > /dev/null; expect "the stop waits for one that is starting" yes "$([ $(($(date +%s%N) - at)) -gt 1000000000 ] && echo yes)"
+}
+
+# 16. What another process does at the same moment
+section_16() {
+world "$BOUNDS + {sessions_at_once: 2}"; echo 'start; init; turn; tool; echo "sleep 4" > "$W/then"; sleep 1; jq -nc "{type: \"rate_limit_event\", rate_limit_info: {status: \"rejected\"}}"; hold; result 0 ".is_error = true | .api_error_status = 429"' > "$W/play.4"; go shop
+upto '[ "$(record 4 halt)" = soft ]'; sleep 5; expect "a quota without a time, met while an item is being prepared: it does not start" "4 4.json" "$(items) $(locks)"; touch "$W/go"; expect "and it ends" 1 "$(ended)"
+world; printf '#!/bin/bash\n/bin/cat "$@"; r=$?; case "$*" in *.guards) sleep 0.5 ;; esac; exit $r\n' > "$W/bin/cat"; chmod +x "$W/bin/cat"   # the reading ends later than it was made
+echo 'start; init; turn; for i in $(seq 40); do tool; done; pr; result 2' > "$W/play"; go shop; upto 'finished 4'; expect "calls that the guard notes while the dispatcher reads: seen" "a pull request closes it" "$(record 4 why)"; rm -f "$W/bin/cat"
+world; mkdir -p "$STATE"; flock "$STATE/.stop" sleep 5 & sleep 0.3; go shop; expect "nothing starts while a stop is under way" "1 0" "$(ended) $(sessions)"; holds "nothing starts while a stop is under way: said" "being stopped"
 }
 
 "section_$1"
