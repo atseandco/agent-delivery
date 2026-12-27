@@ -906,7 +906,28 @@ ok "ask: both pairs of percentages are in the call's record, and it may serve to
 ok "ask: and are said" 'grep -q "^codex: quota left before 56 % of five hours and 79 % of the week, after 53 % and 79 %" "$W/98q.log"'
 ok "ask: read twice, outside the review lock, and the model's call is the one made" '[ "$(cat "$W/quota.n")" = 2 ] && [ ! -s "$W/quota-lock.0" ] && [ ! -s "$W/quota-lock.1" ] && grep -qxF exec "$W/args"'
 ok "ask: no identifier of the account is kept or said" '! grep -rq "acct-SECRET" "$W/98q.log" "$RUN_LOG_DIR" "$W/askdir" "$W/qstate"'
+# What the reviewer opened, counted from its log (atseandco/agent-delivery#74): the commands, the size of what they returned, the largest ones
+cat > "$W/bin/codex" <<STUB
+#!/usr/bin/env bash
+case "\$1" in --version) echo "codex-cli 0.0.0-stub";; login) echo "Logged in using ChatGPT";;
+  *) out=""; while [ \$# -gt 0 ]; do case "\$1" in -o) out="\$2";; esac; shift; done
+     cat "$W/reads.log" >&2; echo '{"answer": "a", "read_markers": []}' > "\$out";; esac
+STUB
+{ printf 'OpenAI Codex v0.180.0\n--------\nmodel: stub-model\nreasoning effort: high\n--------\nuser\nexec\nthis line of the input is no command\n succeeded in 0ms:\nnor is this\ncodex\nI will read.\n'
+  printf 'exec\n/usr/bin/zsh -lc "cat a.md\ncat b.md" in /tmp/copy\n succeeded in 0ms:\n%s\n\n' "$(head -c 999 /dev/zero | tr '\0' x)"
+  printf 'exec\n/usr/bin/zsh -lc '"'"'rg -n nothing docs'"'"' in /tmp/copy\n exited 1 in 12ms:\n'
+  printf 'exec\n/usr/bin/zsh -lc '"'"'cat big.md'"'"' in /tmp/copy\n succeeded in 1.2s:\n%s\ncodex\n{"answer": "a"}\ntokens used\n1,234\n' "$(head -c 4999 /dev/zero | tr '\0' y)"; } > "$W/reads.log"
+ask "$W/clean.in" "$W/askdir/r.json" "$W/askdir/design-answer-c1-codex" "$W/ask.schema.json" >"$W/98r.log" 2>&1; expect "ask: a call whose log shows three commands" 0 $?
+ok "ask: the record counts the commands and what they returned, the input's own lines left out" \
+  'tail -1 "$RUN_LOG_DIR/codex-calls.jsonl" | jq -e ".readings.commands == 3 and .readings.bytes == 6001 and (.readings.largest | length) == 3 and .readings.largest[0] == {bytes: 5000, command: \"/usr/bin/zsh -lc \u0027cat big.md\u0027\"} and .readings.largest[1].bytes == 1001 and .readings.largest[2].bytes == 0" >/dev/null'
+ok "ask: a command on several lines is kept on one, without the directory of the copy" 'tail -1 "$RUN_LOG_DIR/codex-calls.jsonl" | jq -e ".readings.largest[1].command == \"/usr/bin/zsh -lc \\\"cat a.md cat b.md\\\"\"" >/dev/null'
+ok "ask: and it is said" 'grep -q "^codex: 3 commands returned 6001 bytes, the largest 5000" "$W/98r.log"'
+for i in 1 2 3 4 5 6 7; do printf 'exec\n/usr/bin/zsh -lc "cat %s.md" in /tmp/copy\n succeeded in 0ms:\n%s\n' "$i" "$(head -c $((i * 10)) /dev/zero | tr '\0' z)"; done >> "$W/reads.log"
+ask "$W/clean.in" "$W/askdir/r2.json" "$W/askdir/design-answer-c2-codex" "$W/ask.schema.json" >"$W/98r.log" 2>&1
+ok "ask: the five largest only, the longest first, a long command cut" 'tail -1 "$RUN_LOG_DIR/codex-calls.jsonl" | jq -e ".readings.commands == 10 and (.readings.largest | length) == 5 and ([.readings.largest[].bytes] == [5000, 1001, 71, 61, 51]) and ([.readings.largest[].command | length] | max) <= 160" >/dev/null'
 cp "$W/codex.old" "$W/bin/codex"
+ask "$W/clean.in" "$W/askdir/r3.json" "$W/askdir/design-answer-c3-codex" "$W/ask.schema.json" >"$W/98r.log" 2>&1
+ok "ask: a log without a command: none, not null" 'tail -1 "$RUN_LOG_DIR/codex-calls.jsonl" | jq -e ".readings == {commands: 0, bytes: 0, largest: []}" >/dev/null'
 ask "$W/secret.in" "$W/askdir/s.json" "$W/askdir/s" "$W/ask.schema.json" >"$W/99.log" 2>&1; expect "ask: secret in the input" 3 $?
 ask "$W/root.in" "$W/askdir/r.json" "$W/askdir/r" "$W/ask.schema.json" >"$W/99b.log" 2>&1; expect "ask: repository path in the input" 9 $?
 ask "$W/clean.in" "$W/askdir/n.json" "$W/askdir/n" "$W/none.schema.json" >"$W/99c.log" 2>&1; expect "ask: no such schema" 2 $?

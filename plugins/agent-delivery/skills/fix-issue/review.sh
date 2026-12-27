@@ -986,6 +986,29 @@ make_copy() {
 # model and effort are what Codex printed, null when it did not; model_asked is the level's. blocking counts the
 # findings of an output that has any, whether check accepts it or not. input and input_rule say what a second cycle of the diff review
 # was given (second-input.sh); null for any other call.
+# readings <log>: what the reviewer opened, counted from the log of its call (atseandco/agent-delivery#74): {commands, bytes, largest}, bytes being
+# the size of what its commands returned and largest the five that returned most, {bytes, command}, the command on one line and cut at 160
+# characters. Read from the format that Codex CLI 0.180.0 prints: a line "exec", the command, which ends with " in <directory>", a line
+# " succeeded in <time>:" or " exited <code> in <time>:", then what it returned, up to the next "exec", "codex", "thinking" or "tokens used".
+# A block of another shape is not counted, so the lines of the input do not pass for commands. An indication, not an account: a returned
+# line that is one of those words ends the count of its command. null when there is no log.
+readings() {
+  [ -f "$1" ] || { echo null; return; }
+  LC_ALL=C awk '
+    function flush() { if (state == 2) printf "%d\t%s\n", bytes, substr(cmd, 1, 160); state = 0 }
+    $0 == "exec" { flush(); state = 1; cmd = ""; last = ""; n = 0; next }
+    state == 1 {
+      if ($0 ~ /^ (succeeded|exited -?[0-9]+) in [0-9.]+m?s:$/) {
+        if (last ~ / in \/[^ ]*$/) { sub(/ in \/[^ ]*$/, "", cmd); gsub(/\t/, " ", cmd); bytes = 0; state = 2 } else state = 0
+        next }
+      if (++n > 400) { state = 0; next }
+      cmd = (cmd == "" ? $0 : cmd " " $0); last = $0; next }
+    state == 2 { if ($0 == "codex" || $0 == "thinking" || $0 == "tokens used") { flush(); next } bytes += length($0) + 1 }
+    END { flush() }' "$1" \
+    | jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {bytes: (.[0] | tonumber), command: (.[1:] | join(" "))})
+        | {commands: length, bytes: (map(.bytes) | add // 0), largest: (sort_by(-.bytes) | .[:5])}' 2> /dev/null || echo null
+}
+
 log_call() { # prefix rc seconds output
   local base step="" cycle="null" tokens="null" t line model effort blocking="null" quota="${QUOTA:-null}"
   jq -e . <<< "$quota" > /dev/null 2>&1 || quota=null
@@ -999,10 +1022,10 @@ log_call() { # prefix rc seconds output
   line="$(jq -cn --argjson at "$(date +%s)" --arg step "$step" --argjson cycle "$cycle" --argjson exit "$2" --argjson tokens "$tokens" \
        --arg model "$model" --arg effort "$effort" --argjson seconds "$3" --argjson blocking "$blocking" --arg level "$LEVEL" \
        --arg asked "$LEVEL_MODEL" --arg version "$CODEX_VERSION" --arg check "$MODEL_CHECK" \
-       --argjson given "$(given_input "$1")" --argjson quota "$quota" 'def opt: if . == "" then null else . end;
+       --argjson given "$(given_input "$1")" --argjson quota "$quota" --argjson readings "$(readings "$1.stderr")" 'def opt: if . == "" then null else . end;
        {at_epoch: $at, step: ($step | opt), cycle: $cycle, exit: $exit, tokens: $tokens,
         model: ($model | opt), effort: ($effort | opt), seconds: $seconds, level: $level, model_asked: $asked,
-        model_check: ($check | opt), codex_version: ($version | opt), blocking: $blocking, quota: $quota} + $given')" \
+        model_check: ($check | opt), codex_version: ($version | opt), blocking: $blocking, quota: $quota, readings: $readings} + $given')" \
     && printf '%s\n' "$line" > "$1.call.json" && mkdir -p "$(dirname "$RUN_LOG")" 2>/dev/null \
     && printf '%s\n' "$line" >> "$RUN_LOG" 2>/dev/null || echo "codex: call not logged for the run record"
 }
@@ -1092,6 +1115,7 @@ run_codex() { # <codex|ask> input out prefix schema [codex argument...]
   echo "lock: review lock released"
   QUOTA="$(bash "$HERE/codex-quota.sh" end $$ 2> /dev/null)" || QUOTA="null"
   echo "codex: $(quota_said)"
+  echo "codex: $(readings "$prefix.stderr" | jq -r 'if . == null then "no log of its commands" else "\(.commands) commands returned \(.bytes) bytes, the largest \(.largest[0].bytes // 0)" end')"
 
   echo "codex: $(grep -m1 -E '^workdir:' "$prefix.stderr" || echo 'workdir: not printed')"
   echo "codex: $(grep -m1 -E '^(sandbox|permissions):' "$prefix.stderr" || echo 'sandbox: not printed')"
