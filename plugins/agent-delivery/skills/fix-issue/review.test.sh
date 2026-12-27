@@ -886,6 +886,27 @@ ok "ask: its own schema" 'cmp -s "$W/ask.schema.json" "$W/ask-schema-seen"'
 ok "ask: holds the review lock" 'grep -q "^codex\.[0-9]*$" "$W/ask-lock"'
 ok "ask: logged with model, effort, tokens and seconds" \
   'tail -1 "$RUN_LOG_DIR/codex-calls.jsonl" | jq -e ".step == \"design-answer\" and .cycle == 1 and .tokens == 1234 and .model == \"stub-model\" and .effort == \"high\" and (.seconds | type) == \"number\"" >/dev/null'
+ok "ask: a quota that the CLI does not give is null in the record, never a zero" \
+  'tail -1 "$RUN_LOG_DIR/codex-calls.jsonl" | jq -e ".quota.before == {five_hours: null, week: null} and .quota.after == {five_hours: null, week: null} and .quota.usable == false" >/dev/null && grep -q "^codex: quota not known" "$W/98.log"'
+# The same call with a CLI that gives its quota (atseandco/agent-delivery#72): read before and after, without a model, and never while the copy is denied
+cp "$W/bin/codex" "$W/codex.old"; cat > "$W/bin/codex" <<STUB
+#!/usr/bin/env bash
+case "\$1" in --version) echo "codex-cli 0.180.0";; login) echo "Logged in using ChatGPT";;
+  app-server) n="\$(cat "$W/quota.n" 2>/dev/null || echo 0)"; echo \$((n + 1)) > "$W/quota.n"; ls "$RUN_LOG_DIR/reviews" > "$W/quota-lock.\$n" 2>/dev/null
+     while IFS= read -r line; do id="\$(jq -r '.id // empty' <<< "\$line")"
+       case "\$(jq -r .method <<< "\$line")" in initialize) echo "{\\"id\\":\$id,\\"result\\":{}}";;
+         account/rateLimits/read) jq -cn --argjson id "\$id" --argjson u \$((44 + 3 * n)) '{id: \$id, result: {accountId: "acct-SECRET-1", rateLimits: {primary: {usedPercent: \$u, windowDurationMins: 300, resetsAt: 4102444800}, secondary: {usedPercent: 21, windowDurationMins: 10080, resetsAt: 4102444800}}}}';; esac; done;;
+  *) printf '%s\n' "\$@" > "$W/args"; out=""; while [ \$# -gt 0 ]; do case "\$1" in -o) out="\$2";; esac; shift; done
+     printf 'model: stub-model\nreasoning effort: high\n' >&2; echo '{"answer": "a", "read_markers": []}' > "\$out"; printf 'tokens used\n1,234\n' >&2;; esac
+STUB
+rm -f "$W/quota.n"
+XDG_STATE_HOME="$W/qstate" ask "$W/clean.in" "$W/askdir/q.json" "$W/askdir/design-verdict-c1-codex" "$W/ask.schema.json" >"$W/98q.log" 2>&1; expect "ask: with a CLI that gives its quota" 0 $?
+ok "ask: both pairs of percentages are in the call's record, and it may serve to say what a call costs" \
+  'tail -1 "$RUN_LOG_DIR/codex-calls.jsonl" | jq -e ".quota.before.five_hours.left == 56 and .quota.after.five_hours.left == 53 and .quota.before.week.left == 79 and .quota.after.week.left == 79 and .quota.beside == false and .quota.window_back == false and .quota.usable == true and .tokens == 1234" >/dev/null'
+ok "ask: and are said" 'grep -q "^codex: quota left before 56 % of five hours and 79 % of the week, after 53 % and 79 %" "$W/98q.log"'
+ok "ask: read twice, outside the review lock, and the model's call is the one made" '[ "$(cat "$W/quota.n")" = 2 ] && [ ! -s "$W/quota-lock.0" ] && [ ! -s "$W/quota-lock.1" ] && grep -qxF exec "$W/args"'
+ok "ask: no identifier of the account is kept or said" '! grep -rq "acct-SECRET" "$W/98q.log" "$RUN_LOG_DIR" "$W/askdir" "$W/qstate"'
+cp "$W/codex.old" "$W/bin/codex"
 ask "$W/secret.in" "$W/askdir/s.json" "$W/askdir/s" "$W/ask.schema.json" >"$W/99.log" 2>&1; expect "ask: secret in the input" 3 $?
 ask "$W/root.in" "$W/askdir/r.json" "$W/askdir/r" "$W/ask.schema.json" >"$W/99b.log" 2>&1; expect "ask: repository path in the input" 9 $?
 ask "$W/clean.in" "$W/askdir/n.json" "$W/askdir/n" "$W/none.schema.json" >"$W/99c.log" 2>&1; expect "ask: no such schema" 2 $?

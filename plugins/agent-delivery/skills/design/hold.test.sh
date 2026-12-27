@@ -155,5 +155,37 @@ D prepare "$one" answer; ok "all that it writes is under one directory" '[ "$(fi
 AGENT_DESIGNS_DIR="$P/designs" D dir 448; expect "never inside the repository" 2 $?
 (unset AGENT_DESIGNS_DIR; XDG_STATE_HOME="$W/state" D dir 448); ok "by default, under the user's state directory" 'grep -qF "directory: $W/state/agent-delivery/designs/o__r/448-" "$W/log"'
 D dir x; expect "an issue is a number" 2 $?
+ok "a quota that is not known is said, and refuses nothing" 'D dir 448 && grep -q "^quota: Second reviewer (Codex): quota not known" "$W/log" && grep -q "^directory: " "$W/log"'
+
+# the second reviewer's quota, before a design is given a place (atseandco/agent-delivery#72). This CLI answers what $W/quota.json holds
+mkdir -p "$W/qbin"; cat > "$W/qbin/codex" <<X
+#!/usr/bin/env bash
+case "\${1:-}" in --version) echo "codex-cli 0.180.0"; exit ;; app-server) ;; *) echo "\$*" >> "$W/codex.model"; exit 1 ;; esac
+while IFS= read -r line; do
+  id="\$(jq -r '.id // empty' <<< "\$line")"
+  case "\$(jq -r .method <<< "\$line")" in initialize) echo "{\\"id\\":\$id,\\"result\\":{}}" ;; account/rateLimits/read) jq -c --argjson id "\$id" '. + {id: \$id}' "$W/quota.json" ;; esac
+done
+X
+chmod +x "$W/qbin/codex"
+left() { jq -n --argjson a "$1" --argjson b "$2" --argjson t "$(($(date +%s) + 3600))" '{result: {rateLimits: {primary: {usedPercent: (100 - $a), windowDurationMins: 300, resetsAt: $t}, secondary: {usedPercent: (100 - $b), windowDurationMins: 10080, resetsAt: ($t + 86400)}}}}' > "$W/quota.json"; }
+Q() { (cd "$P" && XDG_STATE_HOME="$W/qstate" PATH="$W/qbin:$W/bin:$PATH" bash "$S" "$@") > "$W/log" 2>&1; }
+T="$(dirname "$S")/../fix-issue/codex-quota.json"; r5="$(jq .refuse.five_hours "$T")" b5="$(jq .beside.five_hours "$T")"
+made() { find "$W/designs/o__r" -mindepth 1 -maxdepth 1 | wc -l; }
+left 90 85; Q dir 448; expect "enough of the second reviewer's quota" 0 $?
+ok "both limits are shown before the place" 'grep -q "^quota: Second reviewer (Codex): 90 % left for five hours, back .*; 85 % left for the week, back " "$W/log" && [ "$(tail -n 1 "$W/log" | cut -c 1-11)" = "directory: " ]'
+before="$(made)"; left $((r5 - 1)) 85; Q dir 448; expect "too little of it: no design starts" 16 $?
+ok "no place is made, and why is said, with the limit" '[ "$(made)" = "$before" ] && grep -q "^quota: REFUSED: $((r5 - 1)) % left for five hours" "$W/log" && grep -q "^design: .*--low-quota" "$W/log"'
+Q dir 448 --low-quota; expect "the maintainer's option starts it all the same" 0 $?
+ok "and says so" 'grep -q "^quota: WARNING: " "$W/log" && grep -q "^directory: " "$W/log"'
+Q dir --low-quota; expect "the option without an issue" 0 $?
+Q dir 448 449; expect "one issue only" 2 $?
+# A launch that claude-agent holds for this product, when the quota does not carry two
+mkdir -p "$W/qstate/agent-delivery/locks/o--r"; sleep 60 & live=$!
+jq -n --argjson p "$live" --arg s "$(sed 's/^.*) //' "/proc/$live/stat" | cut -d ' ' -f 20)" '{pid: $p, started: $s}' > "$W/qstate/agent-delivery/locks/o--r/554.json"
+left $((b5 - 1)) 85; Q dir 448; expect "work under way for the product, and not enough for two: it starts" 0 $?
+ok "and warns, with the work that is under way" 'grep -q "^quota: WARNING: .*#554" "$W/log"'
+left 95 95; Q dir 448; ok "enough for two: the work under way is still named" 'grep -q "^quota: Also under way: #554" "$W/log" && ! grep -q WARNING "$W/log"'
+kill "$live" 2> /dev/null; wait "$live" 2> /dev/null
+ok "no model of the reviewer was called for it" '[ ! -e "$W/codex.model" ]'
 unset AGENT_DESIGNS_DIR
 end_suite

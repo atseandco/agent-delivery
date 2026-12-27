@@ -33,6 +33,10 @@ in a variable, chain two commands, pipe or redirect: the run guards refuse what 
 ${CLAUDE_PLUGIN_ROOT}/skills/design/design.sh dir [<issue number>]
 ```
 
+Its lines `quota: ` say what is left of the second reviewer's quota, for five hours and for the week: repeat them to the
+maintainer as they are, a `WARNING` first. At exit `16` too little is left and nothing was made: say so and end. Only the
+maintainer asks to start all the same, in his own words; `dir` is then run once more with `--low-quota` after the issue's number.
+
 It is under `~/.local/state/agent-delivery/designs/` (`AGENT_DESIGNS_DIR` or `XDG_STATE_HOME` moves it):
 outside the repository, whose work tree a design leaves as it is, and never in the session's scratchpad
 or in `/tmp`, which a cleanup or a restart may empty while a design is on hold. Name it in the

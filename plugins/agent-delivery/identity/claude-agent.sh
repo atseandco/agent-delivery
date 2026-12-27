@@ -8,7 +8,7 @@
 #   claude-agent.sh <name> [options]        a workspace of the table
 #   claude-agent.sh <name> <n> [options]    a numbered workspace of the table
 #   claude-agent.sh [options]               the workspace the current directory is in
-#   claude-agent.sh next <name> [--issue <n>]   the next piece of work, in a free workspace of <name>, after a yes: next.sh
+#   claude-agent.sh next <name> [--issue <n>] [--low-quota]   the next piece of work, in a free workspace of <name>, after a yes: next.sh
 #   claude-agent.sh dispatch [--dry-run] <name>... | --stop | --clear <name> <issue>   the work goes on without anyone watching, in an isolated
 #                                           environment only: dispatch.sh
 #   claude-agent.sh board|daily|after-merge [<name> [<n>]] [arguments]   that script of skills/board, run in the workspace with its
@@ -52,7 +52,7 @@ usage() {
     echo "  claude-agent <name> [options]       a workspace of the table"
     echo "  claude-agent <name> <n> [options]   a numbered workspace of the table"
     echo "  claude-agent [options]              the workspace the current directory is in"
-    echo "  claude-agent next <name> [--issue <n>]   the next piece of work, in a free workspace of <name>"
+    echo "  claude-agent next <name> [--issue <n>] [--low-quota]   the next piece of work, in a free workspace of <name>"
     echo "  claude-agent dispatch [--dry-run] <name>... | --stop | --clear <name> <issue>   without anyone watching"
     echo "  claude-agent board|daily|after-merge [<name> [<n>]] [arguments]   with the identity of the workspace"
     echo "Workspaces in $TABLE:"

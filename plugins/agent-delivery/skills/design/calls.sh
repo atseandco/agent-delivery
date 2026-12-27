@@ -15,7 +15,8 @@
 # function says what comes next.
 #
 # <D>/state.json holds .calls, one entry per call: {n, name, by, attempt, status: started | accepted |
-# refused | failed | unavailable, file, sha256, model, effort, tokens, seconds, exit}; an unavailable one
+# refused | failed | unavailable, file, sha256, model, effort, tokens, seconds, exit, quota}, quota being what was left of the second
+# reviewer's quota before and after a call to Codex (fix-issue's codex-quota.sh), null for a call to Claude; an unavailable one
 # holds ended, reported and reset too: when it ended, what Codex said, and the time it gave for the reset.
 
 STATE="${STATE:-state.json}"; CALLS_MUST_END="${CALLS_MUST_END:-}"; ON_HOLD="${ON_HOLD:-}"
@@ -160,7 +161,7 @@ ask_codex() { # <name> <schema>: sends <D>/<CALL>.in through review.sh ask, then
   local name="$1" rc=0 more='{}'
   if [ -n "$ON_HOLD" ]; then bash "$REVIEW" ask "$D/$CALL.in" "$D/$CALL.json" "$D/$CALL" "$2" | tee "$D/$CALL.asked" || rc=$?
   else bash "$REVIEW" ask "$D/$CALL.in" "$D/$CALL.json" "$D/$CALL" "$2" || rc=$?; fi
-  [ ! -f "$D/$CALL.call.json" ] || more="$(jq '{model, effort, tokens, seconds, exit}' "$D/$CALL.call.json")"
+  [ ! -f "$D/$CALL.call.json" ] || more="$(jq '{model, effort, tokens, seconds, exit, quota}' "$D/$CALL.call.json")"
   case "$rc" in
     0) ;;
     2|3|9) # nothing reached Codex: not a call

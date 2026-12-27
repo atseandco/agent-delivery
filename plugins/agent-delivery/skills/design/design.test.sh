@@ -142,6 +142,11 @@ D post "$W/l"; expect "post without an issue prints the record" 0 $?
 ok "printed, not posted" 'grep -qxF "Design record: partial" "$W/log" && grep -qxF "## Evidence" "$W/log" && [ "$(posts)" = 0 ]'
 # a proposal changed after the signature
 cp -r "$W/l" "$W/l2"; jq '.choices[0].decision = "edited"' "$W/l/proposal-1.json" > "$W/l2/proposal-1.json"
+ok "record: nothing about a quota that the CLI did not give" '! grep -qi "quota" "$R"'
+cp -r "$W/l" "$W/lq"; jq '(.calls[] | select(.by == "codex")) |= (.quota = {before: {five_hours: {left: 56, back: 1}, week: {left: 79, back: 2}}, after: {five_hours: {left: 44, back: 1}, week: null}, beside: false, window_back: false, usable: true})' "$W/lq/state.json" > "$W/x" && mv "$W/x" "$W/lq/state.json"
+D record "$W/lq"; ok "record: what was left of the second reviewer's quota, before its first call and after its last" 'grep -qxF "Left of the second reviewer'"'"'s quota: 56 % of five hours and 79 % of the week before its first call, 44 % and not known after its last." "$W/lq/record.md"'
+jq '.calls[-1].quota.usable = false' "$W/lq/state.json" > "$W/x" && mv "$W/x" "$W/lq/state.json"
+D record "$W/lq"; ok "record: and when it is not the design's alone" 'grep -qF "after its last, other work or a new window included." "$W/lq/record.md"'
 D record "$W/l2"; expect "a proposal changed after signature" 11 $?
 ok "says the signature is void" 'grep -qi "void" "$W/log"'
 D post "$W/l2"; expect "nor is it posted" 11 $?

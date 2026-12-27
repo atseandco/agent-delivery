@@ -1,0 +1,7 @@
+{
+  "$comment": "What must be left of the second reviewer's quota, in percent of each window, for work that calls it to start (issue #72). Read by codex-quota.sh. refuse: below it nothing starts without --low-quota. warn: below it the start is said risky. beside: what is needed when other work that calls the reviewer is under way; below it, a warning that names that work. Provisional: no figure rests on a measure yet. On 2026-12-26, 56 % of five hours carried two runs and most of a design, about two hours. They are set again once ten runs hold their percentages in their records.",
+  "provisional": true,
+  "refuse": { "five_hours": 40, "week": 20 },
+  "warn": { "five_hours": 60, "week": 40 },
+  "beside": { "five_hours": 80, "week": 60 }
+}

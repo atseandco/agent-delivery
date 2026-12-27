@@ -124,6 +124,7 @@ deletes them, then `ls -A ~/.doppler/fallback` prints nothing.
 ```bash
 claude-agent next <name>                 # the first item that the board says can start
 claude-agent next <name> --issue <n>     # that one
+claude-agent next <name> --low-quota     # even when little is left of the second reviewer's quota
 ```
 
 It finds a free workspace of `<name>`, brings it to an up-to-date `main`, takes the item, shows both, and asks. Only `yes` opens the session,

@@ -987,7 +987,8 @@ make_copy() {
 # findings of an output that has any, whether check accepts it or not. input and input_rule say what a second cycle of the diff review
 # was given (second-input.sh); null for any other call.
 log_call() { # prefix rc seconds output
-  local base step="" cycle="null" tokens="null" t line model effort blocking="null"
+  local base step="" cycle="null" tokens="null" t line model effort blocking="null" quota="${QUOTA:-null}"
+  jq -e . <<< "$quota" > /dev/null 2>&1 || quota=null
   base="$(basename "$1")"
   if [[ "$base" =~ ^(.+)-c([0-9]+)-codex$ ]]; then step="${BASH_REMATCH[1]}"; cycle="${BASH_REMATCH[2]}"
   elif [ "$base" = plan-targeted-codex ]; then step="plan-targeted"; fi   # a check of its own, no cycle (issue #25)
@@ -998,10 +999,10 @@ log_call() { # prefix rc seconds output
   line="$(jq -cn --argjson at "$(date +%s)" --arg step "$step" --argjson cycle "$cycle" --argjson exit "$2" --argjson tokens "$tokens" \
        --arg model "$model" --arg effort "$effort" --argjson seconds "$3" --argjson blocking "$blocking" --arg level "$LEVEL" \
        --arg asked "$LEVEL_MODEL" --arg version "$CODEX_VERSION" --arg check "$MODEL_CHECK" \
-       --argjson given "$(given_input "$1")" 'def opt: if . == "" then null else . end;
+       --argjson given "$(given_input "$1")" --argjson quota "$quota" 'def opt: if . == "" then null else . end;
        {at_epoch: $at, step: ($step | opt), cycle: $cycle, exit: $exit, tokens: $tokens,
         model: ($model | opt), effort: ($effort | opt), seconds: $seconds, level: $level, model_asked: $asked,
-        model_check: ($check | opt), codex_version: ($version | opt), blocking: $blocking} + $given')" \
+        model_check: ($check | opt), codex_version: ($version | opt), blocking: $blocking, quota: $quota} + $given')" \
     && printf '%s\n' "$line" > "$1.call.json" && mkdir -p "$(dirname "$RUN_LOG")" 2>/dev/null \
     && printf '%s\n' "$line" >> "$RUN_LOG" 2>/dev/null || echo "codex: call not logged for the run record"
 }
@@ -1010,6 +1011,13 @@ log_call() { # prefix rc seconds output
 # but the check of the output. The arguments after the schema go to codex exec as they are.
 DENY_ALSO=""   # one more directory to deny, set by cmd_ask
 CODEX_VERSION=""; MODEL_CHECK=""   # for the call's record: the CLI's version; same, different or "not printed" after an answer
+# What is left of the reviewer's quota before and after the call, read without a model (codex-quota.sh, atseandco/agent-delivery#72), for the
+# call's record: {before, after, beside, window_back, usable}, a window being {left, back} or null. It is read outside the review lock and the
+# minutes of the call, never changes the review's result, and is null when it could not be read at all.
+QUOTA="null"
+quota_said() { jq -r 'def p($e; $w): $e[$w].left | if . == null then "not known" else "\(.) %" end;
+  if .before == null or ([.before[], .after[]] | all(. == null)) then "quota not known"
+  else "quota left before \(p(.before; "five_hours")) of five hours and \(p(.before; "week")) of the week, after \(p(.after; "five_hours")) and \(p(.after; "week"))\(if .usable then "" else "; not a measure of this call alone" end)" end' <<< "$QUOTA" 2> /dev/null || echo "quota not known"; }
 run_codex() { # <codex|ask> input out prefix schema [codex argument...]
   local how="$1" input="$2" out="$3" prefix="$4" schema="$5" rc=0 wrc=0 p paths more fs="" denied="" dead began seconds model
   shift 5
@@ -1054,6 +1062,7 @@ run_codex() { # <codex|ask> input out prefix schema [codex argument...]
   echo "codex: $([ -n "$CODEX_VERSION" ] && echo "codex-cli $CODEX_VERSION" || echo 'version unknown')"
   auth_record
   echo "permissions: profile $PROFILE extends :read-only, no --sandbox; denied: $denied"
+  bash "$HERE/codex-quota.sh" begin $$ > /dev/null 2>&1 || true
   # The lock, then the guard, come first, so that the run guards refuse an edit during the
   # review and the comparison after the run shows one made while the copy is taken.
   take_lock
@@ -1081,6 +1090,8 @@ run_codex() { # <codex|ask> input out prefix schema [codex argument...]
   cmd_compare "$prefix.before" "$prefix.after" || wrc=$?
   release_lock
   echo "lock: review lock released"
+  QUOTA="$(bash "$HERE/codex-quota.sh" end $$ 2> /dev/null)" || QUOTA="null"
+  echo "codex: $(quota_said)"
 
   echo "codex: $(grep -m1 -E '^workdir:' "$prefix.stderr" || echo 'workdir: not printed')"
   echo "codex: $(grep -m1 -E '^(sandbox|permissions):' "$prefix.stderr" || echo 'sandbox: not printed')"

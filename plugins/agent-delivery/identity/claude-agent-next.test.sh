@@ -6,7 +6,7 @@
 #   bash plugins/agent-delivery/identity/claude-agent-next.test.sh   # from the repository root
 set -u
 # Each section has a world of its own and runs beside the others: this file starts itself once for each
-SECTIONS=10
+SECTIONS=11
 if [ $# -eq 0 ]; then
   all="$(mktemp -d)"; trap 'rm -rf "${all:?}"' EXIT
   for ((k = 1; k <= SECTIONS; k++)); do bash "$0" "$k" > "$all/$k" 2>&1 & done; wait
@@ -138,6 +138,24 @@ fresh; meanwhile "a commit is made while GitHub is read" 'echo "git -C $P/shop-d
 fresh; mkdir -p "$LOCKS"; (exec 8> "$LOCKS/.guard"; flock 8; touch "$W/guarded"; while [ -e "$W/guarded" ]; do sleep 0.1; done) & for _ in $(seq 50); do [ ! -e "$W/guarded" ] || break; sleep 0.1; done
 old="$(git -C "$P/shop-dv1" rev-parse HEAD)"; (nx yes shop --issue 5 > "$W/rc") & A=$!; sleep 3; lock 4 shop-dv1 $SL; rm "$W/guarded"; wait $A
 expect "a workspace that another launch takes meanwhile is not brought up to date beneath it" "$old 0 shop-dv2|/agent-delivery:fix-issue 5" "$(git -C "$P/shop-dv1" rev-parse HEAD) $(cat "$W/rc") $(ran)"
+}
+
+# 11. What is left of the second reviewer's quota (atseandco/agent-delivery#72)
+section_11() {
+T="$PLUG/skills/fix-issue/codex-quota.json"; r5="$(jq .refuse.five_hours "$T")" b5="$(jq .beside.five_hours "$T")" rw="$(jq .refuse.week "$T")"
+fresh; expect "a quota that is not known refuses nothing" "0 shop-dv1|/agent-delivery:fix-issue 4" "$(nx yes shop) $(ran)"; holds "not known: said before the question" "Quota     : Second reviewer (Codex): quota not known"
+fresh; left 90 85; expect "enough left: it starts" "0 shop-dv1|/agent-delivery:fix-issue 4" "$(nx yes shop) $(ran)"
+holds "both limits are shown" "Quota     : Second reviewer (Codex): 90 % left for five hours, back "; holds "the week too" "85 % left for the week, back "
+expect "shown before the question" yes "$(awk '/Quota     :/ { q = NR } /Start it/ { s = NR } END { print (q && s && q < s) ? "yes" : "no" }' "$W/out")"
+expect "an account's identifier is never shown" 0 "$(grep -c SECRET "$W/out")"
+fresh; left $((r5 - 1)) 85; expect "too little of five hours: nothing starts, and nothing is asked" "1  0" "$(nx yes shop) $(ran) $(grep -c 'Start it' "$W/out")"
+holds "refused: the limit is named" "$((r5 - 1)) % left for five hours, below $r5 %"; holds "refused: how to start all the same" "claude-agent next shop --issue 4 --low-quota"; expect "refused: no lock" "" "$(ls "$LOCKS" 2> /dev/null)"
+fresh; left 90 $((rw - 1)); expect "too little of the week: nothing starts" "1 " "$(nx yes shop) $(ran)"; holds "the week is named" "$((rw - 1)) % left for the week, below $rw %"
+fresh; left $((r5 - 1)) 85; expect "the option: it starts all the same" "0 shop-dv1|/agent-delivery:fix-issue 4" "$(nx yes shop --low-quota) $(ran)"; holds "the option: said" "WARNING: "
+fresh; left $((b5 - 1)) 85; expect "enough for one: it starts" 0 "$(nx yes shop)"; expect "and nothing is warned of" 0 "$(grep -c WARNING "$W/out")"
+fresh; left $((b5 - 1)) 85; lock 5 shop-dv2 "$SL"; expect "other work under way, and not enough for two: it still starts" "0 shop-dv1|/agent-delivery:fix-issue 4" "$(nx yes shop --issue 4) $(ran)"
+holds "the work under way is named" "is under way: #5"
+expect "no model of the reviewer was called" no "$([ -e "$W/codex.model" ] && echo yes || echo no)"
 }
 
 # 7. Two launches at the same moment, each answered at once

@@ -12,6 +12,9 @@
 #      a forecast;
 #    - beyond the profile's `launch_limits`: as many issues under way as `in_progress` says, or an issue under way that names a same resource of `exclusive`.
 #      Under way: taken, as above, or closed by an open pull request, by its text or by a link made by hand.
+#    Then what is left of the second reviewer's quota is shown, for five hours and for the week, with when each comes back (codex-quota.sh of
+#    skills/fix-issue, atseandco/agent-delivery#72): every command of the board calls that reviewer. Below a threshold it warns, and names the
+#    work under way; below a lower one nothing starts, unless the person asks for it with --low-quota. A quota that is not known is said, and refuses nothing.
 # 3. The question. Then, under one guard for the product (flock): the workspace, the item and the limits are read again, on GitHub
 #    too, and the issue's lock is written. The workspace is checked and updated under it as well, so that main never moves beneath a session.
 # 4. The session, with the item's command as its first prompt; the lock is removed when it ends.
@@ -30,7 +33,7 @@
 
 . "$ID_DIR/sessions.sh" || die 1 "missing: $ID_DIR/sessions.sh"
 . "$ID_DIR/clone.sh" || die 1 "missing: $ID_DIR/clone.sh"
-ALONE=0 DRY=0 BACK=""
+ALONE=0 DRY=0 BACK="" LOW=0
 BOARD="$ID_DIR/../skills/board/board.sh" FIX="$ID_DIR/../skills/fix-issue"
 
 as() { (cd "$DIR" && "${AS[@]}" "$@"); }
@@ -221,6 +224,20 @@ paths_open() {
 }
 note() { NOTES+=("$1"); }
 
+# quota [<seconds>]: says what is left of the second reviewer's quota; fails, with ERR, when it is too low for the item N to start. With seconds, a
+# reading of this computer that is no older serves
+quota() {
+  local rc=0 beside low=()
+  beside="$(under_way "$N" | sed 's/^/#/' | paste -sd ' ' -)"
+  [ "$LOW" -eq 0 ] || low=(--low-quota)
+  bash "$FIX/codex-quota.sh" check ${low[@]+"${low[@]}"} ${beside:+--beside "$beside"} ${1:+--max-age "$1"} > "$TMP/quota" 2> "$TMP/err" || rc=$?
+  case "$rc" in
+    0) sed 's/^/Quota     : /' "$TMP/quota" ;;
+    16) sed 's/^/Quota     : /' "$TMP/quota"; ERR="$(sed -n 's/^REFUSED: \(.*\) To start all the same.*/\1/p' "$TMP/quota")"; ERR="${ERR%.}"; ERR="${ERR:-the quota of the second reviewer is too low}"; return 1 ;;
+    *) echo "Quota     : the quota of the second reviewer could not be looked at: $(head -n 1 "$TMP/err"). Nothing is refused on it" ;;
+  esac
+}
+
 can_start() { # <row>: fails, with ERR, when the item is not to be started. Sets N, COMMAND_OF and NOTES
   N="$(jq -r .number <<< "$1")" COMMAND_OF="$(jq -r .next <<< "$1")"; NOTES=() ASKS=0; rm -f "$TMP/comments"
   [ -z "${TAKEN[$N]:-}" ] || { ERR="#$N is taken: ${TAKEN[$N]}"; return 1; }
@@ -314,6 +331,7 @@ next() {
   local name="" chosen="" rc answer
   while [ $# -gt 0 ]; do case "$1" in
     --issue) [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || usage; chosen="$2"; shift 2 ;;
+    --low-quota) LOW=1; shift ;;
     -*) usage ;;
     *) [ -z "$name" ] || usage; name="$1"; shift ;;
   esac; done
@@ -322,6 +340,7 @@ next() {
   product "$name"; choose "$name" "$chosen"; show
   [ -z "${DEAD[$N]:-}" ] || echo "Note      : its lock was left by a session that died, ${DEAD[$N]}: look there for work that was not pushed. A yes takes its place"
   dispatched "$REPO" "$N"; [ -z "$DISPATCHED" ] || echo "Note      : $DISPATCHED"
+  quota || die 1 "nothing started: $ERR. To start all the same: claude-agent next $name --issue $N --low-quota"
   read -r -p "Start it? (yes/no) " answer || answer=""
   case "$answer" in y|yes|Y|Yes|YES) ;; *) die 1 "nothing started" ;; esac
 
