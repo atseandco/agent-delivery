@@ -296,6 +296,7 @@ if git -C "$REPO" worktree add -q --detach "$wt" HEAD >/dev/null 2>&1; then
   cp "$R" "$HERE"/codex-level*.{sh,json} "$HERE/second-input.sh" "$HERE/review-output.schema.json" "$wr/"; rm -f "$W/args"
   # without AGENT_PROFILE, the bounds are read at the work tree's root
   wtcodex() { (cd "$wt" && env -u AGENT_PROFILE -u CLAUDE_PROJECT_DIR PATH="$W/bin:$PATH" bash "$wr/review.sh" codex "$W/clean.in" "$W/wt-out.json" "$W/wtp"); }
+  rm -f -- "$wt/.claude/agent-profile.json"   # this repository has one of its own (issue #64)
   wtcodex >"$W/24a.log" 2>&1; expect "codex without a profile in the work tree" 2 $?
   ok "no profile in the work tree: says where" 'grep -qF "$wt/.claude/agent-profile.json" "$W/24a.log"'
   mkdir -p "$wt/.claude"; cp "$AGENT_PROFILE" "$wt/.claude/agent-profile.json"

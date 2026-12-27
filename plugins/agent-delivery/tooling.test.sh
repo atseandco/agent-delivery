@@ -264,7 +264,7 @@ ok "foundations: reuse first, and an absent rule is a question" 'fo | grep -E "R
 ok "foundations: any later step comes back to it, and the next run goes on from there" 'flat < "$BK" | grep -F "whatever the step, go to" | grep -qF "foundations: to look at again" && fo | grep -F "Found missing later" | grep -qF "takes up the same mode"'
 ok "design-bp: a recorded split taken up in a new directory gets its foundations before the brief" 'part "### The issues" "### Brief" | flat | grep -F "Whether it is this issue or another" | grep -qF "The foundations"'
 ok "README: 1.28.0, the step, its record and the board" 'grep -qF "| 1.28.0 |" "$ROOT/README.md" && grep -qF "### The foundations" "$ROOT/README.md" && grep -qF "BP foundations" "$ROOT/README.md" && grep -qF "waits for a foundation" "$ROOT/README.md"'
-ok "plugin.json: 1.28.1" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.28.1 ]'
+ok "plugin.json: 1.28.2" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.28.2 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

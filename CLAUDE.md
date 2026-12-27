@@ -1,8 +1,15 @@
 # Working in agent-delivery
 
 This repository holds the `agent-delivery` Claude Code plugin and its marketplace; `README.md` says
-what they contain and how a product enables them. It is tooling, not a product: it has no
-`.claude/agent-profile.json`.
+what they contain and how a product enables them. It is a product of its own tooling too: its sessions run
+the version that `.claude/settings.json` pins, a merged release, never the one under change.
+
+| Need | Read |
+| --- | --- |
+| Any decision, and why | `docs/decisions/decisions-index.md` |
+| Titles, types, priority, body, Definition of Ready and Done | `docs/issues-convention.md` |
+| Protected paths, sensitive and critical areas, bounds of a run | `.claude/agent-profile.json` |
+| What a reviewer reads, and what blocks | `AGENTS.md` |
 
 ## Rules
 
@@ -33,8 +40,11 @@ here reaches a product only through that product's own pull request. Two consequ
   product's profile. `tooling.test.sh` enforces it. A change to the profile's format breaks every
   product until its profile follows: say so in the pull request.
 
-`ADR-…` and issue numbers cited in the scripts are those of michaelatsey/saas-btp, where the tooling
-was written, not of this repository.
+The decisions cited as `ADR-ORG-…` are in `docs/decisions/`. The older issue numbers cited in
+the scripts are those of michaelatsey/saas-btp, where the tooling was written.
+
+To move this repository's own pin, change `ref` and the version of `statusLine` in `.claude/settings.json` to a
+merged release, the same one as the products: Claude Code keeps one marketplace record for a computer.
 
 ## Tests
 
@@ -81,6 +91,8 @@ bash plugins/agent-delivery/skills/fix-issue/verified-diff.test.sh
 bash plugins/agent-delivery/skills/fix-issue/withheld.test.sh
 bash ci/check-review-schema.test.sh
 bash ci/check-review-schema.sh
+bash ci/check-self.test.sh
+bash ci/check-self.sh                                            # fetches the pinned commit when the clone lacks it
 ```
 
 `review.test.sh` creates, then removes, a few files in the work tree: do not edit the repository while

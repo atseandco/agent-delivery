@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "Read(.env)",
+      "Read(.env.*)",
+      "Read(!.env.example)",
+      "Read(*.key)",
+      "Read(*.pem)",
+      "Read(*.pfx)",
+      "Read(*.p12)",
+      "Read(~/.config/gh/**)",
+      "Bash(gh pr merge *)",
+      "Bash(gh api */pulls/*/merge*)",
+      "Bash(gh api *mergePullRequest*)",
+      "Bash(gh api *enablePullRequestAutoMerge*)"
+    ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "\"${CLAUDE_CODE_PLUGIN_CACHE_DIR:-$HOME/.claude/plugins}\"/cache/atseandco-agents/agent-delivery/1.28.0/hooks/run-record.sh statusline",
+    "refreshInterval": 30
+  },
+  "extraKnownMarketplaces": {
+    "atseandco-agents": {
+      "source": {
+        "source": "github",
+        "repo": "atseandco/agent-delivery",
+        "ref": "3b0b856ba76a0c0bdeddab31c0e7a2f7d416e8d8"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "agent-delivery@atseandco-agents": true
+  }
+}
