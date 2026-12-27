@@ -52,7 +52,8 @@ ok "the input keeps AGENTS.md's rules on writing and secrets" 'grep -qF "never w
 brief_rule='a decision (a solution or a replacement included) in at most 150 words'
 ok "both inputs ask for brevity" 'grep -qF "$brief_rule" "$W/stdin" && grep -qF "$brief_rule" "$W/claude-stdin" && grep -qF "any other field in at most 60" "$W/stdin"'
 ok "codex at the critical level, found by review.sh" '[ "$(grep -A1 -xF -e -m "$W/args" | tail -1) $(grep -A1 -xF -e --effort "$W/args" | tail -1)" = "$(jq -r ".levels.critical | .model + \" \" + .effort" "$HERE/../fix-issue/codex-levels.json")" ] && ! grep -q "^model_reasoning_effort" "$W/args"'
-ok "codex without web search" 'grep -qxF "web_search=\"disabled\"" "$W/args"'
+ok "codex without web search, by the option that the CLI names, once" '[ "$(grep -A1 -xF -e "--web-search" "$W/args" | tail -n 1)" = disabled ] && [ "$(grep -cxF -e "--web-search" "$W/args")" = 1 ] && ! grep -q "web_search" "$W/args"'
+ok "codex without subagent or memory" 'grep -qxF -e "--no-subagents" "$W/args" && grep -qxF -e "--no-read-memories" "$W/args"'
 ok "codex denied the repository" 'grep -qF "\"$P\"=\"deny\"" "$W/args"'
 ok "codex denied the design directory" 'grep -qF "\"$W/d1\"=\"deny\"" "$W/args"'
 ok "each call recorded: model, effort, tokens, seconds" \
