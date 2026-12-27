@@ -78,6 +78,7 @@ ok "the thresholds are in one file, said provisional, the refusal below the warn
 r5="$(jq .refuse.five_hours "$T")" w5="$(jq .warn.five_hours "$T")" b5="$(jq .beside.five_hours "$T")" rw="$(jq .refuse.week "$T")"
 answer 10 10; check; expect "enough left" 0 $?
 ok "both are shown, with when each comes back" 'grep -q "90 % left for five hours, back " "$W/out" && grep -q "90 % left for the week, back " "$W/out" && ! grep -qE "WARNING|REFUSED" "$W/out"'
+ok "a return is shown with its date: a week is not told by a weekday" 'grep -qF "left for five hours, back $(date -d "@$IN2H" "+%a %-d %b %H:%M %Z");" "$W/out" && grep -qF "left for the week, back $(date -d "@$IN3D" "+%a %-d %b %H:%M %Z")" "$W/out"'
 answer $((100 - w5 + 1)) 10; check; expect "below the warning" 0 $?
 ok "it warns, and names the limit" 'grep -q "^WARNING: .*five hours" "$W/out" && ! grep -q REFUSED "$W/out"'
 answer $((100 - r5 + 1)) 10; check; expect "below the refusal" 16 $?

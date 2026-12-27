@@ -143,7 +143,7 @@ cmd_check() {
   [ -z "$age" ] || q="$(jq -c --argjson now "$(date +%s)" --argjson a "$age" 'select((.at | type) == "number" and $now - .at <= $a and $now >= .at)' "$STATE/codex-quota.last.json" 2> /dev/null)" || q=""
   [ -n "$q" ] || q="$(cmd_read)"
 
-  back() { date -d "@$1" '+%a %H:%M %Z' 2> /dev/null || echo "at a time that cannot be shown"; }
+  back() { date -d "@$1" '+%a %-d %b %H:%M %Z' 2> /dev/null || echo "at a time that cannot be shown"; }
   shown() { # <window> <its name>
     local left at; left="$(jq -r ".$1.left // empty" <<< "$q")"; at="$(jq -r ".$1.back // empty" <<< "$q")"
     if [ -z "$left" ]; then echo "$2: not known"; else echo "$left % left for $2${at:+, back $(back "$at")}"; fi

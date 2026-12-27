@@ -265,7 +265,7 @@ ok "foundations: any later step comes back to it, and the next run goes on from 
 ok "design-bp: a recorded split taken up in a new directory gets its foundations before the brief" 'part "### The issues" "### Brief" | flat | grep -F "Whether it is this issue or another" | grep -qF "The foundations"'
 ok "README: 1.28.0, the step, its record and the board" 'grep -qF "| 1.28.0 |" "$ROOT/README.md" && grep -qF "### The foundations" "$ROOT/README.md" && grep -qF "BP foundations" "$ROOT/README.md" && grep -qF "waits for a foundation" "$ROOT/README.md"'
 ok "README: 1.29.0, the quota of the second reviewer, its thresholds as the file holds them" 'grep -qF "| 1.29.0 |" "$ROOT/README.md" && grep -qF "## What is left of the second reviewer" "$ROOT/README.md" && [ "$(jq -r "[.refuse, .warn, .beside] | map(\"\(.five_hours) | \(.week)\") | join(\";\")" "$PLUG/skills/fix-issue/codex-quota.json")" = "$(sed -n "s/^| \`\(refuse\|warn\|beside\)\`[^|]*| \([0-9]*\) | \([0-9]*\) |$/\2 | \3/p" "$ROOT/README.md" | paste -sd ";" -)" ]'
-ok "plugin.json: 1.29.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.29.0 ]'
+ok "plugin.json: 1.29.1" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.29.1 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
