@@ -41,6 +41,16 @@ cat > "$W/bin/doppler" <<'D'
 case "$PWD/" in "$HOME/products/till-dv1/"*) ;; *) echo "Doppler Error: you must provide a token" >&2; exit 1 ;; esac
 echo "${*//$'\n'/ }" >> "$W/doppler.calls"; while [ "$1" != -- ]; do shift; done; shift; exec "$@"
 D
+# codex: an old one, which is not asked its quota, until a test writes $W/quota.json: the answer of `account/rateLimits/read`, as 0.180.0 gives it
+cat > "$W/bin/codex" <<'X'
+#!/usr/bin/env bash
+case "${1:-}" in --version) if [ -e "$W/quota.json" ]; then echo "codex-cli 0.180.0"; else echo "codex-cli 0.0.0-stub"; fi; exit ;; app-server) ;; *) echo "$*" >> "$W/codex.model"; exit 1 ;; esac
+echo x >> "$W/quota.reads"
+while IFS= read -r line; do
+  id="$(jq -r '.id // empty' <<< "$line")"
+  case "$(jq -r .method <<< "$line")" in initialize) echo "{\"id\":$id,\"result\":{}}" ;; account/rateLimits/read) jq -c --argjson id "$id" '. + {id: $id}' "$W/quota.json" ;; esac
+done
+X
 chmod +x "$W/bin"/* "$SID"/*.sh "$SID/bin/gh"; export PATH="$W/bin:$PATH"
 git init -q -b main "$ST"; git -C "$ST" add -A; git -C "$ST" commit -qm stable
 LAUNCHER="$SID/claude-agent.sh"
@@ -65,7 +75,7 @@ profile() { # <jq edit>: the profile that main holds; the clones are behind
     shared_resources: [{name: "staging", what: "the one staging"}, {name: "port", what: "a port"}], board: {headings: ["Goal"]}}' | jq "$1" > "$W/src/.claude/agent-profile.json"
   git -C "$W/src" add -A; git -C "$W/src" commit -q --allow-empty -m profile; git -C "$W/src" push -q "$W/origin.git" main; }
 fresh() { # two workspaces, two issues that can start: 4, then 5
-  rm -rf "${W:?}/api" "$W/src" "$W/origin.git" "${P:?}" "$HOME/.local" "$W/hold" "$W/then" "$W/claude.exit" "$W/token-fails" "$W/doppler.calls" "$W/claude.runs"; mkdir -p "$W/api" "$P"; : > "$W/claude.runs"; echo '[]' > "$W/agents.json"
+  rm -rf "${W:?}/api" "$W/src" "$W/origin.git" "${P:?}" "$HOME/.local" "$W/quota.json" "$W/quota.reads" "$W/hold" "$W/then" "$W/claude.exit" "$W/token-fails" "$W/doppler.calls" "$W/claude.runs"; mkdir -p "$W/api" "$P"; : > "$W/claude.runs"; echo '[]' > "$W/agents.json"
   git init -q -b main "$W/src"; mkdir -p "$W/src/.claude" "$W/src/src/db" "$W/src/infra"; echo .claude/logs/ > "$W/src/.gitignore"; touch "$W/src/src/a.ts" "$W/src/src/db/1.sql" "$W/src/infra/m.tf"
   git -C "$W/src" add -A; git -C "$W/src" commit -qm one; git clone -q --bare "$W/src" "$W/origin.git"; profile .; clone shop-dv1; clone shop-dv2; mkdir "$P/shop-dvx"
   profile "${1:-.}"
@@ -78,6 +88,8 @@ nx() { # <answer> <arguments>...: the exit code; what is said is in $W/out
   { if [ -n "${MEANWHILE:-}" ]; then for _ in $(seq 300); do ! grep -q "Start it" "$o.raw" || break; sleep 0.1; done; eval "$MEANWHILE" > /dev/null 2>&1; fi; printf '%s\n' "$a"; } | (cd "$W" && script -qec "bash '$LAUNCHER' next $*" /dev/null) > "$o.raw" 2>&1 || rc=$?
   tr -d '\r' < "$o.raw" > "$o"; echo "$rc"; }
 ran() { sed "s#^$P/##" "$W/claude.runs" | paste -sd ' ' -; }
+left() { # <percent left of five hours> <of the week>: what the second reviewer's quota answers from now on
+  jq -n --argjson a "$1" --argjson b "$2" --argjson t "$(($(date +%s) + 3600))" '{result: {accountId: "acct-SECRET-1", rateLimits: {primary: {usedPercent: (100 - $a), windowDurationMins: 300, resetsAt: $t}, secondary: {usedPercent: (100 - $b), windowDurationMins: 10080, resetsAt: ($t + 86400)}}}}' > "$W/quota.json"; }
 lock() { # <issue> <workspace> <pid>: a lock as the command writes it, of that process
   mkdir -p "$LOCKS"; jq -n --argjson i "$1" --arg w "$P/$2" --argjson p "$3" --arg s "$(sed 's/.*) //' "/proc/$3/stat" 2> /dev/null | cut -d ' ' -f 20)" --arg b "$(cat /proc/sys/kernel/random/boot_id)" \
     '{repository: "o/r", issue: $i, workspace: $w, pid: $p, started: $s, boot: $b, at: "2026-01-01T10:00:00Z"}' > "$LOCKS/$1.json"; }

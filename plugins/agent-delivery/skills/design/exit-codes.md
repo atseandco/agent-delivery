@@ -18,6 +18,8 @@ and for `${CLAUDE_PLUGIN_ROOT}` the plugin's full path, as SKILL.md shows it: a 
 - `15`, from `post`: the record holds a weakness that is withheld, and nothing was posted. What
   `${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/withheld.md` says (What is never published) applies to every text of this skill. Never edit the record: give it to the maintainer
   in the conversation.
+- `16`, from `dir`: too little is left of the second reviewer's quota, and nothing was made. Show the lines `quota: ` to the
+  maintainer and end. Never add `--low-quota` yourself: only the maintainer asks for it, in his own words, and you then run `dir` once more with it.
 - `6`, Codex is unavailable: "On hold" of SKILL.md when the script says so. Otherwise Codex answered before its
   error, the call failed and it is not made again: stop and say so.
 - `4` (the work tree changed), `7` (the validator could not run), `8` (the call

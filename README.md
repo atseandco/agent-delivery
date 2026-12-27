@@ -89,7 +89,7 @@ Both reviewers of a cycle work at the same time, and the cycle waits for the las
 other is kept, and only the call that failed is made again.
 
 The run record gives, for each call to Codex, its step, cycle, exit code, tokens, seconds, level, the model asked (`model_asked`), the model
-and the reasoning effort that Codex printed (`model`, `effort`), the version of its CLI, the number of blocking findings, and what a second cycle of the diff review was given (`input`, `input_rule`) (`codex.calls`), and for each review of the subagent its step, cycle and seconds (`claude_reviews`), a repeat being an entry
+and the reasoning effort that Codex printed (`model`, `effort`), the version of its CLI, the number of blocking findings, what was left of its quota before and after (`quota`, see [What is left of the second reviewer's quota](#what-is-left-of-the-second-reviewers-quota)), and what a second cycle of the diff review was given (`input`, `input_rule`) (`codex.calls`), and for each review of the subagent its step, cycle and seconds (`claude_reviews`), a repeat being an entry
 of its own. What could not be read is `null`. The format stays `run-record/1`: a version only adds keys, so
 that a reader of the earlier records reads these too, and the reverse.
 
@@ -100,6 +100,45 @@ looks for them where the finding says, white space apart, and prints `evidence:`
 nothing (under 15 characters, under 10 letters or digits, over 600 characters), is named in the ledger and in the pull
 request. It changes no decision: the finding blocks all the same. An output that an earlier version saved is still read,
 and `check` accepts it when it is given no read markers; one that a call gives must have the new form.
+
+## What is left of the second reviewer's quota
+
+A subscription gives the second reviewer two limits, one for five hours and one for the week, and a call that meets either stops its
+work halfway. `skills/fix-issue/codex-quota.sh` reads both without a model: it asks `codex app-server` for `account/rateLimits/read`,
+which Codex CLI 0.180.0 answers. An older CLI is not asked.
+
+```bash
+bash plugins/agent-delivery/skills/fix-issue/codex-quota.sh check    # both limits, and when each comes back
+```
+
+It is read before work starts, and what it says is shown as it is:
+
+- `claude-agent next`, before its question. Below the threshold of refusal nothing starts, unless the person adds `--low-quota`.
+- `claude-agent dispatch`, before each start: below that threshold nothing starts, and it is looked at again a few minutes later.
+- `/agent-delivery:design`, before the design is given its place: `design.sh dir` ends with `16`, unless the maintainer asks for `--low-quota`.
+
+Below the threshold of warning it warns. When other work that calls the reviewer is under way, a launch that `claude-agent` holds for
+the product or a call on this computer, more is needed, and the warning names that work. A quota that is not known (an old CLI, no
+login, no answer in 12 seconds, a missing window) is said, and refuses nothing.
+
+The thresholds are in [`codex-quota.json`](plugins/agent-delivery/skills/fix-issue/codex-quota.json), in percent left of each window:
+
+| | Five hours | The week |
+|---|---|---|
+| `refuse`: below it, nothing starts | 40 | 20 |
+| `warn`: below it, a warning | 60 | 40 |
+| `beside`: below it, a warning when other work is under way | 80 | 60 |
+
+They are provisional: a percentage does not say how many tokens it is, and no record held one before 1.29.0. So each call to Codex is
+now measured: `review.sh` reads the quota before and after it, outside the minutes of the call, and the call's record keeps
+`quota`: `{before, after, beside, window_back, usable}`, each window being `{left, back}`, the percentage left and the time at which
+it comes back, or `null`. `usable` is `false` when another call ran on this computer meanwhile, when a window came back during the
+call, or when an end is not known: such a measure says what the account can still carry, never what one call costs. A run record
+has it for each of its calls, and a design's record says what was left before its first call to Codex and after its last. The
+thresholds are set again once ten runs hold their percentages.
+
+What it does not see: work on another computer with the same account. The account's identifier, which the CLI gives with the
+limits, is never written.
 
 ## The levels of the calls to Codex
 
@@ -311,7 +350,7 @@ clone: with an App's token, the runs of a private repository cannot be read, so 
 claude-agent next <name>
 ```
 
-It opens, after a yes, a session in a free workspace with the command of the first item that the board says can start: see
+It opens, after a yes, a session in a free workspace with the command of the first item that the board says can start, and shows before its question [what is left of the second reviewer's quota](#what-is-left-of-the-second-reviewers-quota): see
 [the launcher's README](plugins/agent-delivery/identity/README.md#start-the-next-piece-of-work). A product may bound what is under way, in the optional key `launch_limits` of its profile, with one of these or both:
 
 ```json
@@ -834,6 +873,7 @@ fixes the repository.
 | Nothing: `launch_limits` is optional, and without it nothing limits `claude-agent next`. **An earlier version refuses a profile that has it**: add it in the pull request that moves the pin to 1.25.0 or later, never before, and take it out in one that moves the pin back. In the workspaces table of a computer, `next`, `board`, `daily` and `after-merge` can no longer name a workspace. A run record tells a stop only when a login of the profile declared it | 1.25.0 |
 | Nothing. In the workspaces table of a computer, `dispatch` can no longer name a workspace. `claude-agent dispatch` needs a machine of its own: see [Go on without anyone watching](#go-on-without-anyone-watching) | 1.26.0 |
 | Nothing. On the machine of the dispatcher, the stable copy and the product's pin move together: an item [comes back by itself](plugins/agent-delivery/identity/README.md#go-on-without-anyone-watching) only with both at 1.27.0 or later. Its user leaves the groups that `machine.md` lists | 1.27.0 |
+| Nothing: the profile does not change. `claude-agent next`, `dispatch` and `/agent-delivery:design` read [what is left of the second reviewer's quota](#what-is-left-of-the-second-reviewers-quota) before they start, with Codex CLI 0.180.0 or later, and each entry of `codex.calls` in a run record has one more key, `quota`. The stable copy of the launcher has to be at 1.29.0 too | 1.29.0 |
 | Nothing: the profile does not change. For `design-bp`, each issue is asked for its [foundations](#the-foundations) before its split or its exploration; one whose decision file is posted goes on as before. The agent's token sets a blocked-by link, with the permission that a split already uses; without it, the link is named as refused, and the record still makes the design wait | 1.28.0 |
 
 "First required" is the first version in which a run stops without it. Versions before 1.3.0 already used

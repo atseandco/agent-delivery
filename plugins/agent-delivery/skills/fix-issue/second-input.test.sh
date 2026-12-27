@@ -40,7 +40,7 @@ g() { git -C "$P" "$@"; }
 # Codex: keeps its input, and answers $W/answer.json with the read markers of that input, unless $W/unread exists
 cat > "$W/bin/codex" <<STUB
 #!/usr/bin/env bash
-case "\$1" in --version) echo "codex-cli 9.8.7"; exit;; login) echo "Logged in using ChatGPT"; exit;; esac
+case "\$1" in --version) echo "codex-cli 9.8.7"; exit;; login) echo "Logged in using ChatGPT"; exit;; app-server) exit 1;; esac   # it serves no quota: codex-quota.sh then says "not known"
 echo call >> "$W/calls"; cat > "$W/stdin"; out=""; model=""
 while [ \$# -gt 0 ]; do case "\$1" in -o) out="\$2";; -m) model="\$2";; esac; shift; done
 printf 'model: %s\nuser\n' "\$model" >&2; marks='[]'

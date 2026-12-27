@@ -6,7 +6,7 @@
 #   bash plugins/agent-delivery/identity/claude-agent-dispatch.test.sh   # from the repository root
 set -u
 # Each section has a world of its own and runs beside the others: this file starts itself once for each
-SECTIONS=24
+SECTIONS=25
 if [ $# -eq 0 ]; then
   all="$(mktemp -d)"; trap 'rm -rf "${all:?}"' EXIT
   # As many at once as there are processors: beyond that they only wait for each other
@@ -395,6 +395,15 @@ at=$(date +%s); stop > /dev/null; expect "stop: a dispatcher that lost the first
 # The CI met it: a session that ends between two readings counted for all that it may spend, and no more as one under way, which ended the day
 jq -n --arg at "$(date -u +%FT%TZ)" '{at: $at, state: "started", budget: 5, cost: null}' > "$W/rec"; jq '.state = "ended" | .cost = 1' "$W/rec" > "$W/rec.ended"
 expect "the spending and the sessions under way are those of one moment" "5 1" "$(eval "$(sed -n '/^totals() {/,/^}/p' "$SID/dispatch.sh")"; every_record() { cat "$W/rec"; cp "$W/rec.ended" "$W/rec"; }; DAY="" FLOOR=0; totals; echo "$SPENT $LIVE")"
+}
+
+# 25. What is left of the second reviewer's quota, read before a start (atseandco/agent-delivery#72)
+section_25() {
+T="$PLUG/skills/fix-issue/codex-quota.json"; r5="$(jq .refuse.five_hours "$T")"
+world; left $((r5 - 1)) 90; echo 'start; init; turn; tool; pr; result 2' > "$W/play"; go shop; sleep 8
+expect "too little left of the second reviewer's quota: nothing starts" 0 "$(sessions)"; holds "too little left: said, with the limit" "the quota of the second reviewer is too low for a start: $((r5 - 1)) % left for five hours"
+expect "and said once" 1 "$(grep -c "too low for a start" "$W/out")"
+rm -f "$HOME/.local/state/agent-delivery/codex-quota.last.json"; left 90 90; upto '[ "$(sessions)" -ge 1 ]'; expect "once enough is left, the work starts by itself" yes "$([ "$(sessions)" -ge 1 ] && echo yes)"
 }
 
 "section_$1"

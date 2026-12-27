@@ -23,7 +23,8 @@
 #   holds (--max-budget-usd). Estimates, at list price.
 # - A quota that is exhausted: the session under way waits in its own process until the time given (CLAUDE_CODE_RETRY_WATCHDOG), and nothing else starts
 #   before. The second reviewer's quota ends its run, which declares it: nothing starts before the time that
-#   the reviewer gave, since every command needs it, and the item then comes back first. A quota without a time ends the dispatcher. No reviewer or model takes the place of another.
+#   the reviewer gave, since every command needs it, and the item then comes back first. What is left of that quota is also read before a start
+#   (codex-quota.sh of skills/fix-issue, atseandco/agent-delivery#72): below its threshold of refusal nothing starts, and it is looked at again at the next tick. A quota without a time ends the dispatcher. No reviewer or model takes the place of another.
 # - The time of those waits is not work: the worker measures it, and hooks/run-bounds.sh leaves it out of minutes_per_run. It is the time that the
 #   stream gives, never a word of the session: see WAITED. When a record says another time than its worker measured, everything stops.
 #
@@ -394,6 +395,9 @@ fits() { # whether the bounds that were read leave room for one more session; fa
   BLOCKED=halted; ERR="$(every_record -exec cat {} + | jq -rs --arg t "$since" 'map(select((.halt // "") != "" and (.state == "started" or .ended_at > $t))) | last // empty | "nothing more is to start after #\(.issue): \(if .state == "started" then "a quota is exhausted, and gave no time" else .why end)"')"
   [ -z "$ERR" ] || return 1
   BLOCKED=quota; [ "$UNTIL" -le "$(now)" ] || { ERR="a quota is exhausted: nothing starts before $(date -u -d "@$UNTIL" +%FT%TZ)"; return 1; }
+  # What is left of the second reviewer's, before a start and not only once a call has failed (codex-quota.sh; a reading of the last five minutes serves)
+  local low rc=0; low="$(bash "$FIX/codex-quota.sh" check --max-age 300 2> /dev/null)" || rc=$?
+  [ "$rc" -ne 16 ] || { ERR="the quota of the second reviewer is too low for a start: $(sed -n 's/^REFUSED: \(.*\): work that calls.*/\1/p' <<< "$low")"; return 1; }
   BLOCKED=day; [ "$COUNT" -lt "$PER_DAY" ] || { ERR="the bound sessions_per_day is reached: $COUNT of $PER_DAY on $DAY (UTC)"; return 1; }
   BLOCKED=busy; [ "$LIVE" -lt "$AT_ONCE" ] || { ERR="the bound sessions_at_once is reached: $LIVE of $AT_ONCE"; return 1; }
   BLOCKED=spent; [ "$(jq -n --argjson s "$SPENT" --argjson u "$USD_SESSION" --argjson d "$USD_DAY" '$s + $u <= $d')" = true ] \

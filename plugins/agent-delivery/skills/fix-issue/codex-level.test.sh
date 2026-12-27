@@ -39,7 +39,7 @@ back() { git -C "$P" switch -q work; git -C "$P" reset -q --hard main; git -C "$
 # Codex prints what it was asked, as the real one does, unless the test says otherwise in $W/prints (a header) or $W/rerouted
 cat > "$W/bin/codex" <<STUB
 #!/usr/bin/env bash
-case "\$1" in --version) echo "codex-cli 9.8.7"; exit;; login) echo "Logged in using ChatGPT"; exit;; esac
+case "\$1" in --version) echo "codex-cli 9.8.7"; exit;; login) echo "Logged in using ChatGPT"; exit;; app-server) exit 1;; esac   # it serves no quota: codex-quota.sh then says "not known"
 echo call >> "$W/calls"; printf '%s\n' "\$@" > "$W/args"; cat > "$W/stdin"; out=""; model=""; effort=""
 while [ \$# -gt 0 ]; do case "\$1" in -o) out="\$2";; -m|--model) model="\$2";; --effort) effort="\$2";; esac; shift; done
 if [ -e "$W/prints" ]; then cat "$W/prints" >&2; else printf 'OpenAI Codex v9.8.7\n--------\nmodel: %s\nreasoning effort: %s\n--------\nuser\n' "\$model" "\$effort" >&2; fi

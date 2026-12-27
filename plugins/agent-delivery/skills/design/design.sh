@@ -3,8 +3,11 @@
 # may answer, the version both sign, the outcome of each choice and the record. SKILL.md says when
 # each command runs; this file only says what each one does. No model takes part in any of it.
 #
-#   design.sh dir     [<issue>]
+#   design.sh dir     [<issue>] [--low-quota]
 #       makes a new place for one design and prints "directory: <dir>", the <dir> of the other commands.
+#       Before it, what is left of the second reviewer's quota is said, on lines "quota: ", with the work that
+#       claude-agent holds for the product on this computer (fix-issue's codex-quota.sh, atseandco/agent-delivery#72).
+#       Too little left: nothing is made, exit 16, unless --low-quota asks for it. Not known: said, and refuses nothing.
 #       It outlives the session and a restart of the computer, which a scratchpad and /tmp may not: a
 #       design on hold is all in it. It is <place>/design, where <place> is a new directory, readable by
 #       its owner only, in ${AGENT_DESIGNS_DIR:-${XDG_STATE_HOME:-~/.local/state}/agent-delivery/designs}/
@@ -143,14 +146,19 @@ allow() { # <name>
 }
 
 # ---- a place for a design, and a design on hold ---------------------------------------------------
-cmd_dir() { # [<issue>]
-  local issue="${1:-}" base key place
+cmd_dir() { # [<issue>] [--low-quota]
+  local issue="" base key place a low=() said rc=0
+  for a in "$@"; do case "$a" in --low-quota) low=(--low-quota) ;; *) [ -z "$issue" ] || die 2 "usage: design.sh dir [<issue>] [--low-quota]"; issue="$a" ;; esac; done
   case "$issue" in *[!0-9]*) die 2 "issue must be a number: $issue" ;; esac
   base="$(realpath -m -- "${AGENT_DESIGNS_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-delivery/designs}")"
   case "$base/" in "$REPO"/*) die 2 "refused, inside the repository: $base" ;; esac
   key="$(jq -r '.repository | select(type == "string" and test("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")) | sub("/"; "__")' \
     "${AGENT_PROFILE:-$REPO/.claude/agent-profile.json}" 2> /dev/null)" || key=""
   base="$base/${key:-$(basename "$REPO")}"
+  # A design takes several calls to the second reviewer: what is left of its quota is said before anything is made
+  said="$(bash "$HERE/../fix-issue/codex-quota.sh" check ${low[@]+"${low[@]}"} ${key:+--repository "${key/__//}"} 2>&1)" || rc=$?
+  [ -z "$said" ] || sed 's/^/quota: /' <<< "$said"
+  [ "$rc" -ne 16 ] || die 16 "nothing made: too little is left of the second reviewer's quota for a design. Only the maintainer starts it all the same, in his own words: design.sh dir${issue:+ $issue} --low-quota"
   mkdir -p "$base" && place="$(mktemp -d "$base/${issue:-brief}-$(date +%Y%m%d)-XXXXXX")" || die 2 "cannot make a directory in $base"
   echo "directory: $place/design"
 }
@@ -645,6 +653,11 @@ render() { # <version> <all|record|details>
       ($o[] | "| \(.id) | \(if .outcome == "signed" then "signed, as author of this version" else "not signed" end) | \(.verdict.verdict)\(if .verdict.on != $version then ", in the first verdict; the choice is unchanged since" else "" end) |"),
       "", "Calls:", "", "| Call | Model | Effort | Tokens | Seconds | Status |", "| --- | --- | --- | --- | --- | --- |",
       ($s.calls[] | "| \(.n). \(.name | sub("-(claude|codex)$"; "")), \(if .by == "codex" then "Codex" else "Claude" end) | \(.model | n) | \(.effort | n) | \(.tokens | n) | \(.seconds | n) | \(.status) |"),
+      # What the design took of the quota of the second reviewer, when the CLI gave it at both ends
+      ([$s.calls[] | select(.by == "codex") | .quota | objects] | (map(.before | objects) | first) as $b | (map(.after | objects) | last) as $a
+        | def p($w): .[$w].left | if . == null then "not known" else "\(.) %" end;
+        if $b == null or $a == null or ([$b[], $a[]] | all(. == null)) then empty
+        else "", "Left of the second reviewer\u0027s quota: \($b | p("five_hours")) of five hours and \($b | p("week")) of the week before its first call, \($a | p("five_hours")) and \($a | p("week")) after its last\(if (map(.usable) | all) then "" else ", other work or a new window included" end)." end),
       (if $part == "record" then "", "Rejected options, evidence, remaining assumptions and what would reopen it are in the comment \"Design record details\" that follows." else empty end)
       end),
       (if $part == "record" then empty else
@@ -688,10 +701,10 @@ cmd_post() { # <dir>
     || die 14 "the record is posted, $(posted record), but its details are not. Look at the issue, then run post again: it posts the details only"
 }
 
-usage="usage: design.sh dir [<issue>] | brief <dir> <local|structural> <brief.md> [<issue>] | resume <dir> | prepare <dir> <answer|proposal|revision> | accept <dir> <answer|proposal|revision> [--model <id>] [--tokens <n>] [--seconds <n>] | codex <dir> <answer|verdict|last-verdict> | facts <dir> <facts.md> | record <dir> | post <dir>"
+usage="usage: design.sh dir [<issue>] [--low-quota] | brief <dir> <local|structural> <brief.md> [<issue>] | resume <dir> | prepare <dir> <answer|proposal|revision> | accept <dir> <answer|proposal|revision> [--model <id>] [--tokens <n>] [--seconds <n>] | codex <dir> <answer|verdict|last-verdict> | facts <dir> <facts.md> | record <dir> | post <dir>"
 cmd="${1:-}"; [ $# -eq 0 ] || shift
 case "$cmd" in
-  dir)     [ $# -le 1 ] || die 2 "$usage"; cmd_dir "$@" ;;
+  dir)     [ $# -le 2 ] || die 2 "$usage"; cmd_dir "$@" ;;
   resume)  [ $# -eq 1 ] || die 2 "$usage"; cmd_resume "$@" ;;
   brief)   [ $# -eq 3 ] || [ $# -eq 4 ] || die 2 "$usage"; cmd_brief "$@" ;;
   prepare) [ $# -eq 2 ] || die 2 "$usage"; cmd_prepare "$@" ;;
