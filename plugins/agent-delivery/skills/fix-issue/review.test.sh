@@ -251,6 +251,10 @@ ok "no --sandbox" '! grep -qxE -e "--sandbox(=.*)?|-s" "$W/args"'
 # a model and an effort, once each, those of a level: which one is codex-level.test.sh's matter (issue #41)
 ok "a model and an effort, once each" '[ "$(grep -cxE -e "-m|--model(=.*)?|model *=.*" "$W/args")" = 1 ] && [ "$(grep -cxE -e "--effort(=.*)?|model_reasoning_effort *=.*" "$W/args")" = 1 ]'
 ok "skip git repo check" 'grep -qxF -e "--skip-git-repo-check" "$W/args"'
+# What a review does not need is turned off, with the CLI's own options (atseandco/agent-delivery#74)
+ok "a review searches no web" '[ "$(grep -A1 -xF -e "--web-search" "$W/args" | tail -n 1)" = disabled ] && [ "$(grep -cxF -e "--web-search" "$W/args")" = 1 ]'
+ok "a review starts no subagent and reads no memory" 'grep -qxF -e "--no-subagents" "$W/args" && grep -qxF -e "--no-read-memories" "$W/args"'
+ok "and nothing turns them back on" '! grep -qxE -e "--subagents|--read-memories|web_search *=.*|features\.multi_agent.*" "$W/args"'
 ok "profile extends :read-only" 'grep -qxF "permissions.fix-issue-review.extends=\":read-only\"" "$W/args"'
 ok "profile selected" 'grep -qxF "default_permissions=\"fix-issue-review\"" "$W/args"'
 fsarg="$(grep -m1 '^permissions\.fix-issue-review\.filesystem=' "$W/args")"
@@ -880,7 +884,7 @@ chmod +x "$W/bin/codex"; mkdir -p "$W/askdir"
 ask() { PATH="$W/bin:$PATH" bash "$R" ask "$@"; }
 ask "$W/clean.in" "$W/askdir/out.json" "$W/askdir/design-answer-c1-codex" "$W/ask.schema.json" >"$W/98.log" 2>&1; expect "ask" 0 $?
 ok "ask: the model and the effort of the critical level" '[ "$(grep -A1 -xF -e -m "$W/args" | tail -1) $(grep -A1 -xF -e --effort "$W/args" | tail -1)" = "$(jq -r ".levels.critical | .model + \" \" + .effort" "$HERE/codex-levels.json")" ]'
-ok "ask: no web search, no --sandbox" 'grep -qxF "web_search=\"disabled\"" "$W/args" && ! grep -qxE -e "-s|--sandbox(=.*)?" "$W/args"'
+ok "ask: no web search, no subagent, no memory, no --sandbox" '[ "$(grep -A1 -xF -e "--web-search" "$W/args" | tail -n 1)" = disabled ] && grep -qxF -e "--no-subagents" "$W/args" && grep -qxF -e "--no-read-memories" "$W/args" && ! grep -q "web_search" "$W/args" && ! grep -qxE -e "-s|--sandbox(=.*)?" "$W/args"'
 ok "ask: the repository and the call's own directory denied" 'grep -qF "\"$REPO\"=\"deny\"" "$W/args" && grep -qF "\"$W/askdir\"=\"deny\"" "$W/args"'
 ok "ask: its own schema" 'cmp -s "$W/ask.schema.json" "$W/ask-schema-seen"'
 ok "ask: holds the review lock" 'grep -q "^codex\.[0-9]*$" "$W/ask-lock"'

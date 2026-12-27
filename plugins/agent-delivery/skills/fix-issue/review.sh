@@ -1032,6 +1032,9 @@ log_call() { # prefix rc seconds output
 
 # The one path to Codex, for the review (cmd_codex) and for another skill (cmd_ask): everything
 # but the check of the output. The arguments after the schema go to codex exec as they are.
+# Every call is made without what a review and a design do not need, by the options that Codex CLI 0.180.0 names (`codex exec --help`):
+# no web search, which is on by default from a cache, no subagent, no saved memory (atseandco/agent-delivery#74). They read the
+# input and the copy, nothing else. `-c web_search=…`, which a design used to pass, is said deprecated by that CLI.
 DENY_ALSO=""   # one more directory to deny, set by cmd_ask
 CODEX_VERSION=""; MODEL_CHECK=""   # for the call's record: the CLI's version; same, different or "not printed" after an answer
 # What is left of the reviewer's quota before and after the call, read without a model (codex-quota.sh, atseandco/agent-delivery#72), for the
@@ -1099,6 +1102,7 @@ run_codex() { # <codex|ask> input out prefix schema [codex argument...]
   began="$(date +%s)"
   (cd "$COPY" && timeout --kill-after=10s "${minutes}m" \
       codex exec --ephemeral --ignore-user-config --skip-git-repo-check -C "$COPY" \
+      --web-search disabled --no-subagents --no-read-memories \
       -c "permissions.$PROFILE.extends=\":read-only\"" \
       -c "permissions.$PROFILE.filesystem={$fs}" \
       -c "default_permissions=\"$PROFILE\"" "$@" -m "$LEVEL_MODEL" --effort "$LEVEL_EFFORT" \
@@ -1169,7 +1173,7 @@ cmd_ask() {
   local input="$1" out="$2" prefix="$3" schema="$4"
   [ -f "$schema" ] || die 2 "no such schema: $schema"
   DENY_ALSO="$(dirname "$prefix")"
-  run_codex ask "$input" "$out" "$prefix" "$schema" -c 'web_search="disabled"'
+  run_codex ask "$input" "$out" "$prefix" "$schema"
 }
 
 case "${1:-}" in
