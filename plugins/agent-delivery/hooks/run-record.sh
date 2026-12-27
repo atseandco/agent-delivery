@@ -26,10 +26,10 @@
 # the run's issue: first line "Run record: <outcome> on #<N>, ...", then a JSON block in the
 # format "run-record/1" (issues-convention.md). A version only adds keys to it: one that a record
 # lacks is one that its version did not measure. codex.calls holds {step, cycle, exit, tokens, model,
-# effort, seconds, level, model_asked, codex_version, blocking, quota, input, input_rule}, where quota is what was left of the reviewer's quota
+# effort, seconds, level, model_asked, codex_version, blocking, quota, readings, input, input_rule}, where quota is what was left of the reviewer's quota
 # before and after the call, {before, after, beside, window_back, usable}, each window {left, back} in percent and seconds, usable saying
 # whether it measures this call alone (skills/fix-issue/codex-quota.sh), readings is what its commands returned, {commands, bytes, largest}, counted
-# from the call's log (review.sh), and where input is what a second cycle of the diff review was
+# from the call's log (review.sh), largest being sizes alone: this record is published, and the text of a command stays in codex-calls.jsonl; input is what a second cycle of the diff review was
 # given, "correction" or "whole", with the rule that decided it, where model and effort are what Codex printed, and claude_reviews {step, cycle, seconds}, one entry per call, a repeat included;
 # what could not be read is null. The targeted check of the plan (issue #25) is the step "plan-targeted", with a
 # null cycle: it is no cycle, and review_cycles leaves it out. steps {step, name, cycle, began_at} are those that run-watch.sh
@@ -125,7 +125,8 @@ close_run() { # file end_epoch end_source
      --arg status "$status" --argjson calls "$calls" --argjson docker "$docker" --argjson reviews "$reviews" '
     .status = "closed" | .ended_epoch = $end | .ended_at = $endiso | .end_source = $src
     | .duration_seconds = ($end - .started_epoch)
-    | .codex = { calls: [ $calls[] | {step, cycle, exit, tokens, model, effort, seconds, level, model_asked, codex_version, blocking, input, input_rule} ],
+    | .codex = { calls: [ $calls[] | {step, cycle, exit, tokens, model, effort, seconds, level, model_asked, codex_version, blocking, quota,
+                   readings: (.readings | if . == null then null else {commands, bytes, largest: [.largest[]?.bytes]} end), input, input_rule} ],
                  total_tokens: ([ $calls[] | .tokens // 0 ] | add // 0) }
     | .review_cycles = ([ $calls[] | select(.step != null and .cycle != null) ] | group_by(.step)
                         | map({ key: .[0].step, value: (map(.cycle) | max) }) | from_entries)
