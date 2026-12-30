@@ -60,7 +60,14 @@ ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/diff-focus.sh <dir>
 It calls no model, refuses nothing and stops nothing. It writes `<dir>/diff-focus.md`, which both reviewers get (One
 cycle, item 1). Run it again on the revised diff before the inputs of the second cycle are built. An exit code other than
 `0`: go on without it, and say in the conversation and under "To weigh before merging" that the quality rules were not listed, with the
-error. `diff-focus.test.sh` tests the script.
+error. When the product declares technologies, its file ends with what both reviewers get of them: if it failed, run
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technology.sh reviewers <dir>
+```
+
+and give both inputs `<dir>/technology-reviewers.md` in place of `diff-focus.md`, when it exists. `review.sh mark` refuses an input that lacks this text (exit `2`), and says
+what to run. `diff-focus.test.sh` tests the script.
 
 Then run the agreement review (`${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/agreement-review.md`, read again if it is no longer in the conversation) on `git diff main` with the latest
 output of step 6, the repository root replaced by `.` (One cycle, item 1), focused on

@@ -32,7 +32,8 @@ A cycle is one evaluation by each reviewer. A step has at most two cycles.
    (`gh issue view N --json body -q .body`); then, when the maintainer has directed a
    change of scope during the run, that direction, verbatim; then the plan (step 2) or
    `git diff main`
-   (step 7); then, in step 7, the latest output of step 6, with every occurrence of the
+   (step 7); then, in step 2, the content of `<dir>/technology-reviewers.md`, when there is one, as the script wrote it and the same in
+   both inputs; then, in step 7, the latest output of step 6, with every occurrence of the
    repository root replaced by `.`, since test and build output carries absolute paths:
 
    ```bash

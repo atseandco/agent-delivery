@@ -254,6 +254,8 @@ case "$MODE" in
     name="$(jq -r '.command_name // empty' <<<"$input")"; args="$(jq -r '.command_args // empty' <<<"$input")"
     [[ "$name" =~ (^|:)fix-issue$ ]] || exit 0
     issue="${args%% *}"; case "$issue" in ''|*[!0-9]*) exit 0 ;; esac
+    # First of all, so that nothing that fails below leaves them to this run: what the earlier one was given (technology.sh)
+    rm -f -- "$STATE/$session.technologies.json"
     rm -f -- "$STATE/$session.opened"   # the pull request of the session's earlier run (pr-checks.sh)
     t="$(now)"
     for f in "$STATE"/run-*.json; do

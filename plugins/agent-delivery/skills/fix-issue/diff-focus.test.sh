@@ -296,6 +296,19 @@ jq -n --argjson m "$(jq -R . "$D/diff-c1-claude.in.markers" | jq -s .)" '{verdic
 ok "a quote taken from the list is found" 'says "quote found in the input"'
 back; echo "const t = 'gh""p_$(printf 'a%.0s' $(seq 36))' // eslint-disable-line" > "$P/src/t.ts"; F; (cd "$P" && bash "$R" scan "$IN") > "$W/log" 2>&1; expect "a secret in a listed line is still refused by the scan" 3 $?
 
+# ---- the technologies of the change (atseandco/agent-delivery#82) -----------------------------------------------------
+printf 'node_modules/\n.claude/logs/\n' >> "$P/.git/info/exclude"; export CLAUDE_CODE_SESSION_ID=s1; T="$HERE/technology.sh"; ST="$P/.claude/logs/runs/s1.technologies.json"
+back; echo x >> "$P/src/moved.ts"; F; cp "$IN" "$W/without"; cp "$W/log" "$W/log.without"
+jq '.technologies = [{name: "nextjs", root: "ui", paths: ["ui/**"], measure: "m"}]' "$P/.claude/agent-profile.json" > "$W/profile"; cp "$P/.claude/agent-profile.json" "$W/profile.before"
+tech() { back; cp "$W/profile" "$P/.claude/agent-profile.json"; mkdir -p "$P/ui/node_modules/next/dist/docs/app"; echo '{"name":"next","version":"16.5.3"}' > "$P/ui/node_modules/next/package.json"; echo p > "$P/ui/node_modules/next/dist/docs/app/x.md"
+  rm -f "$ST"; echo x >> "$P/src/moved.ts"; echo "$1" > "$D/list"; (cd "$P" && { bash "$T" select "$D" places "$D/list"; bash "$T" give "$D"; }) > "$W/log" 2>&1; }
+tech ui/a.html; F; expect "a technology is given" 0 $?; ok "its text ends the file, the rest is the same" '[ "$(cat "$IN")" = "$(cat "$W/without"; echo; cat "$D/technology-reviewers.md")" ] && has "nextjs at \`ui\`, installed version 16.5.3"'
+ok "  what is printed is the same" 'diff <(grep -v "agent-profile" "$W/log") "$W/log.without"'
+tech docs/a.md; F; ok "none selected: the file is the same" 'cmp -s "$IN" "$W/without"'
+tech ui/a.html; echo '{' > "$ST"; rm -f "$IN"; F; ok "the text cannot be composed: an error, and no file without it" '[ "$(tail -n 1 "$W/log" | grep -c technolog)" = 1 ] && [ ! -e "$IN" ]'
+tech ui/a.html; F; mkdir "$W/bad"; printf '#!/usr/bin/env bash\nexit 1\n' > "$W/bad/mktemp"; chmod +x "$W/bad/mktemp"; (PATH="$W/bad:$PATH"; F); ok "it fails early: the file of an earlier cycle is not left" '[ ! -e "$IN" ]'
+cp "$W/profile.before" "$P/.claude/agent-profile.json"; rm -f "$ST"
+
 # ---- a large diff ----------------------------------------------------------------------------------------------------
 back; mkdir "$P/big"; (cd "$P/big" && seq 1500 | while read -r i; do printf 'const skip%s = "x" // only a test, warning\n%.0s' $(seq 80) > "f$i.ts"; done); echo '// @ts-ignore' > "$P/big/f1.ts"
 t0=$(date +%s%N); F; ms=$(( ($(date +%s%N) - t0) / 1000000 ))

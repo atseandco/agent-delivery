@@ -2,7 +2,8 @@
 #
 # What both reviewers of step 7 are shown beside the diff (issue #14), decided without a model:
 #   - the quality rules that the diff touches, so that no rule is loosened unseen;
-#   - the topics that its files call for, each with one short text (topics/<topic>.md).
+#   - the topics that its files call for, each with one short text (topics/<topic>.md);
+#   - the technologies that the run was given (technology.sh reviewers), when the profile declares some.
 #
 #   diff-focus.sh <dir>    writes <dir>/diff-focus.md, the text that both inputs get as it is, empty when there is nothing to
 #                          add; prints the same list, the topics picked, and the line of the pull request when there is one
@@ -18,7 +19,7 @@
 # that a line of a string or of a comment that spans several lines is read as code, and may be listed for nothing; a test taken out of a file
 # that stays; a rule loosened in a file that the profile does not name, by another way than those of `silences`, below.
 #
-# Exit: 0 done, whatever is listed; 2 usage, or a file or git that cannot be read; 3 an invalid profile.
+# Exit: 0 done, whatever is listed; 2 usage, or a file, git or the technologies of the run that cannot be read; 3 an invalid profile.
 
 set -euo pipefail
 export LC_ALL=C.UTF-8
@@ -32,6 +33,7 @@ TOP="$(git rev-parse --show-toplevel 2> /dev/null)" || die 2 "not inside a git w
 D="$(realpath -m -- "$1")"
 case "$D/" in "$(realpath -m -- "$TOP")"/*) die 2 "$D is inside the work tree" ;; esac
 [ -d "$D" ] || die 2 "no such directory: $D"
+rm -f -- "$D/diff-focus.md" || die 2 "cannot remove $D/diff-focus.md"   # before anything can fail: that of an earlier cycle is never taken for this one
 cd "$TOP"
 git rev-parse -q --verify 'main^{commit}' > /dev/null || die 2 "no main to compare with"
 bash "$HERE/profile.sh" check > /dev/null || exit $?
@@ -184,6 +186,10 @@ jq -Rrn --rawfile files "$W/files" --rawfile rules "$W/rules" --arg top "$TOP" '
 
 picked=()
 for t in "${TOPICS[@]}"; do if grep -q "^$t$(printf '\t')" "$W/named"; then picked+=("$t"); fi; done
+# What the run was given of its technologies: composed again now. When it cannot be, no file is left that lacks it
+rc=0; bash "$HERE/technology.sh" reviewers "$D" > /dev/null || rc=$?
+case "$rc" in 0) ;; 1) rm -f -- "$D/technology-reviewers.md" ;; *) die "$rc" "the text of the technologies could not be composed" ;; esac
+if jq -e '.list != []' "$W/found" > /dev/null || [ "${#picked[@]}" -gt 0 ]; then echo 1 > "$W/any"; fi
 
 {
   if jq -e '.list != []' "$W/found" > /dev/null; then cat -- "$HERE/topics/quality-rules.md"; echo; jq -r '.list[]' "$W/found"; echo; fi
@@ -193,6 +199,7 @@ for t in "${TOPICS[@]}"; do if grep -q "^$t$(printf '\t')" "$W/named"; then pick
       "those of AGENTS.md. Where AGENTS.md or a CLAUDE.md of this repository says otherwise, it prevails."
     for t in "${picked[@]}"; do echo; cat -- "$HERE/topics/$t.md"; done
   fi
+  if [ -s "$D/technology-reviewers.md" ]; then [ ! -s "$W/any" ] || echo; cat -- "$D/technology-reviewers.md"; fi
 } > "$D/diff-focus.md" || die 2 "cannot write $D/diff-focus.md"
 
 if jq -e '.list != []' "$W/found" > /dev/null; then echo "quality rules: $(jq -r '[.list[] | select(startswith("- "))] | length' "$W/found") to judge"; jq -r '.list[]' "$W/found"

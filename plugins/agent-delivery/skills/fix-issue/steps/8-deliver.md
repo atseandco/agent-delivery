@@ -19,6 +19,16 @@ maintainer with the conflicting files listed. Declare this stop with reason `mai
 branch lacks (`git log --oneline HEAD..origin/main`); the next attempt plans again from
 the `Run plan:` comment.
 
+After a rebase, and before step 6 runs again, whatever `declared` answered in step 2, since the rebase may bring the first declaration:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technology.sh select <dir> rebased
+```
+
+Exit `0`, or `1` (the product declares none): go on. Exit `8`: the rebase brings the change into a technology that this run was not given, and both reviews have ended, so that nobody would read what it
+asks for. Push nothing, and declare the stop with reason `main-moved`, its `<what was done>` naming that technology and its root; the next attempt plans with it.
+Any other exit code: push nothing, and declare the stop with reason `failure`: no review is left to read what would be given again.
+
 Still before the push, check the protected paths that the branch changes (ADR-ORG-009 §4):
 
 ```bash

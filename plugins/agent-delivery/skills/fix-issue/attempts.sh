@@ -11,8 +11,8 @@
 #     tooling (issue #445), a missing profile or file one of the repository (issue #17), and
 #     neither is one of the run;
 #   - a declared stop with reason "main-moved", beyond the first
-#     main_moved_free_stops_per_issue of them: a rebase conflict at step 9 comes from merges
-#     by others, not from the run, but an issue must not be relaunched without end on it
+#     main_moved_free_stops_per_issue of them: a rebase conflict at step 9, or a technology that this
+#     rebase brings into the change (atseandco/agent-delivery#82), comes from merges by others, not from the run, but an issue must not be relaunched without end on it
 #     (issue #465).
 #
 # The limit is attempts_per_issue plus the attempts the maintainer granted on the issue

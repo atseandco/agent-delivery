@@ -7,6 +7,12 @@
           { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-guards.sh\" session-start" },
           { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-record.sh\" session-start", "async": true }
         ]
+      },
+      {
+        "matcher": "compact",
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technology.sh\" restore nextjs" }
+        ]
       }
     ],
     "PreToolUse": [
