@@ -770,16 +770,41 @@ version says the first, the product's `CLAUDE.md` and `AGENTS.md` the second. Th
 ```
 
 `name` is that of a guide of `skills/fix-issue/technologies/`: `nextjs` is the only one yet. `root` is the application whose `node_modules` are read, `paths` its files, `measure` the one
-command that shows the result: it is checked, and nothing runs it yet. Two applications are two entries.
+command that shows the result. Two applications are two entries.
 
 `technology.sh` finds what a change touches three times: from the places where the work is expected, before the plan; from the files of the plan; from the work tree,
 at step 6. What is found late is given all the same, the plan and the code are reworked, and both reviewers are told. They get a text of their own, where to look and
 never what blocks; `review.sh mark` refuses an input that lacks it, even when the profile is lost during the run. After a compaction, a hook puts the same text back in the conversation, or says what is missing and how to get it back.
 
+### What a change weighs
+
+A run measures before its first change, on the untouched branch, then at every step 6. The tooling knows no page and no ceiling: the command `measure` builds for production,
+chooses the pages, and compares. What it must do:
+
+- it runs from the root of the repository. On its **standard input** it gets the files concerned that `paths` matches, one a line, complete from the root; a file may
+  not exist, deleted or still to come. Nothing is added to the command itself;
+- it prints, each alone on its line, `measure: {"what": "/sign-in, scripts", "value": 190, "unit": "kB", "ceiling": 200}` for each value, or the single line `measure: no-page` when
+  no page is affected. The four keys, no other; a value and a ceiling of zero or more; one line for each pair of `what` and `unit`. Its other lines are left aside;
+- it exits `0` when no value is above its ceiling and `1` when one is. Any other exit is a failure;
+- it leaves the work tree as it found it, but for ignored files.
+
+`what` and `unit` are published in the pull request. They hold no `|`, backtick, `<` nor `>`, and no path of the computer, which is the actual root of the repository, the home directory or the
+scratch directory of the run: a page named `/home` is accepted, and so is one under `/app` when the repository is there and holds nothing of that name.
+
+A ceiling passed, a failure or an answer of another form fails step 6. A first measure that is missing is shown as `not measured`, with its reason, and stops nothing. The table goes with the commit
+of the first measure to both reviewers and in "Verification", beside one line on the errors of the development server. A step 6 that begins takes the earlier table back, so that
+`verified-diff.sh`, `review.sh mark` and the check of the body refuse it.
+
+The run record holds, under `technologies`, one entry for each installation given, in the order in which they were found: `name`, `version`, `guide_sha256`, `bytes` (what the delivery put in the
+conversation), `step`, `late`, `restorations` and `measures`, the counts `runs`, `before`, `after` and `over`. Two entries of one name are two applications. It holds no command, no page and no
+path. `[]`: the selection was verified, and is empty. `null`: not known, because the state of the run is missing, cannot be read or was begun again, or because
+nothing was given while the selection was refused or held a technology that could not be given. No key: nothing was declared, or the version did not
+record it.
+
 What a product needs first:
 
 - the package installed where a run works, before it starts, and at a version whose package holds its documentation: Next.js 16.2 or later;
-- the measuring command, which the key asks for, and the product's own ceilings, in its `CLAUDE.md` or `AGENTS.md`;
+- the measuring command, which the key asks for and which must do what is said above from 1.33.0 on, and the product's own ceilings, in its `CLAUDE.md` or `AGENTS.md`;
 - the pin at 1.32.0 or later, in the same pull request as the key or before it.
 
 When a run stops on it: a package that cannot be read is installed once, then the run stops with the reason `failure`; a rebase that brings another technology into the change
@@ -906,6 +931,7 @@ fixes the repository.
 | Nothing: `launch_limits` is optional, and without it nothing limits `claude-agent next`. **An earlier version refuses a profile that has it**: add it in the pull request that moves the pin to 1.25.0 or later, never before, and take it out in one that moves the pin back. In the workspaces table of a computer, `next`, `board`, `daily` and `after-merge` can no longer name a workspace. A run record tells a stop only when a login of the profile declared it | 1.25.0 |
 | Nothing. In the workspaces table of a computer, `dispatch` can no longer name a workspace. `claude-agent dispatch` needs a machine of its own: see [Go on without anyone watching](#go-on-without-anyone-watching) | 1.26.0 |
 | Nothing. On the machine of the dispatcher, the stable copy and the product's pin move together: an item [comes back by itself](plugins/agent-delivery/identity/README.md#go-on-without-anyone-watching) only with both at 1.27.0 or later. Its user leaves the groups that `machine.md` lists | 1.27.0 |
+| Nothing without the key `technologies`. **With it, the command `measure` is now run**, and must first do what [What a change weighs](#what-a-change-weighs) asks: until it does, every step 6 of a run that touches the technology fails. Correct it before the pin moves to 1.33.0, or in the same pull request. A published run record has one more key, `technologies` | 1.33.0 |
 | Nothing: `technologies` is optional, and without it a run is what it was: see [The technology a change is written in](#the-technology-a-change-is-written-in). **An earlier version refuses a profile that has it**: add the key in the pull request that moves the pin to 1.32.0 or later, never before, and take it out in one that moves the pin back | 1.32.0 |
 | Nothing: the profile does not change. A published run record now holds `quota` and `readings`, which 1.29.0 and 1.30.0 kept in `codex-calls.jsonl` alone; of `readings`, sizes only, never the text of a command | 1.31.1 |
 | Nothing: the profile does not change. Every call to Codex, review, design or contract, is made with `--web-search disabled --no-subagents --no-read-memories`: it reads its input and the copy of the repository, nothing else. Codex CLI 0.180.0 or later is needed: an older one that does not know these options refuses the call | 1.31.0 |

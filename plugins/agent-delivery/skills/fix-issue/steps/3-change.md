@@ -6,6 +6,15 @@ and for `${CLAUDE_PLUGIN_ROOT}` the plugin's full path, as SKILL.md shows it: a 
 Start from an up-to-date `main` with a clean working tree. Create the branch before
 changing any file, named as the root `CLAUDE.md` prescribes.
 
+Then, when the product declares technologies, and before any change, measure what the pages of the plan weigh now:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technology.sh measure before <dir>
+```
+
+It runs the product's own command on the files of `<dir>/plan-files.txt`, a production build: give the call the time of one. A measure that is not made is said as
+such, stops nothing, and is never made afterwards. If the command left a change in the work tree, take that change out. Exit `2`: follow what it prints.
+
 ## 4. Change only what the issue lists
 
 Check the decisions index (`${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh get decisions_index`)
@@ -64,7 +73,27 @@ rule covers is verified by the checks named in the issue's Proof.
 
 Send the whole output of each command to a file of the scratch directory, and show its exit code, its counts and each failure
 (SKILL.md, What enters the conversation); do not assert that it passed. If anything fails, fix it and run
-again before going further. Join these files into one: step 7 sends all of it to the reviewers. When a technology was late,
-put the revised part `Technology` at the head of that file. Once it passes, record what it verified:
+again before going further.
+
+Then, when the product declares technologies and has a development server, open the pages that the change touches there, read its errors, and correct those that the change brings: a correction begins
+step 6 again. Stop the server, and take out what it wrote in the work tree.
+
+Then, when the product declares technologies, at every step 6, one that follows a review or a rebase included, measure what the change weighs:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technology.sh measure after <dir>
+```
+
+Exit `0`: it wrote the table, `<dir>/measure.md`. Exit `10`: step 6 fails, because a ceiling is passed or because the command's answer is not a measure; it says which, and where
+to read what the command printed. Make the change lighter and begin step 6 again. Never raise a ceiling, nor change the measuring command, to get past it. When the change
+cannot hold a ceiling, or the command itself is broken, declare the stop with reason `failure`. Exit `2`: follow what it prints.
+Change nothing after this measure: it is that of this very work tree, and whatever changes begins step 6 again.
+
+Join these files into one: step 7 sends all of it to the reviewers. When a technology was late,
+put the revised part `Technology` at the head of that file. When one was given, the file also holds `<dir>/measure.md`, whole and once, and one line of this form, alone on its line, true of this
+step 6 and without a path of this computer:
+`Development server: errors read, <what was seen>.` or `Development server: errors not read, <why>.`
+
+Once it passes, record what it verified:
 `bash ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/verified-diff.sh record <output>` (it marks every new,
-non-ignored file intent-to-add, as step 7 does).
+non-ignored file intent-to-add, as step 7 does). It records nothing, exit `2`, when the table or that line is missing, or is not that of this step 6.

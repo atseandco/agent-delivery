@@ -249,5 +249,49 @@ recorded s22 ""; ok "no path was given: null" 'jq -e "has(\"claude_tokens\") and
 echo '[]' > "$G/comments.json"; rm -f "$L"/run-*.json; cp "$W/earlier.json" "$L/run-s14-2.json"; rr publish; last_record
 ok "a record closed by an earlier version does not have the key" 'jq -e "has(\"claude_tokens\") | not" "$j" > /dev/null'
 
+# 17. The knowledge of a technology that the run was given, and how many measures it made (atseandco/agent-delivery#83), from the state that technology.sh keeps
+echo '[]' > "$G/comments.json"; rm -f "${L:?}"/run-*.json "${L:?}"/*.jsonl "${L:?}"/*.technologies.*
+cp "$W/bounds.json" "$W/plain.json"; declares() { if [ "$1" = yes ]; then jq '.technologies = [{name: "nextjs", root: "web", paths: ["web/**"], measure: "run SECRET-COMMAND"}]' "$W/plain.json"; else cat "$W/plain.json"; fi > "$W/bounds.json"; }
+begins() { rr expansion <<<"{\"session_id\":\"$1\",\"command_name\":\"fix-issue\",\"command_args\":\"$2\"}"; }
+open_of() { grep -l '"status": "open"' "$L"/run-"$1"-*.json | tail -n 1; }
+gave() { # <session> <version> [<run_id>]: the state of a run that was given one technology, measured before and after
+  jq -n --arg id "${3:-$(jq -r .run_id "$(open_of "$1")")}" --arg v "$2" '("a" * 64) as $sha | {status: "measured", reason: null, commit: "c", base: "c", tree: "t", over: 0, lines: [{what: "/SECRET-PAGE", value: 1, unit: "kB", ceiling: 2}]} as $m
+    | {schema: "technologies/1", run_id: $id, dir: "/home/SECRET-PATH", texts: {nextjs: {file: "/home/SECRET-PATH/t.md", sha256: "s", guide_sha256: $sha, bytes: 9, restorations: 3}},
+       entries: [{name: "nextjs", root: "SECRET-ROOT", version: $v, found: "places", step: 2, late: false, late_step: null, active: true, given: true, gives: 1, docs: "/home/SECRET-PATH/docs", pages: ["p"], missing: [],
+         delivered: {guide_sha256: $sha, bytes: 8000, restorations: 3}, measures: {runs: 4, before: $m, after: ($m | .lines[0].value = 3 | .over = 1)}}]}' > "$L/$1.technologies.json"; }
+entry() { echo "[{\"name\":\"nextjs\",\"version\":\"$1\",\"guide_sha256\":\"$(printf 'a%.0s' $(seq 64))\",\"bytes\":8000,\"step\":2,\"late\":false,\"restorations\":3,\"measures\":{\"runs\":4,\"before\":1,\"after\":1,\"over\":1}}]"; }
+ends() { rr session-end <<<"{\"session_id\":\"$1\",\"reason\":\"other\"}" 2>/dev/null; last_record; }
+tech() { [ "$(jq -c 'if has("technologies") then .technologies else "no key" end' "$j")" = "$1" ]; }
+of() { sed -n '/^```json$/,/^```$/p' $(grep -l "\"issue\": $1," "$G"/posts/*.md) | sed '1d;$d' > "$j"; }
+none_said() { ! grep -qE 'SECRET|/home/|technologies_declared' "$(ls -t "$G"/posts/*.md | head -n 1)"; }
+declares yes; begins t1 300; gave t1 16.5.3; ends t1
+ok "given: each value of the state, published" 'tech "$(entry 16.5.3)"'; ok "  no command, no page, no path of this computer" none_said
+ok "  nor in what stays of the record" '! grep -q SECRET "$L"/run-t1-*.published.json'
+begins t2 301; id="$(jq -r .run_id "$(open_of t2)")"; jq -n --arg i "$id" '{schema: "technologies/1", run_id: $i, dir: "/d", entries: [], texts: {}}' > "$L/t2.technologies.json"; ends t2; ok "a selection that is verified and empty: an empty list" 'tech "[]"'
+begins t3 302; ends t3; ok "declared, and no state: not known, never empty" 'tech null'
+begins t4 303; echo '{' > "$L/t4.technologies.json"; ends t4; ok "a state that cannot be read: not known" 'tech null'
+begins t5 304; gave t5 16.5.3 t5-1; ends t5; ok "the state of another run: not known" 'tech null'
+n=0; for c in '.entries[0].version = "/home/x"' '.entries[0].delivered.guide_sha256 = "b"' '.entries[0].delivered.bytes = "8000"' '.entries[0].late = "no"' '.partial = true'; do n=$((n+1))
+  begins t6$n 305; gave t6$n 16.5.3; jq "$c" "$L/t6$n.technologies.json" > "$W/s" && cp "$W/s" "$L/t6$n.technologies.json"; ends t6$n; ok "a value that proves nothing, $c: not known" 'tech null'; done
+declares no; begins t7 306; ends t7; ok "nothing declared: no key" 'tech "\"no key\""'
+begins t8 307; declares yes; gave t8 16.4.1; ends t8; ok "declared once the run had begun: what its state says" 'tech "$(entry 16.4.1)"'
+begins t9 308; f="$(open_of t9)"; declares no; ends t9; ok "declared when it began, not any more, and no state: not known" 'tech null'
+echo '{' > "$W/bounds.json"; begins t10 309; declares no; ends t10; ok "a profile that could not be read: not known" 'tech null'
+# Closed by another session, and a publication that fails, then is made again
+declares yes; begins t11 310; gave t11 16.5.0; touch "$G/fail-post"; rr session-start <<<'{"session_id":"other","source":"startup"}' 2>/dev/null; ok "recovered: in the record that waits" '[ "$(jq -c .technologies "$L"/run-t11-*.json)" = "$(entry 16.5.0)" ]'
+rm -f "${G:?}/fail-post" "${L:?}/t11.technologies.json"; rr publish; of 310; ok "  published later, its state gone since" 'tech "$(entry 16.5.0)"'
+# Two runs of one session: each its own
+begins t12 311; gave t12 16.5.1; sleep 1; begins t12 312; ok "a second run of the session: the first is closed with its own, and nothing is left of it" '[ "$(jq -c .technologies $(grep -l "\"issue\": 311" "$L"/run-t12-*.json))" = "$(entry 16.5.1)" ] && [ -z "$(ls "$L" | grep "^t12.technologies")" ]'
+gave t12 16.5.2; ends t12; of 311; ok "  published: the first" 'tech "$(entry 16.5.1)"'; of 312; ok "  the second" 'tech "$(entry 16.5.2)"'
+# The hook of the second run dies once the state is set aside and before the first run is closed
+begins t13 313; gave t13 16.5.4; mkdir -p "$W/dies"; printf '#!/usr/bin/env bash\np=$PPID; while grep -qa run-record "/proc/$p/cmdline"; do n="$(cut -d" " -f4 "/proc/$p/stat")"; kill -9 "$p"; p="$n"; done\n' > "$W/dies/date"; chmod +x "$W/dies/date"
+(jq -n '{session_id: "t13", command_name: "fix-issue", command_args: "314"}' | CLAUDE_PROJECT_DIR="$P" RUN_LOG_DIR="$L" AGENT_PROFILE="$W/bounds.json" PATH="$W/dies:$W/bin:$PATH" bash "$RR" expansion) >/dev/null 2>&1
+ok "a rollover cut in the middle: the first run is still open, its state is no longer the session's" '[ -n "$(open_of t13)" ] && [ ! -e "$L/t13.technologies.json" ]'
+sleep 1; begins t13 315; gave t13 16.5.5; ends t13; of 313; ok "  the next run closes it with its own" 'tech "$(entry 16.5.4)"'; of 315; ok "  and has its own" 'tech "$(entry 16.5.5)"'
+begins t14 316; gave t14 16.5.6; (jq -n '{session_id: "t14", command_name: "fix-issue", command_args: "317"}' | CLAUDE_PROJECT_DIR="$P" RUN_LOG_DIR="$L" AGENT_PROFILE="$W/bounds.json" PATH="$W/dies:$W/bin:$PATH" bash "$RR" expansion) >/dev/null 2>&1
+rr session-start <<<'{"session_id":"other","source":"startup"}' 2>/dev/null; of 316; ok "  or another session does" 'tech "$(entry 16.5.6)"'; ok "  and nothing is left aside" '[ -z "$(ls "$L" | grep "technologies.earlier")" ]'
+echo '[]' > "$G/comments.json"; rm -f "${L:?}"/run-*.json; cp "$W/earlier.json" "$L/run-s14-2.json"; rr publish; last_record; ok "a record closed by an earlier version does not have the key" 'tech "\"no key\""'
+if [ -n "${SHOW_RECORD:-}" ]; then cat "$(grep -l '"issue": 300,' "$G"/posts/*.md)"; fi     # the record that the first of these runs published
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

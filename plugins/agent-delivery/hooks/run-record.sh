@@ -36,7 +36,12 @@
 # saw, in order, and alerts {kind, count, repeats} the loops it warned of: alerts raised, and the most repetitions; both are null
 # when its state could not be read. claude_tokens (issue #46) holds, from the session's transcript, the requests and the input, cache_read, cache_write
 # (of it, cache_write_1h) and output tokens of each step and of each subagent, with the size of the context and its compactions: see
-# skills/fix-issue/run-tokens.sh, whose steps are seen in the commands; null when the transcript could not be read. No text of a command is in a record: it is public. Publication is idempotent on run_id; a
+# skills/fix-issue/run-tokens.sh, whose steps are seen in the commands; null when the transcript could not be read. technologies
+# (atseandco/agent-delivery#83) holds one entry for each installation of a technology that the run was given, from the state that skills/fix-issue/technology.sh keeps:
+# {name, version, guide_sha256, bytes, step, late, restorations, measures: {runs, before, after, over}}, where bytes is what that delivery put in the
+# conversation and measures are counts, null for one that is not known, never what was measured. [] is a selection that was verified and is empty. null is not
+# known: a state that cannot be read, is another run's, was begun again, or gave nothing though its selection was refused or held a technology; none, though the profile declares technologies; or a profile that could not be
+# read. No key: nothing declared, or a version that did not record it. No text of a command is in a record: it is public. Publication is idempotent on run_id; a
 # record that could not be published stays pending and is retried at the next session start.
 #
 # The estimated cost is the run's share of the session's cumulative cost the status line
@@ -53,6 +58,7 @@ BOUNDS="${AGENT_PROFILE:-$ROOT/.claude/agent-profile.json}"
 ATTEMPTS="${HERE:-}/../skills/fix-issue/attempts.sh"
 WITHHELD="${HERE:-}/../skills/fix-issue/withheld.sh"
 TOKENS="${HERE:-}/../skills/fix-issue/run-tokens.sh"
+TECHNOLOGY="${HERE:-}/../skills/fix-issue/technology.sh"
 
 command -v jq >/dev/null 2>&1 || { echo "run-record: jq is required" >&2; exit 1; }
 [ -d "$STATE" ] || mkdir -p "$STATE" 2>/dev/null || { echo "run-record: cannot create $STATE" >&2; exit 1; }
@@ -63,6 +69,30 @@ log() { printf '%s run-record %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${MODE
 now() { date +%s; }
 read_input() { input="$(cat)"; session="$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null)"
   case "$session" in ''|*[!A-Za-z0-9._-]*) session="" ;; esac; }
+
+# What the run was given of its technologies, as the record holds it; nothing when it declares none. The state is the session's, or the one that the
+# next run set aside: its run_id says whose it is. It comes before what the profile said when the run began, since main can bring the declaration later.
+given_to() { # file
+  local id sess state got rc found="" twice=0 doubt=0
+  id="$(jq -r .run_id "$1")"; sess="$(jq -r .session_id "$1")"
+  for state in "$STATE/$sess.technologies.json" "$STATE/$sess.technologies.earlier."*; do
+    [ -e "$state" ] || continue
+    got="$(bash "$TECHNOLOGY" recorded "$state" "$id" 2>>"$LOG")"; rc=$?
+    if [ "$rc" -eq 0 ] && [ -n "$got" ]; then [ -z "$found" ] || twice=1; found="$got"
+    elif [ "$rc" -ne 1 ] || [[ "$state" == *.json ]]; then doubt=1; fi
+  done
+  if [ "$twice" -eq 1 ]; then echo null
+  elif [ -n "$found" ]; then printf '%s\n' "$found"
+  elif [ "$doubt" -eq 1 ] || [ "$(jq -r 'if has("technologies_declared") then .technologies_declared != false else false end' "$1")" = true ]; then echo null; fi
+}
+# Removes what was set aside for the runs of a session, once none of them is open
+settle_aside() { # session
+  local f
+  for f in "$STATE"/run-*.json; do
+    [ -e "$f" ] && [ "$(jq -r '.status + " " + .session_id' "$f")" = "open $1" ] && return 0
+  done
+  rm -f -- "${STATE:?}/$1.technologies.earlier."*
+}
 
 # Closes one run file: end time, cost share, Codex calls in the run's window.
 close_run() { # file end_epoch end_source
@@ -120,8 +150,9 @@ close_run() { # file end_epoch end_source
   elif w="$(timeout 15 bash "$TOKENS" --json --from "$start" --to "$end" "$transcript" 2>>"$LOG" \
       | jq -ce '{models, steps, subagents, context_first, context_peak, compactions}' 2>>"$LOG")"; then spent="$w"
   else log "the tokens of run $(jq -r .run_id "$f") were not read"; fi
+  local given; given="$(given_to "$f")"
   local tmp; tmp="$(mktemp)"
-  jq --argjson spent "$spent" --argjson seen "$seen" --argjson end "$end" --arg endiso "$(iso "$end")" --arg src "$src" --argjson share "$share" \
+  jq --arg given "$given" --argjson spent "$spent" --argjson seen "$seen" --argjson end "$end" --arg endiso "$(iso "$end")" --arg src "$src" --argjson share "$share" \
      --arg status "$status" --argjson calls "$calls" --argjson docker "$docker" --argjson reviews "$reviews" '
     .status = "closed" | .ended_epoch = $end | .ended_at = $endiso | .end_source = $src
     | .duration_seconds = ($end - .started_epoch)
@@ -131,7 +162,8 @@ close_run() { # file end_epoch end_source
     | .review_cycles = ([ $calls[] | select(.step != null and .cycle != null) ] | group_by(.step)
                         | map({ key: .[0].step, value: (map(.cycle) | max) }) | from_entries)
     | .claude_reviews = $reviews
-    | .docker = $docker | . + $seen | .claude_tokens = $spent | del(.transcript)
+    | .docker = $docker | . + $seen | .claude_tokens = $spent | del(.transcript, .technologies_declared)
+    | (if $given == "" then . else .technologies = ($given | fromjson) end)
     | .claude_cost = { estimated_usd: $share, status: $status, baseline: .cost_baseline,
                        note: "client-side estimate at list price from the status line; not a billed amount" }' \
      "$f" > "$tmp" && mv "$tmp" "$f"
@@ -193,7 +225,8 @@ publish() {
       | {schema, run_id, repository, issue, workspace, session_id, started_at, ended_at, end_source,
          duration_seconds, outcome, pull_request, stop_reason, attempts_before, attempt_limit,
          review_cycles, codex, claude_reviews, docker, claude_cost}
-        + (if has("steps") then {steps, alerts} else {} end) + (if has("claude_tokens") then {claude_tokens} else {} end)' "$f" > "$tmp.json"
+        + (if has("steps") then {steps, alerts} else {} end) + (if has("claude_tokens") then {claude_tokens} else {} end)
+        + (if has("technologies") then {technologies} else {} end)' "$f" > "$tmp.json"
     if [ "$existing" -eq 0 ]; then
       body="$(jq -r '"Run record: \(.outcome)\(if .pull_request then " #\(.pull_request)" elif .stop_reason then " (\(.stop_reason))" else "" end) on #\(.issue), \(.duration_seconds / 60 | floor) min, run \(.run_id)"' "$tmp.json")"
       { printf '%s\n\n```json\n' "$body"; jq . "$tmp.json"; printf '```\n'; } > "$tmp"
@@ -254,14 +287,17 @@ case "$MODE" in
     name="$(jq -r '.command_name // empty' <<<"$input")"; args="$(jq -r '.command_args // empty' <<<"$input")"
     [[ "$name" =~ (^|:)fix-issue$ ]] || exit 0
     issue="${args%% *}"; case "$issue" in ''|*[!0-9]*) exit 0 ;; esac
-    # First of all, so that nothing that fails below leaves them to this run: what the earlier one was given (technology.sh)
-    rm -f -- "$STATE/$session.technologies.json"
+    # First of all, so that nothing that fails below leaves them to this run: what the earlier one was given (technology.sh). It is set aside, since the
+    # record of that run, closed below or by another session if this hook stops here, is made from it
+    given="$STATE/$session.technologies.json"
+    [ ! -e "$given" ] || mv -f -- "$given" "$STATE/$session.technologies.earlier.$$" 2>/dev/null || rm -f -- "$given"
     rm -f -- "$STATE/$session.opened"   # the pull request of the session's earlier run (pr-checks.sh)
     t="$(now)"
     for f in "$STATE"/run-*.json; do
       [ -e "$f" ] || continue
       [ "$(jq -r '.status + " " + .session_id' "$f")" = "open $session" ] && close_run "$f" "$t" "next-run"
     done
+    settle_aside "$session"
     # From the repository root, as publish resolves the repository; the script's error is kept.
     counted="$(cd "$ROOT" && timeout 20 bash "$ATTEMPTS" "$issue" 2>>"$LOG")"; rc=$?
     before="$(sed -n 's/^attempts: \([0-9]*\) on.*/\1/p' <<<"$counted")"
@@ -274,15 +310,17 @@ case "$MODE" in
     if [ -s "$STATE/$session.cost.json" ] && [ "$(jq -r '.cost_usd // empty' "$STATE/$session.cost.json")" != "" ]; then
       cstart="$(jq -r .cost_usd "$STATE/$session.cost.json")"; base="snapshot"
     fi
+    declared="$(jq -c 'if type == "object" then has("technologies") else null end' "$BOUNDS" 2>/dev/null)"
+    case "$declared" in true|false) ;; *) declared=null ;; esac
     id="$session-$t"
-    jq -n --arg id "$id" --argjson issue "$issue" --arg ws "$(basename "$ROOT")" --arg sess "$session" \
+    jq -n --argjson declared "$declared" --arg id "$id" --argjson issue "$issue" --arg ws "$(basename "$ROOT")" --arg sess "$session" \
           --argjson t "$t" --arg tiso "$(iso "$t")" --arg before "$before" --arg limit "$limit" \
           --argjson cstart "$cstart" --arg base "$base" --arg transcript "$(jq -r '.transcript_path // empty' <<<"$input")" '
       {schema: "run-record/1", run_id: $id, issue: $issue, workspace: $ws, session_id: $sess,
        status: "open", started_epoch: $t, started_at: $tiso,
        attempts_before: (if $before == "" then null else ($before | tonumber) end),
        attempt_limit: (if $limit == "" then null else ($limit | tonumber) end),
-       cost_start_usd: $cstart, cost_baseline: $base, transcript: $transcript}' > "$STATE/run-$id.json"
+       cost_start_usd: $cstart, cost_baseline: $base, transcript: $transcript, technologies_declared: $declared}' > "$STATE/run-$id.json"
     # What run-watch.sh observes from here on: the event that brought us here is step 1
     jq -c '{run_id, issue, attempt: (if .attempts_before == null then null else .attempts_before + 1 end), limit: .attempt_limit,
             now: 1, steps: [{step: 1, name: "read", cycle: null, began: .started_epoch}],
@@ -313,6 +351,7 @@ case "$MODE" in
       [ -e "$f" ] || continue
       [ "$(jq -r '.status + " " + .session_id' "$f")" = "open $session" ] && close_run "$f" "$t" "session-end"
     done
+    [ -z "$session" ] || settle_aside "$session"
     publish
     exit 0
     ;;
@@ -328,6 +367,7 @@ case "$MODE" in
       st="$(jq -r .started_epoch "$f")"
       { [ -n "$end" ] && [ "$end" -ge "$st" ]; } || end="$st"
       close_run "$f" "$end" "recovered"
+      settle_aside "$s"
     done
     publish
     exit 0

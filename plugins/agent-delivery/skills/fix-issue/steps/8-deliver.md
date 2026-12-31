@@ -64,6 +64,16 @@ report of step 10, so that the maintainer reviews without re-running anything; "
 merging" is described below; "Review" keeps its box unticked, since it is the maintainer's to
 tick once they have read the full diff; "Closing" ends with `Closes #<issue>`.
 
+When a technology was given, "Verification" also holds, before `### Done when`, `<dir>/measure.md` as the last step 6 wrote it, and that step's line `Development server: ...`, word for
+word. Check the body, in its file, before the pull request is opened:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technology.sh measured body <file>
+```
+
+Exit `0`: go on. Exit `9`: take both from the latest step 6. Exit `10`: the work tree is not the one measured; run step 6 again. Exit `2`: follow what it prints, and open nothing
+before it passes.
+
 "Verification" ends with `### Done when` and a table `| Done when | Evidence |`, one row per line of the issue's "Done when" that this
 session proved: its number and its text, word for word on one line, a `|` written `\|`, then the evidence, in one sentence: the test's name, the file, or the
 command and what it printed. Leave out a line that nothing here proves, or that only the merge or a person can show: `after-merge.sh`,

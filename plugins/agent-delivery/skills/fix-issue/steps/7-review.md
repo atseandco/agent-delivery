@@ -66,8 +66,8 @@ error. When the product declares technologies, its file ends with what both revi
 ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technology.sh reviewers <dir>
 ```
 
-and give both inputs `<dir>/technology-reviewers.md` in place of `diff-focus.md`, when it exists. `review.sh mark` refuses an input that lacks this text (exit `2`), and says
-what to run. `diff-focus.test.sh` tests the script.
+and give both inputs `<dir>/technology-reviewers.md` in place of `diff-focus.md`, when it exists. `review.sh mark` refuses an input that lacks this text (exit `2`), or the
+table of the measures and the line on the development server of the latest output of step 6, and says what to run. `diff-focus.test.sh` tests the script.
 
 Then run the agreement review (`${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/agreement-review.md`, read again if it is no longer in the conversation) on `git diff main` with the latest
 output of step 6, the repository root replaced by `.` (One cycle, item 1), focused on
