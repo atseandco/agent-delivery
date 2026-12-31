@@ -548,6 +548,16 @@ cmd_pending() {
     | "\(.id)\t\(.priority)\t\(.title)"' "$obl"
 }
 
+# What the run was given of the technologies it writes (atseandco/agent-delivery#82, ADR-ORG-021). Both reviewers get it, and what is required comes
+# from the state of the run (technology.sh), never from a scratch file: an input that a script builds has it composed again here, and one that is
+# built by hand is refused without it, when it is marked and before any reviewer runs. The inputs of the other skills are not concerned.
+TECHNOLOGY_INPUT='^(plan-c[0-9]+|diff[0-9]?-c[0-9]+|plan-targeted)-(claude|codex)\.in$'
+read_guidance() { # <directory of the run> -> GUIDANCE, the file of that text, or empty
+  local rc=0; GUIDANCE=""
+  (cd "$REPO" && bash "$HERE/technology.sh" reviewers "$1") > /dev/null || rc=$?
+  case "$rc" in 0) [ ! -s "$1/technology-reviewers.md" ] || GUIDANCE="$1/technology-reviewers.md" ;; 1) ;; *) die 2 "the text of the technologies could not be composed, and no input is built without it" ;; esac
+}
+
 # Read markers (ADR-ORG-013): the reviewer subagent reads its input from a file, and nothing
 # but these markers shows that it read all of it. A marker is a line of its own, random,
 # that only reading the file gives: one after every MARK_EVERY lines, one after the last.
@@ -559,6 +569,9 @@ cmd_mark() {
   [ -f "$input" ] || die 2 "no such input: $input"
   [ -e "$markers" ] && die 2 "already marked, not marked again: $markers exists"
   grep -qxE -e "$MARKER_RE" -- "$input" && die 2 "already marked, not marked again: $input holds read markers"
+  if [[ "$(basename "$input")" =~ $TECHNOLOGY_INPUT ]]; then
+    (cd "$REPO" && bash "$HERE/technology.sh" holds "$input") || die 2 "not marked: what both reviewers must get of the technologies of this change is not verified in $input"
+  fi
   lines="$(awk 'END { print NR }' "$input")"
   count=$(( lines / MARK_EVERY + 1 ))
   mtmp="$(mktemp)"; tmp="$(mktemp)"
@@ -767,15 +780,18 @@ cmd_targeted() { # <dir> <claude|codex> <issue file> <plan file> <points.json>
   asked="$(jq -r '.[].id' <<< "$mine")"
   other="$(jq -r '.[].author.change' <<< "$mine" | { grep -owE -e "$FINDING_ID" || true; } | { grep -vxF -e "$asked" || true; } | sort -u | paste -sd, -)"
   [ -z "$other" ] || { echo "targeted: what changed names $other, which this input does not ask: say it without the identifier"; return 10; }
+  read_guidance "$(dirname "$call")"
   next="$call.in"
   { printf '%s\n' "Review the revised plan below against the issue, for the points listed after it and nothing else: a targeted check." "" \
       "This is neither the first nor the second cycle of the plan review, but the one targeted check that follows them (ADR-ORG-017 section 4). In \`resolutions\`, answer each identifier listed after the plan exactly once, and no other: resolved when the revised plan meets its criterion, unresolved otherwise, with the evidence. Do not review the rest of the plan again. A defect that the revision introduced is a regression. Another material defect that you meet while checking these points is reported with its priority, and is not a regression." \
       "" "# The issue" ""
-    cat "$issue"; printf '\n# The revised plan\n\n'; cat "$plan"; printf '\n# The points to check\n'
+    cat "$issue"; printf '\n# The revised plan\n\n'; cat "$plan"
+    if [ -n "$GUIDANCE" ]; then echo; cat "$GUIDANCE"; fi
+    printf '\n# The points to check\n'
     jq -r '.[] | "\n## \(.id) (\(.priority)): \(.title)\n\nYour finding, in the first cycle:\n\(.detail)\n\nIts criterion:\n\(.criterion)\n\nYour evidence in the second cycle, on the plan before this revision:\n\(.missing)\n\nWhat the author changed since:\n\(.author.change)"' <<< "$mine"
   } > "$next"
   cmd_scan "$next" || { rc=$?; rm -f -- "$next"; return "$rc"; }
-  cmd_mark "$next" > /dev/null
+  (cmd_mark "$next") > /dev/null || { rc=$?; rm -f -- "$next" "$next.markers"; return "$rc"; }
   jq -r '.[] | "\(.id)\t\(.priority)\t\(.title)"' <<< "$mine" > "$call.ids"
   echo "targeted: $(paste -sd, - <<< "$asked") for $r, in $next, scanned and marked"
 }

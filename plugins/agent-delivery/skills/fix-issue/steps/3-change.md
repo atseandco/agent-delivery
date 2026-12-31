@@ -17,6 +17,15 @@ issues that run side by side can be told apart. This forecast is neither a permi
 needs the maintainer's approval, and a run that needs a file outside it goes on, as the rest of the Scope allows, and names it in the
 pull request. An issue without them is worked on as before.
 
+Before you edit, create, rename or delete a file outside the plan, when the product declares technologies, compare it, then add it to `<dir>/plan-files.txt`:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technology.sh select <dir> edit <path>
+```
+
+Exit `4`: a technology is found late. Run `${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technology.sh give <dir>`, write or revise the part `Technology` of
+the plan from what it gives, and rework the code already written against it, before you go on. The other exit codes are those of step 2.
+
 ## 5. Cover the change with tests
 
 For a change in behaviour, write the test first and show it failing against the
@@ -34,6 +43,14 @@ cannot start over it.
 
 ## 6. Verify, and show the output
 
+First of all, when the product declares technologies, compare what the work tree changes with what was given. Fetch `main` (`git fetch origin main`), then:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technology.sh select <dir> work-tree
+```
+
+Exit `4`: a technology is late. Do what step 4 says, then begin step 6 again. After the rebase of step 9, `rebased` takes the place of `work-tree`, as that step says.
+
 Find the verification rules the change triggers, from the paths it changes:
 
 ```bash
@@ -47,6 +64,7 @@ rule covers is verified by the checks named in the issue's Proof.
 
 Send the whole output of each command to a file of the scratch directory, and show its exit code, its counts and each failure
 (SKILL.md, What enters the conversation); do not assert that it passed. If anything fails, fix it and run
-again before going further. Join these files into one: step 7 sends all of it to the reviewers. Once it passes, record what it verified:
+again before going further. Join these files into one: step 7 sends all of it to the reviewers. When a technology was late,
+put the revised part `Technology` at the head of that file. Once it passes, record what it verified:
 `bash ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/verified-diff.sh record <output>` (it marks every new,
 non-ignored file intent-to-add, as step 7 does).

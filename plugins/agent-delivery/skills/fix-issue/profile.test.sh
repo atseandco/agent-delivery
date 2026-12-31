@@ -284,5 +284,22 @@ variant '.deployments = ["staging"]'; expect "deployments: valid" 0 "$(run check
 bad "deployments: empty"                 '.deployments = []'                               'deployments: not'
 bad "deployments: not names"             '.deployments = [1]'                              'deployments: not'
 
+# ---- technologies (atseandco/agent-delivery#82) ----------------------------------------------------------------------
+TE='.technologies = [{name: "nextjs", root: "web/app", paths: ["web/**"], measure: "pnpm measure"}]'
+variant "$TE"; expect "technologies: valid" 0 "$(run check)"
+variant "$TE | .technologies += [.technologies[0] | .root = \".\"]"; expect "technologies: the same name at another root, the work tree's own" 0 "$(run check)"
+bad "technologies: not a list"           '.technologies = {}'                              'technologies: not'
+bad "technologies: empty"                '.technologies = []'                              'technologies: not'
+bad "technologies: not an object"        '.technologies = ["nextjs"]'                      'technologies[0]: not an object'
+bad "technologies: unknown name"         "$TE | .technologies[0].name = \"cobol\""         'technologies[0].name: "cobol", unknown technology, expected one of nextjs'
+for k in name root paths measure; do bad "technologies: no $k" "$TE | del(.technologies[0].$k)" "technologies[0].$k: missing"; done
+bad "technologies: unknown key"          "$TE | .technologies[0].ceiling = 1"              'technologies[0].ceiling: unknown key'
+for v in /etc ../x a/../b web/ ./web ""; do bad "technologies: root $v" "$TE | .technologies[0].root = \"$v\"" 'technologies[0].root: not'; done
+bad "technologies: no glob"              "$TE | .technologies[0].paths = []"               'technologies[0].paths: not'
+for v in '/web/**' '../web/**' 'web/../x/**' './web/**' 'web//**' 'web/' 'web/**\nx'; do bad "technologies: glob $v" "$TE | .technologies[0].paths = [\"docs/**\", \"$v\"]" 'technologies[0].paths: not'; done
+bad "technologies: a blank measure"      "$TE | .technologies[0].measure = \"  \""         'technologies[0].measure: not'
+bad "technologies: a measure on two lines" "$TE | .technologies[0].measure = \"a\\nb\""   'technologies[0].measure: not'
+bad "technologies: twice at a root"      "$TE | .technologies += .technologies"            'technologies: nextjs at web/app twice'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

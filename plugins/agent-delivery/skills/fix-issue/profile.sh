@@ -20,7 +20,7 @@
 #   profile.sh regex <glob>...  prints the anchored ERE of each glob, one per line, as the other commands match it
 #
 # The profile is AGENT_PROFILE, or else .claude/agent-profile.json at the root of the git work
-# tree. Its format is "agent-profile/1"; every key but business_process, sensitive_areas, critical_areas, shared_resources, review_topics, board, risk_classes, deployments and launch_limits is required, no
+# tree. Its format is "agent-profile/1"; every key but business_process, sensitive_areas, critical_areas, shared_resources, review_topics, board, risk_classes, deployments, launch_limits and technologies is required, no
 # other is accepted, and "$comment" is allowed at its top level and in each table entry:
 #   repository          "<owner>/<name>"
 #   logins              { agent, maintainer }: the GitHub logins whose comments the tooling trusts
@@ -56,6 +56,10 @@
 #   launch_limits       optional, read by identity/claude-agent.sh next (atseandco/agent-delivery#48): { in_progress: how many issues may be
 #                         under way at once, 1 or more, exclusive: [name of shared_resources that one issue at a time may take] },
 #                         at least one of them. Without it, nothing limits a launch
+#   technologies        optional, read by technology.sh (atseandco/agent-delivery#82): [ { name: of a guide of the plugin, technologies/<name>.md,
+#                         root: directory of the application whose dependencies are read, "." for the work tree's own, paths: [glob], the files of that
+#                         technology, measure: the one command that shows its result, on one line; checked here, not run yet } ], at least one, each
+#                         name once at a root. Without it, a run is given no such guide
 # Paths are relative to the work tree's root, never absolute and never through "..". In a glob,
 # "**" alone is any path, "**/" any number of directories, a trailing "/**" anything below the
 # directory, "*" anything within one path segment.
@@ -91,7 +95,7 @@ problems() {
         end;
     if type != "object" then "(root): not an object" else
     ["schema","repository","logins","decisions_index","issues","protected_paths","verification","run_bounds"] as $top
-    | only($top + ["business_process", "sensitive_areas", "critical_areas", "shared_resources", "review_topics", "board", "risk_classes", "deployments", "launch_limits"]; ""), need($top; ""),
+    | only($top + ["business_process", "sensitive_areas", "critical_areas", "shared_resources", "review_topics", "board", "risk_classes", "deployments", "launch_limits", "technologies"]; ""), need($top; ""),
       (if has("schema") and .schema != "agent-profile/1" then "schema: \(.schema | tojson), expected \"agent-profile/1\"" else empty end),
       (if has("repository") and (.repository | type == "string" and test("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$") | not) then "repository: not \"<owner>/<name>\"" else empty end),
       (.logins // null | if . == null then empty elif type != "object" then "logins: not an object" else
@@ -170,6 +174,17 @@ problems() {
          (if has("in_progress") and (.in_progress | nat and . > 0 | not) then "launch_limits.in_progress: not an integer, 1 or more" else empty end),
          (if has("exclusive") | not then empty elif .exclusive | strs and length > 0 | not then "launch_limits.exclusive: not a non-empty list of names"
           else .exclusive[] | select(IN($names[]) | not) | "launch_limits.exclusive: \(tojson) is not a resource of shared_resources" end)
+         end end),
+      (if has("technologies") | not then empty else ["nextjs"] as $known | .technologies | if type != "array" or length == 0 then "technologies: not a non-empty list" else
+         (to_entries[] | .key as $i | .value | "technologies[\($i)]" as $at
+          | if type != "object" then "\($at): not an object" else
+              only(["name","root","paths","measure"]; "\($at)."), need(["name","root","paths","measure"]; "\($at)."),
+              (if has("name") and (.name | IN($known[]) | not) then "\($at).name: \(.name | tojson), unknown technology, expected one of \($known | join(", "))" else empty end),
+              (if has("root") and (.root | rel and (test("[\\n\\r]|^\\./|/$|//") | not) | not) then "\($at).root: not a relative path inside the work tree, without a last slash" else empty end),
+              (if has("paths") and (.paths | strs and length > 0 and all(.[]; test("[\\n\\r]|^/|//|/$|(^|/)\\.\\.?(/|$)") | not) | not) then "\($at).paths: not a non-empty list of globs from the root, without a first or a last slash, . or .." else empty end),
+              (if has("measure") and (.measure | type == "string" and test("[^[:space:]]") and (test("[\\n\\r]") | not) | not) then "\($at).measure: not one command on one line" else empty end)
+            end),
+         ([.[] | objects | select((.name | type) == "string" and (.root | type) == "string") | [.name, .root]] | group_by(.)[] | select(length > 1) | "technologies: \(.[0][0]) at \(.[0][1]) twice")
          end end)
     end' "$1"
 }

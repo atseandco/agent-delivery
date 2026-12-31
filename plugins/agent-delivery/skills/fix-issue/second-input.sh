@@ -222,7 +222,9 @@ input_of() { # <issue number> <first output> <check's error, or empty>. 1 when a
     "${TREE[@]}" diff --name-status --no-renames main -- || return 1
   else printf '\n# The diff\n\n'; "${TREE[@]}" diff "${DIFF_OPTIONS[@]}" main -- || return 1; fi
   printf '\n# The latest output of the verification\n\n'; cat -- "$OUTPUT" || return 1
-  if [ -s "$FOCUS" ]; then echo; cat -- "$FOCUS" || return 1; fi
+  # The text of the technologies ends that file; it is taken from the run's state alone, so that one of an earlier cycle never stays beside it
+  if [ -s "$FOCUS" ]; then echo; awk '$0 == "# The technologies of this change" { exit } { print }' "$FOCUS" || return 1; fi
+  if [ -n "$GUIDANCE" ]; then echo; cat -- "$GUIDANCE" || return 1; fi
   if [ -s "$SIDE/ids" ]; then
     printf '\n# What you left open in the first cycle\n\nIn `resolutions`, answer each identifier below exactly once, and no other: resolved or unresolved, with the evidence.\n'
     asked "$2" || return 1
@@ -274,6 +276,7 @@ cmd_second() { # <dir>/diff-c2 <issue number> [option...]
   if [ "$WORD" = same ]; then f="$first-codex.json"
   else
     [ "${#TREE[@]}" -gt 0 ] || read_tree || die 2 "cannot read the work tree"
+    read_guidance "$dir"
     f="$next.in"; input_of "$issue" "$first-codex.json" "$wrong" > "$SIDE/input" || die 2 "cannot build the input"
     log="$(tr -d '\0' < "$SIDE/input")"; printf '%s\n' "${log//"$REPO"/.}" > "$f"
     cmd_scan "$f" || { rc=$?; rm -f -- "$f"; return "$rc"; }

@@ -256,6 +256,25 @@ ok "fix-issue: SKILL.md holds the rules of the whole run" '(for h in "What is ne
 ok "fix-issue: an exit code other than 0 of a review is read in its file" 'flat < "$FX/agreement-review.md" | grep -qE "other than .0.*agreement-exits.md"'
 ok "design-bp: SKILL.md gives the file of each mode" '(for r in "explore explore" "write write" "revise deliver"; do set -- $r; grep -E "^- \`$1\`" "$BK" | grep -qF "steps/$2.md" || { echo "  no file for $1"; exit 1; }; done)'
 ok "README: 1.23.0, the tokens of a session, and the record's key" 'grep -qF "| 1.23.0 |" "$ROOT/README.md" && grep -qF "agent-delivery-tokens" "$ROOT/README.md" && grep -qF "\`claude_tokens\`" "$ROOT/README.md"'
+# The technology that a change is written in (atseandco/agent-delivery#82, ADR-ORG-021)
+TS='technology.sh'; guides="$(cd "$FX/technologies" && ls -- *.md | sed 's/\.md$//' | sort | paste -sd, -)"
+ok "technologies: profile.sh knows the guides that the plugin holds, no other" '[ -n "$guides" ] && [ "$(sed -n "s/.*else \[\(.*\)\] as \$known | \.technologies.*/\1/p" "$FX/profile.sh" | tr -d "\" " | tr "," "\n" | sort | paste -sd, -)" = "$guides" ]'
+ok "technologies: one hook for each, after a compaction alone" '[ "$(jq -r ".hooks.SessionStart[] | select(.matcher == \"compact\") | .hooks[].command" "$PLUG/hooks/hooks.json" | sed "s/.*restore //" | sort | paste -sd, -)" = "$guides" ]'
+ok "step 2: found and given before the plan, a change of one sentence included" 'section 2 3 | flat | grep -qE "$TS declared.*$TS select <dir> places <dir>/plan-places.txt.*$TS give <dir>.*described in one sentence"'
+ok "step 2: the files of the plan, each time that the list is written, carried findings included, before it is posted" 'section 2 3 | flat | grep -E "$TS select <dir> plan <dir>/plan-files.txt.*run-plan.sh post \\\$ARGUMENTS <continue" | grep -qF "after the last cycle"'
+ok "step 2: what the plan says of it, and of a page that is not found" 'section 2 3 | flat | grep -F "\`Technology\`" | grep -F "not concerned" | grep -qF "is not relied on"'
+ok "step 2: a package that cannot be read, and what is done once" 'section 2 3 | flat | grep -E "Exit .5.{0,200}once" | grep -qE "reason .failure"'
+ok "step 4: a file outside the plan, before its edit" 'section 4 5 | flat | grep -qE "Before .{0,60}outside the plan.*$TS select <dir> edit"'
+ok "step 6: the work tree first of all, main fetched, and what is late" 'section 6 7 | flat | grep -E "git fetch origin main.*$TS select <dir> work-tree.*profile.sh verify main" | grep -F "late" | grep -qF "head of"'
+ok "step 7: the text of the technologies when diff-focus fails" 'section 7 8 | flat | grep -qE "$TS reviewers <dir>.*technology-reviewers.md"'
+ok "step 9: after the rebase, before the push, and how the run stops" 'section 9 10 | flat | grep -E "$TS select <dir> rebased.*Push the branch alone" | grep -qE "Exit .8.{0,200}main-moved"'
+ok "both inputs of the plan's review get it too" 'cycle | grep -qF "in step 2, the content of \`<dir>/technology-reviewers.md\`"'
+ok "main-moved: said wherever it is defined" '(for f in stops.md declare-stop.sh attempts.sh; do flat < "$FX/$f" | tr -d "#" | tr -s " " | grep -qE "main-moved.{0,400}technolog" || { echo "  not in $f"; exit 1; }; done)'
+ok "reviewer: knows this text too" 'flat < "$PLUG/agents/reviewer.md" | grep -qF "the technologies of the change"'
+ok "after a compaction: SKILL.md says that it comes back" 'flat < "$FX/SKILL.md" | grep -qE "$TS give.{0,120}comes back"'
+ok "design-bp and design: nothing of it" '! grep -rqE "technology\.sh|technologies/" "$PLUG/skills/design-bp" "$PLUG/skills/design"'
+ok "README: 1.32.0, the key, its example, the order and the way back" 'grep -qF "| 1.32.0 |" "$ROOT/README.md" && grep -qF "## The technology a change is written in" "$ROOT/README.md" && grep -qF "\"technologies\": [" "$ROOT/README.md" && grep -F "| 1.32.0 |" "$ROOT/README.md" | grep -F "never before" | grep -qF "moves the pin back"'
+ok "ADR-ORG-021: in the index, and the next number" 'grep -F "ADR-ORG-021-a-session-gets-the-knowledge-of-the-technology-it-writes.md" "$ROOT/docs/decisions/decisions-index.md" | grep -qF accepted && grep -qF "Next: ADR-ORG-022" "$ROOT/docs/decisions/decisions-index.md" && [ -f "$ROOT/docs/decisions/ADR-ORG-021-a-session-gets-the-knowledge-of-the-technology-it-writes.md" ]'
 # Whether the foundations are enough, before a design (atseandco/agent-delivery#52)
 FO="$PLUG/skills/design-bp/steps/foundations.md"; fo() { flat < "$FO" 2>/dev/null; }
 ok "design-bp: the foundations come after the triage and before the split" 'part "## 2" "## 3" | flat | grep -qE "### Triage.*### The foundations.*foundations.md.*### The split"'
@@ -267,7 +286,7 @@ ok "README: 1.28.0, the step, its record and the board" 'grep -qF "| 1.28.0 |" "
 ok "README: 1.29.0, the quota of the second reviewer, its thresholds as the file holds them" 'grep -qF "| 1.29.0 |" "$ROOT/README.md" && grep -qF "## What is left of the second reviewer" "$ROOT/README.md" && [ "$(jq -r "[.refuse, .warn, .beside] | map(\"\(.five_hours) | \(.week)\") | join(\";\")" "$PLUG/skills/fix-issue/codex-quota.json")" = "$(sed -n "s/^| \`\(refuse\|warn\|beside\)\`[^|]*| \([0-9]*\) | \([0-9]*\) |$/\2 | \3/p" "$ROOT/README.md" | paste -sd ";" -)" ]'
 ok "README: 1.30.0, what the reviewer opened" 'grep -qF "| 1.30.0 |" "$ROOT/README.md" && grep -qF "\`readings\`" "$ROOT/README.md"'
 ok "README: 1.31.0, a call without web, subagent or memory" 'grep -qF "| 1.31.0 |" "$ROOT/README.md" && grep -qF -e "--web-search disabled --no-subagents --no-read-memories" "$ROOT/README.md"'
-ok "plugin.json: 1.31.1" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.31.1 ]'
+ok "plugin.json: 1.32.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.32.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

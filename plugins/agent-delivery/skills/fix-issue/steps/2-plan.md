@@ -39,6 +39,36 @@ maintainer nor the agent, a record or a check that is not there) or `2`: declare
 reason `failure`, with the line printed, and stop for the maintainer. Never copy a check by hand.
 `design-checks.test.sh` tests the script.
 
+Then, before anything is planned, get the knowledge of the technologies that the change touches, when the product declares some (`technologies`
+in the profile):
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technology.sh declared
+```
+
+Exit `1`: it declares none. Skip whatever this step and the next ones say of `technology.sh`, but its command after the rebase of step 9, since `main` may bring the first declaration. Exit `3`: the profile is missing or invalid; stop as
+step 1 says. Exit `0`: from the Scope, its forecast, the earlier plan and a search of the code, write to `<dir>/plan-places.txt` each place where the change is expected and no other, one a line, a plain path from the root and nothing else on the
+line: a file, there or to come, or a directory that ends with `/`. Then:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technology.sh select <dir> places <dir>/plan-places.txt
+```
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technology.sh give <dir>
+```
+
+- `select`, exit `0`: nothing is left to give. Exit `4`: it names what is; run `give` before anything else. Exit `6`: it names each directory that says nothing,
+  because its files do not all answer alike or because none is tracked yet; name the directories or files below it, then run `select <dir> again`.
+- `give`, exit `0`: read all that it gives, and the whole file when one line names a file. Exit `5`: the package installed cannot be read, is too old or has no
+  documentation, and nothing was given; install the dependencies as the product says, once, and run `give` again. Still refused, or exit `7` (the text is too long to come
+  back after a compaction): declare the stop with reason `failure`, with the line printed.
+- Exit `2` of either: follow what it prints; when that does not settle it, the same stop. A list that is refused, by exit `2` or `6`, takes back all that was given,
+  and a state that is lost proves nothing: correct the list, then run `select <dir> again`, which reads `<dir>/plan-places.txt`, `<dir>/plan-files.txt` and the work tree, then `give`. Keep both files.
+
+What is given is an index of `${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technologies/nextjs.md` or of another file beside it: the pages it names are those of the installed version, to
+open before you choose. `technology.test.sh` tests the script.
+
 If the diff can be described in one sentence, skip the rest of this step and say so, after two things. List
 and check the files it changes, as below: these files are checked all the same. And with design checks, write the obligations:
 
@@ -50,6 +80,9 @@ Otherwise - the approach is uncertain, the change spans several files, or the co
 unfamiliar - write a short plan in the conversation, never in a repository file: the
 files to touch, the order of work, the tests, and the decisions in the decisions index
 (`${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/profile.sh get decisions_index`) that bear on the change.
+When a technology was given, the plan has a part `Technology`: for each question of the guide that the change touches, the choice, the page read,
+by its path under the documentation directory and never by the machine's, and the lines relied on, quoted; the other questions in one line, `not concerned`. A page
+said `NOT FOUND` is not relied on: name the page opened in its place, or say that none was found.
 A change that needs to loosen a quality rule (a severity lowered, a warning ignored, a test skipped or deleted)
 says so in the plan, with why the code cannot avoid it, so that this step judges it first.
 
@@ -76,6 +109,15 @@ ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/protected-paths.sh approved <issue> --fil
      because a path is a withheld point (exit `15`), name that path in the conversation alone.
 - Exit `2`: the check was not made, and nothing is approved. Correct a list that it refuses, and run it again; for anything else, declare the
   stop with reason `failure`.
+
+When the product declares technologies, compare the same list with what was given, each time that it is written, a revision after the last cycle and a change of one
+sentence included, and always before the plan is posted and the branch created:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technology.sh select <dir> plan <dir>/plan-files.txt
+```
+
+Its exit codes are those above. At `4`, run `give`, then complete the part `Technology` before going on.
 
 Never post an approval, edit a comment or the issue's body to obtain one, nor ask another session to. When the maintainer asks this session to go
 on, run the same check again, never on their word alone: at exit `0`, go on from there, in the same step. A run whose step 2 has no review posts its plan

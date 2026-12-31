@@ -10,7 +10,7 @@ R="$HERE/review.sh"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 # The parts run side by side, each in a process and a product of its own; one alone: second-input.test.sh <part>
 if [ $# -eq 0 ]; then
-  parts="rules areas files version same input calls"
+  parts="rules areas files version same input calls technology"
   for p in $parts; do bash "$0" "$p" > "$W/$p.out" 2>&1 & done; wait
   for p in $parts; do grep -v '^== ' "$W/$p.out"; tail -1 "$W/$p.out" | grep -q '^== ' || echo "FAIL the part $p did not end"; done > "$W/all"
   cat "$W/all"; passed="$(grep -c '^PASS' "$W/all")"; failed="$(grep -c '^FAIL' "$W/all")"
@@ -240,6 +240,24 @@ rm "$W/unread"; (cd "$P" && bash "$R" repeat "$D/diff-c2-codex") > "$W/log" 2>&1
 take open; edit; second; output '[]' '[["X1","resolved"]]' > "$W/answer.json"; send diff-c2-codex; expect "an identifier left out of the answer" 5 $?; ok "  it is named" 'grep -qF "not answered O1" "$W/log"'
 take open; edit; second; rm -f "$W/calls"; echo "nothing else to see" >> "$D/diff-c2-codex.in"; send diff-c2-codex; expect "an input changed since the script built it" 2 $?; ok "  is not sent" '[ ! -e "$W/calls" ]'
 take open; edit; { echo "Only this."; } > "$D/diff-c2-codex.in"; mark "$D/diff-c2-codex.in"; printf 'X1\tP1\tt\n' > "$D/diff-c2-codex.ids"; send diff-c2-codex; expect "an input that the script did not build" 2 $?; ok "  is not sent, and the way is said" '[ ! -e "$W/calls" ] && grep -qF "review.sh second" "$W/log"'
+fi
+
+# ---- the text of the technologies (atseandco/agent-delivery#82) ------------------------------------------------------------------
+if part technology; then
+back; jq '.technologies = [{name: "nextjs", root: "web", paths: ["docs/**"], measure: "m"}]' "$P/.claude/agent-profile.json" > "$W/p" && cp "$W/p" "$P/.claude/agent-profile.json"
+echo node_modules/ >> "$P/.gitignore"; mkdir "$P/web"; echo w > "$P/web/w"; g add -A; g commit -qm tech; g update-ref refs/heads/main work; export CLAUDE_CODE_SESSION_ID=s1
+begin open "$OPEN" "$CLEAN"; I='$D/diff-c2-codex.in'; REV='$D/technology-reviewers.md'; ST="$RUN_LOG_DIR/s1.technologies.json"
+give() { mkdir -p "$P/web/node_modules/next/dist/docs/app"; echo '{"name":"next","version":"16.5.3"}' > "$P/web/node_modules/next/package.json"; echo p > "$P/web/node_modules/next/dist/docs/app/x.md"
+  rm -f "$ST"; echo "$1" > "$D/list"; (cd "$P" && { bash "$HERE/technology.sh" select "$D" places "$D/list"; bash "$HERE/technology.sh" give "$D"; }) > /dev/null 2>&1; }
+once() { ok "  the text of the technologies, once and whole" "[ \"\$(grep -cxF '# The technologies of this change' $I)\" = 1 ] && [[ \"\$(< $I)\" == *\"\$(< $REV)\"* ]]"; }
+take open; edit; give docs/a.md; second; expect "a correction" 0 $?; ok "  its word is the one it has without a technology" 'grep -qE "^second: correction; rule: .+at most half" "$W/log"'; once
+take open; edit; give docs/a.md; rm "$D/diff-focus.md" "$D/technology-reviewers.md"; second; expect "neither diff-focus.md nor the text of the reviewers is there" 0 $?; once
+take open; edit; give docs/a.md; cat "$D/technology-reviewers.md" >> "$D/diff-focus.md"; second; expect "diff-focus.md holds it already" 0 $?; once
+take open; edit; give docs/a.md; { cat "$W/focus"; echo; cat "$D/technology-reviewers.md"; } > "$D/diff-focus.md"; echo '{"name":"next","version":"16.4.0"}' > "$P/web/node_modules/next/package.json"
+(cd "$P" && { bash "$HERE/technology.sh" select "$D" places "$D/list"; bash "$HERE/technology.sh" give "$D"; }) > /dev/null 2>&1; second; expect "diff-focus.md is of an earlier cycle" 0 $?; once; ok "  the current one, and the rest of the file" "grep -qF 'version 16.4.0' $I && ! grep -qF 'version 16.5.3' $I && grep -qF 'from diff-focus' $I"
+take open; seq 30 >> "$P/docs/a.md"; give docs/a.md; : > "$D/diff-focus.md"; second; ok "the whole diff, diff-focus.md empty" 'grep -qE "^second: whole; rule: .+more than half" "$W/log"'; once
+take open; edit; give docs/a.md; echo web/w > "$D/list"; (cd "$P" && bash "$HERE/technology.sh" select "$D" plan "$D/list") > /dev/null 2>&1; second; expect "a selection that is empty" 0 $?; ok "  adds nothing" "! grep -qF 'The technologies of this change' $I"
+take open; edit; give docs/a.md; echo '{' > "$ST"; second; expect "the text cannot be composed" 2 $?; ok "  no input is built" "[ ! -e $I ] && [ ! -e '$D/diff-c2-codex.input.json' ]"
 fi
 
 echo "== $pass passed, $fail failed"

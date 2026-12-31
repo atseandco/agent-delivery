@@ -34,7 +34,7 @@ ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/declare-stop.sh <issue> <reason> <value> 
 required file that step 1 found missing or invalid; `reviewer-unavailable` for `review.sh`
 exit `6` or `7` (The exit codes of a review, which says how the same session then goes on); these two and `attempts` itself are never counted as an
 attempt; `main-moved` for the rebase of step 9 stopped on a
-conflict, which counts as an attempt only beyond `main_moved_free_stops_per_issue` in
+conflict, or bringing into the change a technology that the run was not given (step 9), which counts as an attempt only beyond `main_moved_free_stops_per_issue` in
 the repository profile (issue #465); `review` for the review cap, a disagreement or a
 reviewer that did not come back; `decision` for an open decision, a question only the
 maintainer or the client can answer, or a protected path that is not approved; `failure` for anything else. `<value>` and `<limit>`

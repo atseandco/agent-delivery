@@ -88,6 +88,7 @@ bash plugins/agent-delivery/skills/fix-issue/run-tokens.test.sh
 bash plugins/agent-delivery/skills/fix-issue/second-input.test.sh # needs pnpm and the npm registry
 bash plugins/agent-delivery/skills/fix-issue/security-pass.test.sh # needs pnpm and the npm registry
 bash plugins/agent-delivery/skills/fix-issue/settle.test.sh      # needs pnpm and the npm registry
+bash plugins/agent-delivery/skills/fix-issue/technology.test.sh
 bash plugins/agent-delivery/skills/fix-issue/verified-diff.test.sh
 bash plugins/agent-delivery/skills/fix-issue/withheld.test.sh
 bash ci/check-review-schema.test.sh

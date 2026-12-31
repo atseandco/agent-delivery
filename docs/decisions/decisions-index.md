@@ -9,7 +9,7 @@ The decisions that govern the tooling, in this repository and in every product t
 - A decision is `ADR-ORG-NNN-<kebab-case-slug>.md`, in `docs/decisions/`. The series began in
   michaelatsey/saas-btp and goes on here: from 2026-12-27, the next number about the tooling is given
   by this index. A number is never reused.
-- Taken: 001 to 013 and 015 to 020; 014 is kept for #65. **Next: ADR-ORG-021.** A decision of saas-btp
+- Taken: 001 to 013 and 015 to 021; 014 is kept for #65. **Next: ADR-ORG-022.** A decision of saas-btp
   about itself alone takes its number here too, by a row in "Numbers given elsewhere".
 - Each starts with its title, then `Status:` (`proposed` or `accepted`), `Date:`, `Supersedes:` and
   `Refs:`, then Context, Decision, Consequences and Alternatives considered.
@@ -41,6 +41,7 @@ part cited. Only an active decision is cited as applying.
 | [ADR-ORG-018](ADR-ORG-018-business-processes-designed-with-design-bp.md) | A Business Process is designed with `/agent-delivery:design-bp`: two models split the feature, the maintainer answers the business questions | In the products: this repository holds no Business Process. | accepted | 2026-12-23 |
 | [ADR-ORG-019](ADR-ORG-019-second-cycle-reads-the-correction.md) | The second reviewer's second cycle at the diff review reads the correction | As written. | accepted; applies from agent-delivery 1.21.0 | 2026-12-25 |
 | [ADR-ORG-020](ADR-ORG-020-the-maintainers-mandate.md) | The maintainer's mandate: what is delegated once, and what still asks for him | As written. | accepted; the sheet applies once agent-delivery#47 is pinned | 2026-12-26 |
+| [ADR-ORG-021](ADR-ORG-021-a-session-gets-the-knowledge-of-the-technology-it-writes.md) | A session gets the knowledge of the technology it writes | Written here. | accepted; the measure and its record (§5) come with a later issue | 2026-12-30 |
 
 ## Numbers given elsewhere
 

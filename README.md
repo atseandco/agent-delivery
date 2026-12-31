@@ -755,6 +755,39 @@ One key of the profile gives the paths of each topic, and those of the quality r
 What the list does not see: a test taken out of a file that stays; a rule loosened in a file that the profile does not name, in a form that the script does not know; a
 suppression that moves within its own file, which is only counted. It reads each line alone, so that a line of a string or of a comment that spans several lines may be listed for nothing.
 
+## The technology a change is written in
+
+A session writes a framework from memory, and its memory is of another version. When a product says which technologies it uses, a `fix-issue` run gets a
+short guide for each one that its change touches, before it plans: the choices that cost speed or security, the question to answer for each, and the pages of the
+documentation that the installed package holds, by their real path. The guide holds no rule of the framework and no ceiling: the documentation of the installed
+version says the first, the product's `CLAUDE.md` and `AGENTS.md` the second. The plan says what was chosen, from which page, with the lines quoted. The decision is
+[ADR-ORG-021](docs/decisions/ADR-ORG-021-a-session-gets-the-knowledge-of-the-technology-it-writes.md). An example, with invented values:
+
+```json
+"technologies": [
+  { "name": "nextjs", "root": "web", "paths": ["web/**"], "measure": "pnpm --dir web run measure" }
+]
+```
+
+`name` is that of a guide of `skills/fix-issue/technologies/`: `nextjs` is the only one yet. `root` is the application whose `node_modules` are read, `paths` its files, `measure` the one
+command that shows the result: it is checked, and nothing runs it yet. Two applications are two entries.
+
+`technology.sh` finds what a change touches three times: from the places where the work is expected, before the plan; from the files of the plan; from the work tree,
+at step 6. What is found late is given all the same, the plan and the code are reworked, and both reviewers are told. They get a text of their own, where to look and
+never what blocks; `review.sh mark` refuses an input that lacks it, even when the profile is lost during the run. After a compaction, a hook puts the same text back in the conversation, or says what is missing and how to get it back.
+
+What a product needs first:
+
+- the package installed where a run works, before it starts, and at a version whose package holds its documentation: Next.js 16.2 or later;
+- the measuring command, which the key asks for, and the product's own ceilings, in its `CLAUDE.md` or `AGENTS.md`;
+- the pin at 1.32.0 or later, in the same pull request as the key or before it.
+
+When a run stops on it: a package that cannot be read is installed once, then the run stops with the reason `failure`; a rebase that brings another technology into the change
+stops it with `main-moved`, before the branch leaves the computer. A text over the 10,000 characters that a hook can give back is refused before the plan (exit `7`): give the
+applications shorter paths, or declare fewer of them for one change, and say so in an issue of this repository.
+
+What is not guaranteed: that the session lists the right places, which the plan's files, then the work tree, catch; that it follows what it read, which the reviewers judge.
+
 ## Enable it in a product
 
 One pull request in the product's repository.
@@ -783,7 +816,7 @@ One pull request in the product's repository.
 
 2. `.claude/agent-profile.json`, the product's profile, format `agent-profile/1`: the repository, the
    agent's and the maintainer's logins, the decisions index, the issues convention, the protected
-   paths, the verification rules and the run bounds; `business_process`, for `design-bp`, `sensitive_areas`, for the [security pass](#security-in-a-delivery), `critical_areas`, for the [levels of the calls to Codex](#the-levels-of-the-calls-to-codex), `shared_resources`, for the [code areas](#the-code-areas-of-an-issue), `review_topics`, for the [quality rules and the topics of a review](#the-quality-rules-a-diff-touches), `risk_classes`, for the [daily sheets](#see-each-day-what-is-ready-to-merge), `deployments`, for the [proof of a merge](#after-a-merge), and `launch_limits`, for the [next piece of work](#start-the-next-piece-of-work), are optional. The header of
+   paths, the verification rules and the run bounds; `business_process`, for `design-bp`, `sensitive_areas`, for the [security pass](#security-in-a-delivery), `critical_areas`, for the [levels of the calls to Codex](#the-levels-of-the-calls-to-codex), `shared_resources`, for the [code areas](#the-code-areas-of-an-issue), `review_topics`, for the [quality rules and the topics of a review](#the-quality-rules-a-diff-touches), `risk_classes`, for the [daily sheets](#see-each-day-what-is-ready-to-merge), `deployments`, for the [proof of a merge](#after-a-merge), `launch_limits`, for the [next piece of work](#start-the-next-piece-of-work), and `technologies`, for [the technology a change is written in](#the-technology-a-change-is-written-in), are optional. The header of
    [`profile.sh`](plugins/agent-delivery/skills/fix-issue/profile.sh) describes every key;
    `profile.sh check`, run in the product's work tree, names each key at fault. A run stops at
    step 1 when the profile is missing or invalid.
@@ -873,6 +906,7 @@ fixes the repository.
 | Nothing: `launch_limits` is optional, and without it nothing limits `claude-agent next`. **An earlier version refuses a profile that has it**: add it in the pull request that moves the pin to 1.25.0 or later, never before, and take it out in one that moves the pin back. In the workspaces table of a computer, `next`, `board`, `daily` and `after-merge` can no longer name a workspace. A run record tells a stop only when a login of the profile declared it | 1.25.0 |
 | Nothing. In the workspaces table of a computer, `dispatch` can no longer name a workspace. `claude-agent dispatch` needs a machine of its own: see [Go on without anyone watching](#go-on-without-anyone-watching) | 1.26.0 |
 | Nothing. On the machine of the dispatcher, the stable copy and the product's pin move together: an item [comes back by itself](plugins/agent-delivery/identity/README.md#go-on-without-anyone-watching) only with both at 1.27.0 or later. Its user leaves the groups that `machine.md` lists | 1.27.0 |
+| Nothing: `technologies` is optional, and without it a run is what it was: see [The technology a change is written in](#the-technology-a-change-is-written-in). **An earlier version refuses a profile that has it**: add the key in the pull request that moves the pin to 1.32.0 or later, never before, and take it out in one that moves the pin back | 1.32.0 |
 | Nothing: the profile does not change. A published run record now holds `quota` and `readings`, which 1.29.0 and 1.30.0 kept in `codex-calls.jsonl` alone; of `readings`, sizes only, never the text of a command | 1.31.1 |
 | Nothing: the profile does not change. Every call to Codex, review, design or contract, is made with `--web-search disabled --no-subagents --no-read-memories`: it reads its input and the copy of the repository, nothing else. Codex CLI 0.180.0 or later is needed: an older one that does not know these options refuses the call | 1.31.0 |
 | Nothing: the profile does not change. Each entry of `codex.calls` in a run record has one more key, `readings`, and the output of a call says how many commands the reviewer ran and what they returned | 1.30.0 |

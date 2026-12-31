@@ -54,9 +54,11 @@ rr expansion <<<'{"session_id":"s1","command_name":"deliver-bp","command_args":"
 ok "other command: no run" '[ -z "$(runfile)" ]'
 # 3. /fix-issue 270 starts a run: cost baseline from the snapshot, attempts counted
 echo "#50" > "$L/s1.opened"; echo "#51" > "$L/s9.opened"   # the pull request an earlier run of this session opened (issue #23)
+echo '{}' > "$L/s1.technologies.json"; echo '{}' > "$L/s9.technologies.json"   # what an earlier run was given (atseandco/agent-delivery#82)
 rr expansion <<<'{"session_id":"s1","command_name":"fix-issue","command_args":"270"}'; expect "fix-issue starts a run" 0 $?
 ok "a new run: no pull request of its own is open yet" '[ ! -e "$L/s1.opened" ] && [ -e "$L/s9.opened" ]'
-rm -f "$L/s9.opened"
+ok "a new run: what the session's earlier one was given is removed, no other's" '[ ! -e "$L/s1.technologies.json" ] && [ -e "$L/s9.technologies.json" ]'
+rm -f "$L/s9.opened" "$L/s9.technologies.json"
 f="$(runfile)"
 ok "run: open, issue 270, workspace dv2" '[ "$(jq -r "[.status,.issue,.workspace]|join(\" \")" "$f")" = "open 270 dv2" ]'
 ok "run: cost baseline is the snapshot" '[ "$(jq -r ".cost_baseline + \" \" + (.cost_start_usd|tostring)" "$f")" = "snapshot 0.5" ]'

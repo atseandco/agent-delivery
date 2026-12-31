@@ -13,7 +13,8 @@
 #           setup is a repository that lacks what step 1 checks: its profile, missing or
 #           invalid, or a required file, missing or incomplete (issue #17);
 #           main-moved is the rebase onto origin/main at step 9 stopped on a conflict, main
-#           having moved under the branch (issue #465);
+#           having moved under the branch (issue #465), or bringing the change into a technology that the run
+#           was not given (technology.sh, exit 8, atseandco/agent-delivery#82);
 #           decision is an open decision or a question only the maintainer or the client
 #           can answer; failure is anything else that stops the run.
 #   value   what was observed for the bound ("<n> min", "<n> attempts"), or - for no bound

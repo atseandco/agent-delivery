@@ -21,7 +21,7 @@ holds no double quote, backtick, `;`, `&`, `|`, `<`, `>` or `$(`.
 ## The steps
 
 Their files are in `${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/`. Read a step's file, whole, before you begin the step, and not earlier; after a compaction, of which this file alone
-comes back, read it again, with `agreement-review.md` when a review is under way, and the ledger. Take the steps in order: none is left out but as its file says.
+comes back, read it again, with `agreement-review.md` when a review is under way, and the ledger. What `technology.sh give` gave in step 2 comes back by itself, or a message says how to get it back; if neither is there, read `<dir>/technology-<name>.md`. Do nothing else first. Take the steps in order: none is left out but as its file says.
 
 | Step | What it does | Its file |
 | --- | --- | --- |

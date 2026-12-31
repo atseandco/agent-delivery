@@ -129,6 +129,9 @@ jobs:
           - name: Quality rules and topics of a diff
             run: bash plugins/agent-delivery/skills/fix-issue/diff-focus.test.sh
 
+          - name: Technologies of a change
+            run: bash plugins/agent-delivery/skills/fix-issue/technology.test.sh
+
           - name: Repository profile
             run: bash plugins/agent-delivery/skills/fix-issue/profile.test.sh
 
