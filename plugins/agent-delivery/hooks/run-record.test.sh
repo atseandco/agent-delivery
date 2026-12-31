@@ -284,7 +284,8 @@ rm -f "${G:?}/fail-post" "${L:?}/t11.technologies.json"; rr publish; of 310; ok 
 begins t12 311; gave t12 16.5.1; sleep 1; begins t12 312; ok "a second run of the session: the first is closed with its own, and nothing is left of it" '[ "$(jq -c .technologies $(grep -l "\"issue\": 311" "$L"/run-t12-*.json))" = "$(entry 16.5.1)" ] && [ -z "$(ls "$L" | grep "^t12.technologies")" ]'
 gave t12 16.5.2; ends t12; of 311; ok "  published: the first" 'tech "$(entry 16.5.1)"'; of 312; ok "  the second" 'tech "$(entry 16.5.2)"'
 # The hook of the second run dies once the state is set aside and before the first run is closed
-begins t13 313; gave t13 16.5.4; mkdir -p "$W/dies"; printf '#!/usr/bin/env bash\np=$PPID; while grep -qa run-record "/proc/$p/cmdline"; do n="$(cut -d" " -f4 "/proc/$p/stat")"; kill -9 "$p"; p="$n"; done\n' > "$W/dies/date"; chmod +x "$W/dies/date"
+# It kills the processes of run-record.sh, by its full name: this test is named run-record.test.sh, and was at times killed with them
+begins t13 313; gave t13 16.5.4; mkdir -p "$W/dies"; printf '#!/usr/bin/env bash\np=$PPID; while grep -qaF run-record.sh "/proc/$p/cmdline"; do n="$(cut -d" " -f4 "/proc/$p/stat")"; kill -9 "$p"; p="$n"; done\n' > "$W/dies/date"; chmod +x "$W/dies/date"
 (jq -n '{session_id: "t13", command_name: "fix-issue", command_args: "314"}' | CLAUDE_PROJECT_DIR="$P" RUN_LOG_DIR="$L" AGENT_PROFILE="$W/bounds.json" PATH="$W/dies:$W/bin:$PATH" bash "$RR" expansion) >/dev/null 2>&1
 ok "a rollover cut in the middle: the first run is still open, its state is no longer the session's" '[ -n "$(open_of t13)" ] && [ ! -e "$L/t13.technologies.json" ]'
 sleep 1; begins t13 315; gave t13 16.5.5; ends t13; of 313; ok "  the next run closes it with its own" 'tech "$(entry 16.5.4)"'; of 315; ok "  and has its own" 'tech "$(entry 16.5.5)"'
