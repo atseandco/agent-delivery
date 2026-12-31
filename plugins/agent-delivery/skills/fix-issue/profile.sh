@@ -58,7 +58,7 @@
 #                         at least one of them. Without it, nothing limits a launch
 #   technologies        optional, read by technology.sh (atseandco/agent-delivery#82): [ { name: of a guide of the plugin, technologies/<name>.md,
 #                         root: directory of the application whose dependencies are read, "." for the work tree's own, paths: [glob], the files of that
-#                         technology, measure: the one command that shows its result, on one line; checked here, not run yet } ], at least one, each
+#                         technology, measure: the one command that shows its result, on one line, run by technology.sh measure } ], at least one, each
 #                         name once at a root. Without it, a run is given no such guide
 # Paths are relative to the work tree's root, never absolute and never through "..". In a glob,
 # "**" alone is any path, "**/" any number of directories, a trailing "/**" anything below the

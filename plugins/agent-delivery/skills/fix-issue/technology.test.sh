@@ -7,13 +7,22 @@
 set -u
 HERE="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
 W="$(mktemp -d)"; trap 'chmod -R u+rwX "$W"; rm -rf "$W"' EXIT
+total() { # <dir> <part>...: what the parts printed, each in <dir>/<part>.out, then the count of it all; 1 when anything failed
+  local d="$1" p said seen passed failed; shift
+  for p in "$@"; do
+    # -a: with a null byte in it, a file is binary to grep, which then prints none of its lines
+    grep -av '^== ' "$d/$p.out"
+    said="$(tail -n 1 "$d/$p.out" | tr '\000' '?')"; seen="== $(grep -ac '^PASS' "$d/$p.out") passed, $(grep -ac '^FAIL' "$d/$p.out") failed"
+    case "$said" in "$seen") ;; "== "*) echo "FAIL the part $p counted \"$said\", and its lines say \"$seen\"" ;; *) echo "FAIL the part $p did not end" ;; esac
+  done > "$d/all"
+  cat "$d/all"; passed="$(grep -ac '^PASS' "$d/all")"; failed="$(grep -ac '^FAIL' "$d/all")"
+  echo "== $passed passed, $failed failed"; [ "$failed" -eq 0 ]
+}
 # The parts run side by side, each in a process and a product of its own; one alone: technology.test.sh <part>
 if [ $# -eq 0 ]; then
-  parts="profile guide install select changes state restore reviewers accounting"
+  parts="runner profile guide install select changes state restore reviewers accounting measure repeat answers baseline published"
   for p in $parts; do bash "$0" "$p" > "$W/$p.out" 2>&1 & done; wait
-  for p in $parts; do grep -v '^== ' "$W/$p.out"; tail -n 1 "$W/$p.out" | grep -q '^== ' || echo "FAIL the part $p did not end"; done > "$W/all"
-  cat "$W/all"; passed="$(grep -c '^PASS' "$W/all")"; failed="$(grep -c '^FAIL' "$W/all")"
-  echo "== $passed passed, $failed failed"; [ "$failed" -eq 0 ]; exit
+  total "$W" $parts; exit
 fi
 part() { [ "$PART" = "$1" ]; }; PART="$1"
 pass=0; fail=0
@@ -22,6 +31,7 @@ expect() { ok "$1 (exit $2)" "[ $2 = $3 ]"; }
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 unset AGENT_PROFILE CLAUDE_PROJECT_DIR RUN_LOG_DIR
 export CLAUDE_CODE_SESSION_ID=s1 AGENT_WITHHELD_DIR="$W/withheld"
+export HOME="$W/home/dev"; mkdir -p "$HOME"     # its own, never of one word as /root, which technology.sh reads otherwise: a case that needs that one gives it
 
 # ---- the plugin, with a second technology ----------------------------------------------------------------------------------
 PLUG="$W/plugin"; mkdir -p "$PLUG/skills"; cp -a "$HERE/../../hooks" "$PLUG/hooks"; cp -a "$HERE" "$PLUG/skills/fix-issue"
@@ -32,7 +42,7 @@ printf '%s\n' "package: other-kit" "documentation: docs" "from: 2.0" "" "# Other
 
 # ---- the product: a web application in web/, another in site/, an interface in api/, and what is common ----------------------
 P="$W/product"; D="$W/d"; mkdir -p "$D"; RUNS="$P/.claude/logs/runs"; STATE="$RUNS/s1.technologies.json"
-ENTRIES='[{"name":"nextjs","root":"web","paths":["web/**"],"measure":"pnpm measure"}]'
+ENTRIES='[{"name":"nextjs","root":"web","paths":["web/**"],"measure":"m"}]'
 profile() { jq -n --argjson t "$1" '{schema: "agent-profile/1", repository: "o/r", logins: {agent: "bot", maintainer: "maint"}, decisions_index: "docs/a.md",
   issues: {convention: "docs/a.md", classification: "labels", labels: []}, protected_paths: [{class: 9, patterns: ["infra/**"]}],
   verification: [{paths: ["**"], commands: ["true"]}],
@@ -50,6 +60,8 @@ package() {
   done < <(grep -oE '`[a-z0-9-]+(/[A-Za-z0-9_-]+)+\.md`' "$FX/technologies/$guide.md" | tr -d '`' | sort -u)
   ln -sfn "$store" "$P/$1/node_modules/$2"; DOCS="$docs"
 }
+# What `m`, the measuring command of most parts, answers; the part `measure` has a command that knows pages
+mkdir -p "$W/stub"; printf '#!/usr/bin/env bash\necho "measure: no-page"\n' > "$W/stub/m"; chmod +x "$W/stub/m"; export PATH="$W/stub:$PATH"
 git init -q -b main "$P"; mkdir -p "$P"/{web/src/new,site/src,api/src,docs,shared,.claude,empty}
 printf 'node_modules/\n.claude/logs/\n' > "$P/.gitignore"; echo a > "$P/docs/a.md"; echo x > "$P/shared/x.ts"
 for f in web/src/page.tsx web/src/old.tsx web/readme.md site/src/page.tsx api/src/a.cs api/src/b.cs; do seq -f "$f line %g" 12 > "$P/$f"; done
@@ -71,11 +83,24 @@ given() { places web/ ; t give "$D"; }
 hook() { (cd "$W" && jq -n --arg s "${2:-s1}" '{session_id: $s, hook_event_name: "SessionStart", source: "compact"}' | CLAUDE_PROJECT_DIR="$P" bash "$T" restore "$1") > "$W/log" 2>&1; }
 silent() { [ ! -s "$W/log" ]; }
 st() { jq -e "$1" "$STATE" > /dev/null 2>&1; }
+SERVER="Development server: errors not read, no page is affected."
+output() { { echo "suite: 3 passed"; cat "$D/measure.md"; echo "${1-$SERVER}"; } > "$D/out" 2> /dev/null; }     # the output of a step 6
+verified() { t measure after "$D"; output; t measured output "$D/out"; }
 KEPT="$D/technology-nextjs.md"; REV="$D/technology-reviewers.md"; END="End of the knowledge of nextjs"
+
+if part runner; then
+  # The runner of this very file never hides a part
+  mkdir -p "$W/r"; many() { total "$W/r" "$@" > "$W/log" 2>&1; }; last() { [ "$(tail -n 1 "$W/log")" = "$1" ]; }
+  printf 'PASS one\nPASS two\n== 2 passed, 0 failed\n' > "$W/r/good.out"; many good; expect "a part that passes" 0 $?; ok "  its count" 'last "== 2 passed, 0 failed"'
+  printf 'PASS one\n    a null byte: \000\nFAIL two\n== 1 passed, 1 failed\n' > "$W/r/null.out"; many good null; expect "a null byte in an output, and a failure" 1 $?; ok "  the failure is shown" 'grep -aqx "FAIL two" "$W/log"'; ok "  all is counted" 'last "== 3 passed, 1 failed"'
+  printf 'PASS one\n== 2 passed, 0 failed\n' > "$W/r/less.out"; many less good; expect "fewer lines than the part counted" 1 $?; ok "  the part is named" 'grep -q "^FAIL the part less" "$W/log"'
+  printf 'PASS one\nFAIL two\n== 1 passed, 0 failed\n' > "$W/r/more.out"; many more; expect "more lines than the part counted" 1 $?; ok "  the part is named" 'grep -q "^FAIL the part more" "$W/log"'
+  printf 'PASS one\n' > "$W/r/cut.out"; many cut good; expect "a part that did not end" 1 $?
+fi
 
 if part reviewers; then
   # The state of the run is read before the profile: the maintainer's decision on the plan review
-  input() { { echo "Review the diff."; [ "${2:-}" != with ] || cat "$REV"; echo "the end"; } > "$D/$1.in"; rm -f "$D/$1.in.markers"; }
+  input() { case "$1" in diff*) verified ;; esac; { echo "Review the diff."; [ "${2:-}" != with ] || cat "$REV"; [ ! -e "$D/out" ] || cat "$D/out"; echo "the end"; } > "$D/$1.in"; rm -f "$D/$1.in.markers"; }
   mark() { (cd "$P" && bash "$R" mark "$D/$1.in") > "$W/log" 2>&1; }
   loses() { # <what happened to the profile>
     input diff-c1-claude with; mark diff-c1-claude; expect "a technology is selected, then the profile $1: an input with the text is refused" 2 $?
@@ -86,7 +111,8 @@ if part reviewers; then
   fresh; given; rm "$P/.claude/agent-profile.json"; loses disappears
   echo '{' > "$P/.claude/agent-profile.json"; loses "can no longer be read"
   profile null; input diff-c1-claude; mark diff-c1-claude; expect "then the profile loses the key: an input without the text is refused" 2 $?
-  input diff-c1-claude with; mark diff-c1-claude; expect "  with it, it passes" 0 $?
+  input plan-c1-claude with; mark plan-c1-claude; expect "  with it, that of a plan passes" 0 $?
+  input diff-c1-claude with; mark diff-c1-claude; expect "  that of a diff does not: nothing can be measured without the key" 2 $?
   profile "$ENTRIES"
 
   # Without a session, nothing can be looked up: a missing profile beside the state of a run is no product that declares nothing
@@ -320,7 +346,7 @@ if part changes; then
   t declared; expect "a product that declares nothing when the run begins" 1 $?; echo x >> "$P/web/src/page.tsx"; g commit -qam c; moved 'profile "$ENTRIES"'; g rebase -q main > /dev/null 2>&1
   t select "$D" rebased; expect "  the rebase brings the first declaration, and the run changed its files" 8 $?; ok "  it says main-moved" 'says "too late: nextjs at web" && says "main-moved" && [ ! -e "$STATE" ]'
   g reset -q --hard main; echo x >> "$P/docs/a.md"; g commit -qam d; g reset -q --hard "$M"; echo x >> "$P/docs/a.md"; g commit -qam d; g rebase -q main > /dev/null 2>&1; t select "$D" rebased; expect "  and it did not" 0 $?
-  unmoved; echo x >> "$P/web/src/page.tsx"; g commit -qam c; moved 'echo z >> "$P/docs/a.md"'; g rebase -q main > /dev/null 2>&1; t select "$D" rebased; expect "  no declaration at all" 1 $?
+  rm -f "${STATE:?}"; unmoved; echo x >> "$P/web/src/page.tsx"; g commit -qam c; moved 'echo z >> "$P/docs/a.md"'; g rebase -q main > /dev/null 2>&1; t select "$D" rebased; expect "  no declaration at all" 1 $?
   unmoved; g switch -q main; profile "$ENTRIES"; g commit -qam back; M="$(g rev-parse main)"; g switch -q work
   unmoved; fresh; given; echo x >> "$P/web/src/page.tsx"; t select "$D" rebased; expect "after the rebase, what was given is no surprise" 0 $?
 fi
@@ -425,6 +451,233 @@ STUB
   profile "$ENTRIES"; ok "  is not an attempt" '[ "$(count)" = 0 ]'
   rm "$P/web/node_modules/next"; given; expect "a package that cannot be read" 5 $?; ok "  the message says to install once" 'says "install the dependencies as the product says, once"'
   t give "$D"; expect "  still so after it" 5 $?; s declare-stop.sh 7 failure - - "step 2, nextjs cannot be read"; ok "  its stop, failure, is an attempt" '[ "$(count)" = 1 ]'
+fi
+
+if [[ " measure repeat answers baseline published " == *" $PART "* ]]; then      # what these parts share
+  # The product's command: it knows which pages a file touches, their weight ($W/weight) and their ceiling. $W/mode takes its place for one answer
+  ENTRIES='[{"name":"nextjs","root":"web","paths":["web/**"],"measure":"bash tools/measure.sh MARKER-OF-THE-COMMAND"}]'
+  g switch -q main; mkdir -p "$P/tools"; cat > "$P/tools/measure.sh" <<STUB
+#!/usr/bin/env bash
+cat > "$W/paths"; echo x >> "$W/calls"; echo "> web@1.0.0 measure"; echo "building: MARKER-OF-THE-COMMAND" >&2
+if [ -s "$W/mode" ]; then . "$W/mode"; exit; fi
+pages=""; while IFS= read -r p; do case "\$p" in
+  web/src/page.tsx) pages+=" /";; web/src/old.tsx) pages+=" /old";; web/src/*.css) pages+=" / /old";; web/src/new/*) pages+=" /new/[id]";; esac; done < "$W/paths"
+[ -n "\$pages" ] || { echo "measure: no-page"; exit 0; }
+weight="\$(cat "$W/weight" 2> /dev/null || echo 100)"
+for p in \$(printf '%s\n' \$pages | sort -u); do printf 'measure: {"what": "%s, scripts", "value": %s, "unit": "kB", "ceiling": 120.5}\n' "\$p" "\$weight"; done
+[ "\$weight" -le 120 ]
+STUB
+  profile "$ENTRIES"; g add -A; g commit -qm measured; g update-ref refs/remotes/origin/main main; g switch -q work; g reset -q --hard main; M="$(g rev-parse main)"
+  start() { g reset -q --hard "$M"; g update-ref refs/heads/main "$M"; fresh; rm -f "${W:?}/mode" "${W:?}/weight" "${W:?}/calls"; places "$@"; cp "$D/plan-places.txt" "$D/plan-files.txt"; t give "$D"; }
+  before() { t measure before "$D"; }; after() { t measure after "$D"; }; edit() { echo "${2:-more}" >> "$P/$1"; }
+  calls() { [ ! -e "$W/calls" ] && echo 0 || wc -l < "$W/calls"; }
+  vd() { (cd "$P" && bash "$FX/verified-diff.sh" "$@") > "$W/log" 2>&1; }
+  TABLE="$D/measure.md"; row() { grep -qxF -- "$1" "$TABLE"; }
+  SERVER="Development server: errors read, none."
+  line() { local d='"/"' u='"kB"'; printf 'measure: {"what": %s, "value": %s, "unit": %s, "ceiling": %s}' "${1:-$d}" "${2:-1}" "${3:-$u}" "${4:-2}"; }
+  dinput() { { echo "Review."; cat "$REV"; cat "$1"; } > "$D/$2.in"; rm -f "${D:?}/$2.in.markers"; (cd "$P" && bash "$R" mark "$D/$2.in") > "$W/log" 2>&1; }
+  body() { { echo "## Verification"; cat "$1"; echo "$2"; echo "### Done when"; } > "$D/body.md"; t measured body "$D/body.md"; }
+  same() { start web/src/page.tsx; before; edit web/src/page.tsx; after; output; vd record "$D/out"; cp "$D/out" "$W/out1"; cp "$D/out.verified" "$W/out1.verified"; cp "$TABLE" "$W/table1"; }
+  stale() { vd check "$W/out1"; expect "$1: the old receipt is refused" 1 $?; dinput "$W/out1" diff-c1-claude; expect "  the old output in an input" 2 $?; dinput "$W/out1" diff-c1-codex; expect "  in the other's" 2 $?; body "$W/table1" "$SERVER"; ok "  in the body" "[ $? != 0 ]"; }
+fi
+
+if part measure; then
+  # The way through: a baseline, a change, its measure, then what each reader must hold
+  start web/src/page.tsx; before; expect "before, on the untouched branch" 0 $?
+  ok "  the command gets the paths of the plan" '[ "$(cat "$W/paths")" = web/src/page.tsx ]'
+  ok "  the baseline keeps its commit" 'st ".entries[0].measures.before | .status == \"measured\" and .commit == \"$M\""'
+  edit web/src/page.tsx; echo 110 > "$W/weight"; t measured output "$D/plan-files.txt"; expect "nothing measured after: refused" 10 $?
+  after; expect "after, under the ceilings" 0 $?
+  ok "  the table: before, after, ceiling" 'row "| \`/, scripts\` | 100 kB | 110 kB | 120.5 kB |"'
+  ok "  the commit of the baseline, and main has not moved" 'grep -qF "${M:0:12}" "$TABLE" && ! grep -qF "has moved" "$TABLE"'
+  ok "  it is printed" 'says "| 110 kB |"'
+  ok "  the text of the command is neither in the table nor in the state" '! grep -qF MARKER "$TABLE" && ! grep -qF MARKER "$STATE"'
+  echo none > "$D/out"; vd record "$D/out"; expect "an output without the table is not recorded" 2 $?; ok "  nothing is" '[ ! -e "$D/out.verified" ]'
+  output ""; vd record "$D/out"; expect "  nor one without the line of the development server" 2 $?
+  output "Development server: fine"; vd record "$D/out"; expect "  nor with one that does not say whether its errors were read" 2 $?
+  output "Development server: errors read, in $P/web."; vd record "$D/out"; expect "  nor with a path of this machine" 2 $?
+  output; cat "$TABLE" >> "$D/out"; vd record "$D/out"; expect "  nor with two tables" 2 $?
+  output; vd record "$D/out"; expect "with both, once: recorded" 0 $?; vd check "$D/out"; expect "  and still good at the end of step 7" 0 $?
+
+  # Both reviewers, then the body
+  for n in diff-c1-claude diff-c1-codex diff-c2-claude diff2-c2-codex; do dinput "$D/out" $n; expect "the input $n with the output: marked" 0 $?; dinput /dev/null $n; expect "  without it: refused" 2 $?; done
+  body "$TABLE" "$SERVER"; expect "the body with the table and the line" 0 $?; body /dev/null "$SERVER"; expect "  without the table" 9 $?
+  body "$TABLE" ""; expect "  without the line" 9 $?; body "$TABLE" "Development server: errors read, two."; expect "  with another line than that of step 6" 9 $?
+  g add -A; g commit -qm c; body "$TABLE" "$SERVER"; expect "a commit of the same files changes nothing" 0 $?
+fi
+
+if part repeat; then
+  # The same work tree verified again: what came before is worth nothing from the first command of step 6
+  same; t select "$D" work-tree; expect "step 6 begins again on the same tree, and stops there" 0 $?; stale "cut before its measure"
+  after; output "Development server: errors read, one, fixed."; vd record "$D/out"; expect "  then done, with the same values" 0 $?; stale "a new one done"
+  for n in diff-c2-claude diff-c2-codex; do dinput "$D/out" $n; expect "  the new output in $n" 0 $?; done
+  body "$TABLE" "Development server: errors read, one, fixed."; expect "  the body with the new line" 0 $?; body "$TABLE" "$SERVER"; expect "  with the old line" 9 $?
+  # The check of a receipt says what was recorded, and never records
+  same; sed -i 's/^Development server: .*/Development server: errors read, two left./' "$D/out"; cp "$STATE" "$W/s"; vd check "$D/out"; expect "the line changed since it was recorded: the receipt is refused" 1 $?; ok "  the state is as it was" 'cmp -s "$STATE" "$W/s"'
+  same; t select "$D" work-tree; after; output; cp "$STATE" "$W/s"; vd check "$D/out"; expect "a new step 6 not recorded yet, over the receipt of the earlier one: refused" 1 $?; ok "  the state is as it was" 'cmp -s "$STATE" "$W/s"'
+  vd record "$D/out"; expect "  once recorded" 0 $?; vd check "$D/out"; expect "  good" 0 $?
+  same; echo 'echo no; exit 3' > "$W/mode"; after; expect "a repeat that fails" 10 $?; stale "a repeat failed"
+  same; echo 'kill -9 $(cat "'"$W"'/pid")' > "$W/mode"; (cd "$P" && exec bash -c 'echo $$ > "$1/pid"; exec bash "$2" measure after "$3"' _ "$W" "$T" "$D") > "$W/log" 2>&1; ok "a repeat that is cut" "[ $? != 0 ]"; stale "a repeat was cut"
+  same; edit web/src/page.tsx; stale "the code changed after the measure"
+  # An older call that ends after a newer one, and what a command leaves running
+  start web/src/page.tsx; edit web/src/page.tsx; cat > "$W/mode" <<MODE
+touch "$W/in"; while [ ! -e "$W/go" ]; do sleep 0.05; done; echo 'measure: {"what":"slow","value":1,"unit":"kB","ceiling":2}'; exit 0
+MODE
+  (cd "$P" && bash "$T" measure after "$D"; echo $? > "$W/first") > "$W/log.first" 2>&1 & first=$!
+  for _ in $(seq 200); do [ -e "$W/in" ] && break; sleep 0.05; done; : > "$W/mode"; after; expect "a second call while the first one waits: the state is not locked" 0 $?
+  touch "$W/go"; wait $first; ok "  the older one writes nothing" '[ "$(cat "$W/first")" = 2 ] && ! grep -qF slow "$TABLE" && st ".entries[0].measures.after.lines[0].what == \"/, scripts\""'
+  # Both at work at once: what the older command prints meanwhile is not in what the newer one is read from
+  start web/src/page.tsx; edit web/src/page.tsx; rm -f "${W:?}/in" "${W:?}/go"; cat > "$W/mode" <<MODE
+touch "$W/in"; while [ ! -e "$W/go" ]; do sleep 0.05; done; seq 60; echo 'measure: {"what":"slow","value":1,"unit":"kB","ceiling":2}'; exit 0
+MODE
+  (cd "$P" && bash "$T" measure after "$D") > "$W/log.first" 2>&1 & first=$!
+  for _ in $(seq 200); do [ -e "$W/in" ] && break; sleep 0.05; done; rm -f "${W:?}/in2" "${W:?}/go2"
+  echo 'touch "'"$W"'/in2"; while [ ! -e "'"$W"'/go2" ]; do sleep 0.05; done; echo "measure: no-page"; exit 0' > "$W/mode"
+  (cd "$P" && bash "$T" measure after "$D"; echo $? > "$W/second") > "$W/log" 2>&1 & second=$!
+  for _ in $(seq 200); do [ -e "$W/in2" ] && break; sleep 0.05; done; touch "$W/go"; wait $first; touch "$W/go2"; wait $second
+  ok "two calls at work at once: the newer one has its own answer alone" '[ "$(cat "$W/second")" = 0 ] && st ".entries[0].measures.after.status == \"no-page\"" && ! grep -qF slow "$TABLE"'
+  start web/src/page.tsx; edit web/src/page.tsx; echo 'sleep 30 & echo $! > "'"$W"'/left"; echo "measure: no-page"; exit 0' > "$W/mode"; t0=$(date +%s); after; expect "a command that leaves a process behind" 0 $?; t select "$D" work-tree; expect "  which holds no lock" 0 $?
+  ok "  nor the call" '[ $(( $(date +%s) - t0 )) -lt 20 ]'; kill "$(cat "$W/left")" 2> /dev/null
+  start web/src/page.tsx; edit web/src/page.tsx; echo 'echo x >> web/src/old.tsx; echo "measure: no-page"; exit 0' > "$W/mode"; after; expect "the work tree changes while the command runs: refused" 10 $?; ok "  the file is named" 'says web/src/old.tsx'
+  start web/src/page.tsx; edit web/src/page.tsx; g commit -qam c; g reset -q --soft "$M"; echo 'echo x >> web/src/old.tsx; echo "measure: no-page"; exit 0' > "$W/mode"; after; expect "  the same when a commit holds that work tree already" 10 $?; ok "  the file is named too" 'says "command ran: web/src/old.tsx"'
+  # A page added while the files are listed: the list does not hold it, whatever is certified then must not either
+  mkdir -p "$W/adds"; printf '#!/usr/bin/env bash\n%s "$@"; rc=$?\ncase " $* " in *" $ADD_AT "*) mkdir -p "$ADD_IN"; echo x > "$ADD_IN/late.tsx" ;; esac\nexit $rc\n' "$(command -v git)" > "$W/adds/git"; chmod +x "$W/adds/git"
+  start web/src/page.tsx; edit web/src/page.tsx; (export ADD_AT=--others ADD_IN="$P/web/src/new" PATH="$W/adds:$PATH"; after); expect "a page added while the files are listed" 10 $?
+  ok "  it says to begin step 6 again, and the command is not run" 'says "begin step 6 again" && [ -e "$P/web/src/new/late.tsx" ] && [ "$(calls)" = 0 ]'; output; t measured output "$D/out"; expect "  nothing is current" 10 $?; vd record "$D/out"; expect "  nor recorded" 2 $?
+  after; expect "  begun again" 0 $?; ok "  the page is measured" 'grep -qx web/src/new/late.tsx "$W/paths"'
+  start web/src/page.tsx; (export ADD_AT=--porcelain ADD_IN="$P/web/src/new" PATH="$W/adds:$PATH"; before); expect "the same before the first change: it stops nothing" 0 $?
+  ok "  not measured, and why" '[ -e "$P/web/src/new/late.tsx" ] && says "not measured, the work tree changed while the files were listed" && st ".entries[0].measures.before.status == \"failed\"" && [ "$(calls)" = 0 ]'
+  # A change of the same size, in the instant when the index was written: git tells it by the time of the index
+  start web/src/page.tsx; g config core.trustctime false; echo one > "$P/web/src/page.tsx"; after; output; t measured output "$D/out"; touch -d @1000 "$P/web/src/page.tsx"; g add -A; touch -d @1000 "$P/.git/index"
+  t measured output "$D/out"; expect "staged, the same content: still good" 0 $?; echo two > "$P/web/src/page.tsx"; touch -d @1000 "$P/web/src/page.tsx"; t measured output "$D/out"; expect "  changed in the same instant: refused" 10 $?; g config --unset core.trustctime
+fi
+
+if part answers; then
+  # What the command may answer
+  answers() { # <name> <exit code expected> <exit code of the command> <line>...
+    local name="$1" want="$2" code="$3"; shift 3; printf '%s\n' "$@" > "$W/answer"; echo 'cat "'"$W"'/answer"; exit '"$code" > "$W/mode"; after; expect "$name" "$want" $?
+    [ "$want" = 0 ] || { output; t measured output "$D/out"; ok "  and nothing is current" "[ $? = 10 ]"; ok "  the command's text is not said" '! grep -qF MARKER "$TABLE"'; }; }
+  start web/src/page.tsx; edit web/src/page.tsx
+  answers "one value" 0 0 "$(line)"; answers "zero, and a decimal" 0 0 "$(line '"/"' 0)" "$(line '"/b"' 0.5)"; answers "at the ceiling" 0 0 "$(line '"/"' 2)"
+  answers "one page, two units" 0 0 "$(line)" "$(line '"/"' 1 '"ms"')"; answers "a page /home" 0 0 "$(line '"/home, scripts"')"; answers "no page alone" 0 0 "measure: no-page"
+  ok "  the table says so" 'grep -qF "no page is affected" "$TABLE"'
+  answers "nothing" 10 0 "done"; answers "nothing at all" 10 0
+  answers "a ceiling passed" 10 1 "$(line '"/"' 3)"; ok "  the table shows which" 'grep -F "\`/\`" "$TABLE" | grep -qF above'
+  answers "a ceiling passed, exit 0" 10 0 "$(line '"/"' 3)"; answers "exit 1, none passed" 10 1 "$(line)"; answers "exit 1 and no page" 10 1 "measure: no-page"; answers "another exit" 10 2 "$(line)"
+  answers "the same line twice" 10 0 "$(line)" "$(line)"; answers "two values for one thing" 10 0 "$(line)" "$(line '"/"' 1.5)"
+  answers "no page, twice" 10 0 "measure: no-page" "measure: no-page"; answers "no page beside a value" 10 0 "measure: no-page" "$(line)"
+  answers "no JSON" 10 0 'measure: {"what": "/", "value": 1'; answers "neither form" 10 0 "$(line)" "measure: ok"; answers "an indented line" 10 0 "$(line)" " measure: no-page"
+  answers "a key missing" 10 0 'measure: {"what": "/", "value": 1, "unit": "kB"}'; answers "a key too many" 10 0 'measure: {"what": "/", "value": 1, "unit": "kB", "ceiling": 2, "note": 1}'
+  answers "a key twice" 10 0 'measure: {"what": "/", "value": 1, "value": 9, "unit": "kB", "ceiling": 2}'; answers "two objects" 10 0 "$(line) {}"
+  answers "the keys split across two objects" 10 0 'measure: {"what":"/","value":1} {"unit":"kB","ceiling":2}'; answers "two whole objects" 10 0 "$(line) $(line '"/b"' | cut -d' ' -f2-)"; answers "an object, then a number" 10 0 "$(line) 5"; answers "an object in a list" 10 0 'measure: {"what":"/","value":1,"unit":"kB","ceiling":[2]}'
+  answers "a value that is text" 10 0 "$(line '"/"' '"1"')"; answers "a negative value" 10 0 "$(line '"/"' -1)"; answers "null" 10 0 "$(line '"/"' null)"; answers "no number" 10 0 "$(line '"/"' nan)"; answers "too large to be a number" 10 0 "$(line '"/"' 1 '"kB"' 1e999)"
+  answers "a ceiling that is null" 10 0 "$(line '"/"' 1 '"kB"' null)"; answers "an empty name" 10 0 "$(line '""')"; answers "an empty unit" 10 0 "$(line '"/"' 1 '""')"; answers "a name that is no text" 10 0 "$(line '["/"]')"
+  answers "a pipe" 10 0 "$(line '"a | b"')"; answers "a backtick" 10 0 "$(line '"a`b"')"; answers "a line break" 10 0 "$(line '"a\nb"')"; answers "a name too long" 10 0 "$(line "\"$(printf 'x%.0s' $(seq 201))\"")"
+  # The table and what the state keeps of the measure are there, and hold nothing of the value
+  kept() { jq -c '[.entries[].measures]' "$STATE" > "$W/kept" && grep -qF failed "$W/kept" && grep -qF "NOT MEASURED" "$TABLE" && ! grep -qF -- "$1" "$W/kept" "$TABLE"; }
+  answers "the work tree's path" 10 0 "$(line "\"$P/web\"")"; ok "  it reaches neither the state nor the table" 'kept "$P"'
+  answers "the scratch directory's" 10 0 "$(line "\"$D\"")"; ok "  it reaches neither the state nor the table" 'kept "$D"'
+  answers "the home directory's" 10 0 "$(line "\"$HOME/x\"")"; ok "  it reaches neither the state nor the table" 'kept "$HOME"'
+  was="$HOME"; HOME=/home/dev; answers "a page whose name only begins as the home directory" 0 0 "$(line '"/home/developers"')"
+  answers "a file of the home directory" 10 0 "$(line '"in /home/dev/x"')"; answers "the home directory, then a mark" 10 0 "$(line '"/home/dev, scripts"')"
+  HOME=/etc; answers "a home of one word, which is a page too" 0 0 "$(line '"/etc/settings, scripts"')" "$(line '"/etc"')"; answers "  what it really holds" 10 0 "$(line '"/etc/passwd"')"; HOME="$was"
+  answers "back to a path of this computer" 10 0 "$(line "\"$HOME/x\"")"
+  bytes() { echo "printf '$2\\n'; exit 0" > "$W/mode"; after; expect "$1" 10 $?; output; t measured output "$D/out"; ok "  and nothing is current" "[ $? = 10 ]"; }
+  bytes "a null byte in a value" 'measure: {"what":"/","value":1\0000,"unit":"kB","ceiling":20}'; bytes "  in the line that says no page" 'measure: no-\000page'; bytes "  after a value" 'measure: {"what":"/","value":1,"unit":"kB","ceiling":20}\000'
+  # The files to measure cannot be listed: never "nothing has changed"
+  mkdir -p "$W/bad"; printf '#!/usr/bin/env bash\ncase " $* " in *"/regex "*) exit 2 ;; esac\nexec %s "$@"\n' "$(command -v grep)" > "$W/bad/grep"; printf '#!/usr/bin/env bash\ncase " $* " in *" ls-files --full-name -- "*) exit 128 ;; esac\nexec %s "$@"\n' "$(command -v git)" > "$W/bad/git"; chmod +x "$W/bad"/*
+  start web/src/page.tsx; edit web/src/page.tsx; (PATH="$W/bad:$PATH"; after); expect "the filter of the files fails: step 6 fails" 10 $?; ok "  it is said, and the command is not run" 'says "NOT MEASURED, the files concerned could not be listed" && [ "$(calls)" = 0 ]'
+  output; t measured output "$D/out"; expect "  and nothing is current" 10 $?
+  start web/; (PATH="$W/bad:$PATH"; before); expect "a directory of the plan that cannot be listed: the baseline stops nothing" 0 $?; ok "  its reason is kept" 'st ".entries[0].measures.before | .status == \"failed\" and .reason == \"the files concerned could not be listed\"" && [ "$(calls)" = 0 ]'
+fi
+
+if part baseline; then
+  # Pages: no-page is for a change that touches none
+  start web/readme.md; edit web/readme.md; after; ok "a file that no page uses: no page" 'grep -qF "no page is affected" "$TABLE"'
+  start web/src/a.css; echo x > "$P/web/src/a.css"; after; ok "a style of every page: every page" 'grep -qF "\`/, scripts\`" "$TABLE" && grep -qF "\`/old, scripts\`" "$TABLE" && ! grep -qF "no page" "$TABLE"'
+  start web/src/old.tsx; g rm -q web/src/old.tsx; after; ok "a file deleted is given all the same" '[ "$(cat "$W/paths")" = web/src/old.tsx ] && row "| \`/old, scripts\` | not measured | 100 kB | 120.5 kB |"'
+  start web/src/page.tsx; edit docs/a.md; after; expect "no file of it changed" 0 $?; ok "  the command is not called" '[ "$(calls)" = 0 ] && grep -qF "no file of it has changed" "$TABLE"'
+  F1='web/src/new/(shop) a/[id].tsx'; F2='web/src/new/-x.tsx'; start "$F1" "$F2"; before; ok "names with brackets, spaces and a dash, still to come: given as they are" '[ "$(cat "$W/paths")" = "$(printf "%s\n" "$F1" "$F2")" ] && st ".entries[0].measures.before.status == \"measured\""'
+  mkdir -p "$P/web/src/new/(shop) a"; echo x > "$P/$F1"; echo x > "$P/$F2"; edit api/src/a.cs; after; ok "  after: new files, and no path of another technology" '[ "$(sort "$W/paths")" = "$(printf "%s\n" "$F1" "$F2" | sort)" ]'
+
+  # A baseline that is not there is said, and stops nothing
+  start web/src/page.tsx; edit web/src/page.tsx; after; expect "never measured before" 0 $?; ok "  said" 'grep -qF "Before: not measured" "$TABLE" && row "| \`/, scripts\` | not measured | 100 kB | 120.5 kB |"'
+  start web/src/page.tsx; echo 'echo "$PWD is broken"; exit 7' > "$W/mode"; before; expect "a baseline that fails" 0 $?; : > "$W/mode"; edit web/src/page.tsx; after; expect "  stops nothing" 0 $?; ok "  its reason, without what was printed" 'grep -qF "exit 7" "$TABLE" && ! grep -qF "is broken" "$TABLE"'
+  start web/src/page.tsx; echo 130 > "$W/weight"; before; expect "a ceiling passed on main already" 0 $?; echo 100 > "$W/weight"; edit web/src/page.tsx; after; ok "  is a baseline" 'row "| \`/, scripts\` | 130 kB | 100 kB | 120.5 kB |"'
+  start web/src/page.tsx; edit web/src/page.tsx; before; expect "asked for too late" 0 $?; ok "  nothing runs, and it is said" '[ "$(calls)" = 0 ] && st ".entries[0].measures.before.status == \"failed\""'
+  start web/src/page.tsx; before; edit web/src/page.tsx; before; ok "  the one that was made in time is kept" 'st ".entries[0].measures.before.status == \"measured\""'
+  start web/src/page.tsx; g commit -q --allow-empty -m c; before; ok "a branch with a commit is not untouched" '[ "$(calls)" = 0 ]'
+  start web/src/page.tsx web/src/old.tsx; before; edit web/src/page.tsx; after; ok "a page of before that is absent after stays, and is said" 'row "| \`/old, scripts\` | 100 kB | not measured | 120.5 kB |"'
+  start docs/a.md; before; expect "nothing selected: before" 0 $?; edit docs/a.md; after; expect "  after" 0 $?; echo x > "$D/out"; vd record "$D/out"; expect "  an output without a table" 0 $?; body /dev/null ""; expect "  and a body" 0 $?
+  t select "$D" edit web/src/page.tsx; after; expect "found, not given yet: refused" 2 $?; t give "$D"; edit web/src/page.tsx; after; ok "found late: no baseline, and said" 'grep -qF "Before: not measured" "$TABLE"'
+
+  # After a rebase: the first baseline and its commit, the last values, the last line
+  same; g add -A; g commit -qm c
+  g switch -q main; echo moved > "$P/web/src/a.css"; g add -A; g commit -qm moved; g update-ref refs/remotes/origin/main main; N="$(g rev-parse main)"; g switch -q work; g rebase -q main > /dev/null 2>&1
+  t select "$D" rebased; expect "a rebase that brings no technology" 0 $?; stale "after the rebase"
+  echo 115 > "$W/weight"; after; output "Development server: errors read, one from main."; vd record "$D/out"; expect "  step 6 again" 0 $?
+  ok "  the commit of the first baseline, main that moved, the last values" 'grep -qF "${M:0:12}" "$TABLE" && grep -F "has moved" "$TABLE" | grep -qF "${N:0:12}" && row "| \`/, scripts\` | 100 kB | 115 kB | 120.5 kB |"'
+  body "$TABLE" "$SERVER"; expect "  the line of before the rebase in the body" 9 $?; body "$W/table1" "Development server: errors read, one from main."; expect "  the table of before" 9 $?; body "$TABLE" "Development server: errors read, one from main."; expect "  those of now" 0 $?
+
+  # The rebase brings the first declaration, and the change touches none of it
+  g switch -q main; g reset -q --hard "$M"; profile null; g commit -qam none; g switch -q work; g reset -q --hard main; g update-ref refs/remotes/origin/main main; rm -rf "${RUNS:?}" "${D:?}"; mkdir -p "$D"; record s1 100 open
+  edit docs/a.md; g commit -qam d; echo x > "$D/out"; vd record "$D/out"; expect "nothing declared: recorded as before" 0 $?; body /dev/null ""; expect "  the body too" 0 $?; t measure after "$D"; expect "  the measure is skipped" 1 $?
+  g switch -q main; profile "$ENTRIES"; g commit -qam declared; g update-ref refs/remotes/origin/main main; g switch -q work; g rebase -q main > /dev/null 2>&1
+  t select "$D" rebased; expect "the first declaration comes with the rebase" 0 $?; after; expect "  the measure" 0 $?; vd record "$D/out"; expect "  the record of step 6" 0 $?; body /dev/null ""; expect "  the body" 0 $?
+  start web/src/page.tsx; edit web/src/page.tsx; after; output; mv "$STATE" "$W/lost"; for c in "measured output $D/out" "measured body $D/out" "measure after $D" "select $D rebased"; do t $c; expect "a state lost after a selection: ${c%% /*} refused" 2 $?; done; vd record "$D/out"; expect "  and step 6 is not recorded" 2 $?
+
+  # The first command changes the work tree: the second would no longer measure an untouched branch
+  start docs/a.md; package site next 16.4.0; g switch -q main; profile '[{"name":"nextjs","root":"web","paths":["web/**"],"measure":"echo x >> docs/a.md; echo measure: no-page"},{"name":"nextjs","root":"site","paths":["site/**"],"measure":"bash tools/measure.sh x"}]'; g commit -qam two; g update-ref refs/remotes/origin/main main; g switch -q work; g reset -q --hard main
+  echo web/src/page.tsx > "$D/plan-files.txt"; echo site/src/page.tsx >> "$D/plan-files.txt"; t select "$D" plan "$D/plan-files.txt"; t give "$D"; before; expect "two baselines, the first command changes the work tree" 0 $?
+  ok "  neither is one, and the second command is not run" 'st "[.entries[].measures.before.status] == [\"failed\", \"failed\"]" && [ "$(calls)" = 0 ] && says "site: not measured, the command of another technology had changed the work tree"'
+
+  # Two applications, each with its own command and its own table
+  start web/src/page.tsx; package site next 16.4.0; profile '[{"name":"nextjs","root":"web","paths":["web/**"],"measure":"bash tools/measure.sh x"},{"name":"nextjs","root":"site","paths":["site/**"],"measure":"echo measure: no-page"}]'
+  t select "$D" edit site/src/page.tsx; t give "$D"; edit web/src/page.tsx; edit site/src/page.tsx; after; ok "two applications: each its own" '[ "$(cat "$W/paths")" = web/src/page.tsx ] && grep -qF "nextjs at \`web\`" "$TABLE" && grep -qF "nextjs at \`site\`" "$TABLE" && row "| \`/, scripts\` | not measured | 100 kB | 120.5 kB |"'
+  for c in "" now before "now $D" after "after $D x" "after $W/none"; do t measure $c; expect "usage: measure $c" 2 $?; done
+  for c in "" output "other $D/out" "output $D/none"; do t measured $c; expect "usage: measured $c" 2 $?; done
+fi
+
+if part published; then
+  # What a run record may hold of it (run-record.sh publishes it)
+  rec() { bash "$T" recorded "$STATE" "${1:-s1-100}" > "$W/log" 2>&1; }; is() { [ "$(jq -c "$1" "$W/log")" = "$2" ]; }
+  # The run closed and its record published by the hook itself, from the state as technology.sh left it -> $W/log, what it holds under the key
+  mkdir -p "$W/post"; cat > "$W/post/gh" <<'STUB'
+#!/usr/bin/env bash
+a="$*"; case "$a" in *--jq\ .full_name*) echo o/r ;; *"/comments -F body=@"*) cp "${a##*body=@}" "$(dirname "$0")/posted.md"; echo '{}' ;; *--slurp*) echo '[[]]' ;; *) exit 1 ;; esac
+STUB
+  chmod +x "$W/post/gh"
+  posted() { rm -f "${W:?}/post/posted.md"; (cd "$P" && jq -n '{session_id: "s1", reason: "other"}' | CLAUDE_PROJECT_DIR="$P" PATH="$W/post:$PATH" bash "$PLUG/hooks/run-record.sh" session-end) > /dev/null 2>&1
+    sed -n '/^```json$/,/^```$/p' "$W/post/posted.md" | sed '1d;$d' | jq -c 'if has("technologies") then .technologies else "no key" end' > "$W/log" 2>&1; }
+  start web/src/page.tsx; before; edit web/src/page.tsx; after; hook nextjs; rec; expect "recorded" 0 $?
+  ok "  its keys, and no other" 'is "[.[] | keys_unsorted]" "[[\"name\",\"version\",\"guide_sha256\",\"bytes\",\"step\",\"late\",\"restorations\",\"measures\"]]"'
+  ok "  what was given" 'is ".[0] | [.name, .version, .step, .late, .restorations]" "[\"nextjs\",\"16.5.3\",2,false,1]" && is ".[0].guide_sha256" "\"$(sha256sum < "$GUIDE" | cut -c1-64)\"" && is ".[0].bytes" "$(wc -c < "$KEPT")"'
+  ok "  how many measures, never what they say" 'is ".[0].measures" "{\"runs\":2,\"before\":1,\"after\":1,\"over\":0}" && ! says scripts'
+  ok "  no command and no path" '! says MARKER && ! says "$W" && ! says "web"'
+  echo 'exit 4' > "$W/mode"; after; rec; ok "a measure that failed is not known" 'is ".[0].measures" "{\"runs\":3,\"before\":1,\"after\":null,\"over\":null}"'
+  echo 130 > "$W/weight"; : > "$W/mode"; after; rec; ok "a ceiling passed is counted" 'is ".[0].measures.over" 1'
+  rec s1-200; expect "of another run" 1 $?
+  for c in '.entries[0].version = "/home/x"' '.entries[0].delivered.guide_sha256 = "abc"' '.entries[0].name = "../x"' '.entries[0].delivered.bytes = "many"' '.entries[0].delivered.restorations = -1' '.entries[0].step = "two"' 'del(.entries[0].delivered)' '.entries[0].measures.after = {}' '.entries[0].measures.runs = null'; do
+    start web/src/page.tsx; edit web/src/page.tsx; after; jq "$c" "$STATE" > "$W/s"; cp "$W/s" "$STATE"; rec; expect "a value that is none, $c" 2 $?; done
+  start docs/a.md; rec; ok "an empty selection: an empty list" 'is . "[]"'
+  echo '{' > "$STATE"; rec; expect "a state that cannot be read" 2 $?
+  # Begun again within the run: what was given before is not known any more
+  for how in broken none; do start web/src/page.tsx; if [ $how = none ]; then mv "$STATE" "$W/lost"; else echo '{' > "$STATE"; fi; list docs/a.md; cp "$D/list" "$D/plan-places.txt"; cp "$D/list" "$D/plan-files.txt"; again; expect "a state lost ($how), begun again with nothing touched" 0 $?; rec; expect "  is not an empty selection" 2 $?; posted; ok "  published: not known" 'is . null'; done
+  start web/src/page.tsx; places docs/a.md; rec; expect "a first list given a second time, that touches nothing: not known either" 2 $?
+  posted; ok "  published: not known" 'is . null'
+  start web/src/page.tsx; places web/; t give "$D"; rec; expect "  nor when it is given again" 2 $?; posted; ok "  published: not known" 'is . null'
+  start docs/a.md; posted; ok "an empty selection, published: an empty list" 'is . "[]"'
+  # Nothing was given, though the selection was never accepted, or holds a technology
+  fresh; places empty/; expect "a first list that is refused" 6 $?; rec; expect "  is not an empty selection" 2 $?; posted; ok "  published: not known" 'is . null'
+  fresh; places web/; mv "$P/web/node_modules" "$W/away"; t give "$D"; expect "a technology that cannot be given" 5 $?; rec; expect "  is not an empty selection" 2 $?; posted; mv "$W/away" "$P/web/node_modules"; ok "  published: not known" 'is . null'
+  start web/src/page.tsx; plan empty/; expect "a later list that is refused" 6 $?; rec; ok "  what was given before it is known" 'is "[.[].version]" "[\"16.5.3\"]"'
+  # Two installations of one technology: each has what it received
+  start web/src/page.tsx; package site next 16.4.0; rec; one="$(jq -c '.[0]' "$W/log")"; profile '[{"name":"nextjs","root":"web","paths":["web/**"],"measure":"m"},{"name":"nextjs","root":"site","paths":["site/**"],"measure":"m"}]'
+  hook nextjs; t select "$D" edit site/src/page.tsx; t give "$D"; lines="$(tail -n +2 "$W/log" | wc -c)"; plan site/src/page.tsx; hook nextjs; hook nextjs; rec
+  ok "two installations, one taken out: the first keeps its own figures" 'is ".[0] | del(.restorations)" "$(jq -c "del(.restorations)" <<< "$one")" && is ".[0].restorations" 1'
+  ok "  the second has its version, its lines alone, its own restorations" 'is ".[1] | [.version, .bytes, .step, .late, .restorations]" "[\"16.4.0\",$lines,4,true,2]"'
+  sha="$(sha256sum < "$GUIDE" | cut -c1-64)"; ok "  each has the digest of its guide" 'is "[.[].guide_sha256]" "[\"$sha\",\"$sha\"]"'
+  two="$(jq -c . "$W/log")"; posted; ok "  published: both, with their versions, digests, bytes and restorations" '[ "$(jq length "$W/log")" = 2 ] && is . "$two"'
 fi
 
 echo "== $pass passed, $fail failed"

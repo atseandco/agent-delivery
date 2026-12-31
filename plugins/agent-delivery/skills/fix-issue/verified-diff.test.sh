@@ -57,5 +57,16 @@ expect "outside a work tree" 2 "$rc"
 expect "no argument" 2 "$(vd)"
 expect "unknown command" 2 "$(vd compare "$O")"
 
+# 7. A product that declares technologies (atseandco/agent-delivery#83): an output that does not show what the change weighs is no output of step 6. The whole way
+#    through is in technology.test.sh
+unset AGENT_PROFILE RUN_LOG_DIR; export CLAUDE_CODE_SESSION_ID=s1
+expect "no technology declared: recorded" 0 "$(vd record "$O")"
+mkdir -p "$Rp/.claude"; jq -n '{schema: "agent-profile/1", repository: "o/r", logins: {agent: "bot", maintainer: "maint"}, decisions_index: "a.txt", issues: {convention: "a.txt", classification: "labels", labels: []},
+  protected_paths: [{class: 9, patterns: ["infra/**"]}], verification: [{paths: ["**"], commands: ["true"]}],
+  run_bounds: {attempts_per_issue: 3, main_moved_free_stops_per_issue: 2, minutes_per_run: 180, minutes_per_codex_review: 15},
+  technologies: [{name: "nextjs", root: "web", paths: ["web/**"], measure: "true"}]}' > "$Rp/.claude/agent-profile.json"
+cp "$O.verified" "$W/before"; expect "declared, and no measure of this run: not recorded" 2 "$(vd record "$O")"
+ok "  said, and the earlier fingerprint is left as it was" 'grep -qF "not recorded" "$W/out" && cmp -s "$O.verified" "$W/before"'
+
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

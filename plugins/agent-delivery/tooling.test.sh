@@ -274,6 +274,13 @@ ok "reviewer: knows this text too" 'flat < "$PLUG/agents/reviewer.md" | grep -qF
 ok "after a compaction: SKILL.md says that it comes back" 'flat < "$FX/SKILL.md" | grep -qE "$TS give.{0,120}comes back"'
 ok "design-bp and design: nothing of it" '! grep -rqE "technology\.sh|technologies/" "$PLUG/skills/design-bp" "$PLUG/skills/design"'
 ok "README: 1.32.0, the key, its example, the order and the way back" 'grep -qF "| 1.32.0 |" "$ROOT/README.md" && grep -qF "## The technology a change is written in" "$ROOT/README.md" && grep -qF "\"technologies\": [" "$ROOT/README.md" && grep -F "| 1.32.0 |" "$ROOT/README.md" | grep -F "never before" | grep -qF "moves the pin back"'
+# What a change weighs (atseandco/agent-delivery#83)
+ok "step 3: the first measure, on the branch and before any change" 'section 3 4 | flat | grep -qE "Create the branch.*$TS measure before <dir>.*stops nothing"'
+ok "step 6: the measure after the checks, at each one, then the output and its record" 'section 6 7 | flat | grep -E "$TS select <dir> work-tree.*profile.sh verify main.*$TS measure after <dir>.*measure.md.*Development server: errors read.*verified-diff.sh record" | grep -F "at every step 6" | grep -qF "Never raise a ceiling"'
+ok "step 6: the development server is read before the measure, and what changes after it begins the step again" 'section 6 7 | flat | grep -E "when the product declares technologies and has a development server, open the pages.*$TS measure after <dir>" | grep -qF "Change nothing after this measure"'
+ok "step 7: an input without the last table is refused" 'section 7 8 | flat | grep -qE "mark. refuses .{0,120}table of the measures"'
+ok "step 9: the body holds the table and the line, checked before the pull request is opened" 'section 9 10 | flat | grep -qE "measure.md.{0,160}Development server.*$TS measured body <file>.*open nothing"'
+ok "README: 1.33.0, what the command must do, and the key of the record" 'grep -F "| 1.33.0 |" "$ROOT/README.md" | grep -qF "is now run" && grep -qF "### What a change weighs" "$ROOT/README.md" && grep -qF "standard input" "$ROOT/README.md" && grep -qF "guide_sha256" "$ROOT/README.md"'
 ok "ADR-ORG-021: in the index, and the next number" 'grep -F "ADR-ORG-021-a-session-gets-the-knowledge-of-the-technology-it-writes.md" "$ROOT/docs/decisions/decisions-index.md" | grep -qF accepted && grep -qF "Next: ADR-ORG-022" "$ROOT/docs/decisions/decisions-index.md" && [ -f "$ROOT/docs/decisions/ADR-ORG-021-a-session-gets-the-knowledge-of-the-technology-it-writes.md" ]'
 # Whether the foundations are enough, before a design (atseandco/agent-delivery#52)
 FO="$PLUG/skills/design-bp/steps/foundations.md"; fo() { flat < "$FO" 2>/dev/null; }
@@ -286,7 +293,7 @@ ok "README: 1.28.0, the step, its record and the board" 'grep -qF "| 1.28.0 |" "
 ok "README: 1.29.0, the quota of the second reviewer, its thresholds as the file holds them" 'grep -qF "| 1.29.0 |" "$ROOT/README.md" && grep -qF "## What is left of the second reviewer" "$ROOT/README.md" && [ "$(jq -r "[.refuse, .warn, .beside] | map(\"\(.five_hours) | \(.week)\") | join(\";\")" "$PLUG/skills/fix-issue/codex-quota.json")" = "$(sed -n "s/^| \`\(refuse\|warn\|beside\)\`[^|]*| \([0-9]*\) | \([0-9]*\) |$/\2 | \3/p" "$ROOT/README.md" | paste -sd ";" -)" ]'
 ok "README: 1.30.0, what the reviewer opened" 'grep -qF "| 1.30.0 |" "$ROOT/README.md" && grep -qF "\`readings\`" "$ROOT/README.md"'
 ok "README: 1.31.0, a call without web, subagent or memory" 'grep -qF "| 1.31.0 |" "$ROOT/README.md" && grep -qF -e "--web-search disabled --no-subagents --no-read-memories" "$ROOT/README.md"'
-ok "plugin.json: 1.32.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.32.0 ]'
+ok "plugin.json: 1.33.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.33.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

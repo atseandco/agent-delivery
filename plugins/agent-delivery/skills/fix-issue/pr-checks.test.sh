@@ -38,9 +38,10 @@ run_() { # <id> <name> <status> <conclusion|null>
   jq -n --argjson i "$1" --arg n "$2" --arg s "$3" --arg c "$4" '{id: $i, name: $n, status: $s, conclusion: (if $c == "null" then null else $c end), html_url: "https://github.invalid/run/\($i)", output: {annotations_count: 1}}'; }
 runs() { jq -s '{total_count: length, check_runs: .}' > "$W/gh/runs.$1"; }                       # <n-th read>, the runs on stdin
 suites() { jq -n --arg s "$2" '{check_suites: [{status: "queued", latest_check_runs_count: 0}, {status: $s, latest_check_runs_count: 2}]}' > "$W/gh/suites.$1"; }
+# The bound is long: a case that must see the end of the checks gets there on a slow computer too. One about the bound itself gives its own
 P() { # [VAR=value...] <arguments>
   local v=(); while [[ "${1:-}" == *=* ]]; do v+=("$1"); shift; done
-  env -u CLAUDE_CODE_SESSION_ID CLAUDE_PROJECT_DIR="$W/project" PATH="$W/bin:$PATH" PR_CHECKS_POLL=0.1 PR_CHECKS_WAIT=2 "${v[@]}" bash "$S" "$@" > "$W/log" 2>&1; }
+  env -u CLAUDE_CODE_SESSION_ID CLAUDE_PROJECT_DIR="$W/project" PATH="$W/bin:$PATH" PR_CHECKS_POLL=0.1 PR_CHECKS_WAIT=60 "${v[@]}" bash "$S" "$@" > "$W/log" 2>&1; }
 annotation() { jq -n --arg p "$1" --argjson l "$2" --arg t "$3" --arg m "$4" '{path: $p, start_line: $l, end_line: $l, annotation_level: "failure", title: (if $t == "" then null else $t end), message: $m}'; }
 
 # 1. all green. A suite that an installed App opened and never ran stays queued, and is not waited for
@@ -75,7 +76,7 @@ ok "the job that came last is reported" 'grep -qF "2 check runs: 1 passed, 1 fai
 
 # 4. still running at the bound: named as such, with what failed already
 case_; { run_ 1 build queued null; run_ 2 slow in_progress null; run_ 3 lint completed failure; } | runs 1; suites 1 in_progress; annotation a.ts 3 T m | jq -s . > "$W/gh/annotations.3"
-t0=$(date +%s); P 50; expect "still running at the bound" 0 $?
+t0=$(date +%s); P PR_CHECKS_WAIT=2 50; expect "still running at the bound" 0 $?
 ok "stopped at the bound" '[ $(( $(date +%s) - t0 )) -le 10 ]'
 ok "each named as running, never as passed" 'grep -qF "3 check runs: 0 passed, 1 failed, 2 still running at the bound" "$W/log" && grep -qxF "still running: build, queued" "$W/log" && grep -qxF "still running: slow, in_progress" "$W/log"'
 ok "the failure known already is reported" 'grep -qxF "  a.ts:3 T" "$W/log"'
@@ -92,7 +93,7 @@ ok "one line too" '[ "$(wc -l < "$W/log")" = 1 ] && grep -qF "not read" "$W/log"
 # a failure of the network or a rate limit passes: read again, up to the bound
 case_; echo "gh: API rate limit exceeded (HTTP 403)" > "$W/gh/runs.1.err"; echo "error connecting to api.github.com" > "$W/gh/runs.2.err"; run_ 1 build completed success | runs 3
 P 50; expect "a read that fails, then works" 0 $?; ok "reported" 'grep -qF "1 passed, 0 failed" "$W/log"'
-case_; echo "error connecting to api.github.com" > "$W/gh/runs.1.err"; P 50; expect "no read works before the bound" 0 $?
+case_; echo "error connecting to api.github.com" > "$W/gh/runs.1.err"; P PR_CHECKS_WAIT=2 50; expect "no read works before the bound" 0 $?
 ok "one line" '[ "$(wc -l < "$W/log")" = 1 ] && grep -qF "not read" "$W/log" && grep -qF "error connecting" "$W/log"'
 # a failure that lasts, as a gh that has no token here, does not hold the run until the bound
 case_; echo "no token in this directory" > "$W/gh/pull.err"; t0=$(date +%s)
@@ -114,7 +115,7 @@ ok "the opened pull request is noted for the session" 'grep -qF "#50" "$LOGS/s1.
 jq -n --argjson p "$$" --arg s "$(started_of $$)" --arg b "$(cat /proc/sys/kernel/random/boot_id)" '{session: "s1", state: "started", pid: $p, started: $s, boot: $b, waited: 3600}' > "$W/dispatch/o--r/4-s1.json"
 t0=$(date +%s); P CLAUDE_CODE_SESSION_ID=s1 AGENT_DELIVERY_SESSION=s1 AGENT_DELIVERY_DISPATCH="$W/dispatch" AGENT_PROFILE="$W/profile.json" PR_CHECKS_WAIT=4 50; expect "a run that waited for a quota" 0 $?
 ok "it goes on waiting for the checks" '[ $(( $(date +%s) - t0 )) -ge 3 ]'
-P CLAUDE_CODE_SESSION_ID=../x 50; ok "a session id that is not a plain name writes nothing" '[ -z "$(find "$W/project" -name "x.opened")" ]'
+P CLAUDE_CODE_SESSION_ID=../x PR_CHECKS_WAIT=2 50; ok "a session id that is not a plain name writes nothing" '[ -z "$(find "$W/project" -name "x.opened")" ]'
 
 # 8. usage
 P; expect "no number" 2 $?

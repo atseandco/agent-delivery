@@ -11,8 +11,12 @@
 # that a new file's content counts and an ignored one does not. A new commit changes it,
 # even with the same files: a rebase changes what was verified.
 #
-# Exit: 0 recorded, or unchanged; 1 changed; 2 on usage, a missing output or fingerprint, or
-# outside a git work tree.
+# When the run was given technologies, the output must also hold the table of the last measure and
+# the line on the development server (technology.sh measured): without them, nothing is recorded,
+# and an output recorded before a later step 6 began, or failed, is not good any more.
+#
+# Exit: 0 recorded, or unchanged; 1 changed, or a measure that is not the last one; 2 on usage, a
+# missing output or fingerprint, an output that cannot be recorded, or outside a git work tree.
 
 set -uo pipefail
 
@@ -21,6 +25,8 @@ die() { echo "verified-diff: $*" >&2; exit 2; }
 [ $# -eq 2 ] || die "usage: verified-diff.sh <record|check> <output>"
 cmd="$1"; out="$2"
 case "$cmd" in record|check) ;; *) die "unknown command: $cmd (record or check)" ;; esac
+
+HERE="$(dirname "$(realpath "$0")")"
 
 top="$(git rev-parse --show-toplevel 2> /dev/null)" || die "not inside a git work tree"
 
@@ -39,11 +45,13 @@ fp="$(fingerprint)" && [ -n "$fp" ] || die "cannot compute the work tree's finge
 case "$cmd" in
   record)
     [ -f "$out" ] || die "no step 6 output at $out"
+    bash "$HERE/technology.sh" measured output "$out" || die "not recorded: $out does not show what the change weighs"
     printf '%s\n' "$fp" > "$out.verified" || die "cannot write $out.verified"
     echo "verified-diff: fingerprint of the work tree recorded with $out" ;;
   check)
     [ -s "$out.verified" ] || die "no fingerprint recorded with $out: run step 6 again"
     if [ "$(cat "$out.verified")" = "$fp" ]; then
+      bash "$HERE/technology.sh" measured receipt "$out" || { echo "verified-diff: $out is not what the last step 6 recorded: run step 6 again"; exit 1; }
       echo "verified-diff: unchanged since $out"; exit 0
     fi
     echo "verified-diff: changed since $out: run step 6 again"; exit 1 ;;
