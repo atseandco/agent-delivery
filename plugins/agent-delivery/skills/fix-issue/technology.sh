@@ -481,11 +481,12 @@ machine() { # the paths that say where this computer keeps things, as a list: ne
 }
 # Whether a text holds one of them, whole: /home/dev is not in /home/developers
 HOLDS='def holds($paths): . as $t | any($paths[]; . as $p | $t | split($p)[1:] | any(.[]; test("^[\\p{L}\\p{N}_-]") | not));'
-one_value() { # <JSON>: its four keys in order, or nothing. Read as a stream, since jq keeps the last of two keys that are the same
+one_value() { # <JSON>: its four keys in order, or nothing. Read as a stream, since jq keeps the last of two keys that are the same; each object ends
+  # with one event without a value, so that a line of one object, and of nothing else, has a single one
   jq -cn --stream --argjson paths "$(machine)" "$HOLDS"'
     def text($most): type == "string" and length > 0 and length <= $most and (test("^\\s|\\s$|[\\p{C}\\p{Zl}\\p{Zp}|`<>]") | not) and (holds($paths) | not);
     def amount: type == "number" and . >= 0 and . <= 1e15;
-    [inputs | select(length == 2)]
+    [inputs] | select([.[] | select(length == 1)] | length == 1) | map(select(length == 2))
     | select(all(.[]; (.[0] | length) == 1) and (map(.[0][0]) | sort) == ["ceiling", "unit", "value", "what"])
     | map({key: .[0][0], value: .[1]}) | from_entries
     | select((.what | text(200)) and (.unit | text(20)) and (.value | amount) and (.ceiling | amount)) | {what, value, unit, ceiling}' <<< "$1" 2> /dev/null
@@ -567,11 +568,17 @@ cmd_measure() { # before|after <dir>
   jq -c '.entries[] | select(.active) | {name, root}' <<< "$S" > "$W/measured"
   [ -s "$W/measured" ] || { echo "technology: nothing to measure"; return 0; }
   head="$(git -C "$TOP" rev-parse -q --verify HEAD)" && base="$(git -C "$TOP" merge-base HEAD refs/remotes/origin/main 2> /dev/null || git -C "$TOP" merge-base HEAD main 2> /dev/null)" || die 2 "no main to compare with"
+  # What is certified is the tree that frames the list of the files: a file that comes in between would be in the one and not in the other
+  from="$(tree)" && [ -n "$from" ] || die 2 "what the work tree holds cannot be read"
   if [ "$phase" = after ]; then changed
   elif [ "$head" != "$base" ] || [ -n "$(git -C "$TOP" status --porcelain --untracked-files=all)" ]; then why="it was asked for once the branch had changed"
   elif [ ! -s "$DIR/plan-files.txt" ]; then why="the list of the files of the plan was not there"
   else places "$DIR/plan-files.txt"; fi
-  from="$(tree)" && [ -n "$from" ] || die 2 "what the work tree holds cannot be read"
+  to="$(tree)" && [ -n "$to" ] || die 2 "what the work tree holds cannot be read"
+  if [ "$to" != "$from" ]; then
+    [ "$phase" = before ] || die 10 "the work tree changed while the files were listed: nothing is measured, begin step 6 again"
+    why="${why:-the work tree changed while the files were listed}"
+  fi
   flock -u 9     # a build is long, and what it leaves running must hold nothing
   : > "$W/results"
   while IFS= read -r result <&8; do

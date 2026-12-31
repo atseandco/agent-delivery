@@ -84,7 +84,7 @@ Then, when the product declares technologies, at every step 6, one that follows 
 ${CLAUDE_PLUGIN_ROOT}/skills/fix-issue/technology.sh measure after <dir>
 ```
 
-Exit `0`: it wrote the table, `<dir>/measure.md`. Exit `10`: step 6 fails, because a ceiling is passed or because the command's answer is not a measure; it says which, and where
+Exit `0`: it wrote the table, `<dir>/measure.md`. Exit `10`: step 6 fails, because a ceiling is passed, because the command's answer is not a measure, or because the work tree changed meanwhile; it says which, and where
 to read what the command printed. Make the change lighter and begin step 6 again. Never raise a ceiling, nor change the measuring command, to get past it. When the change
 cannot hold a ceiling, or the command itself is broken, declare the stop with reason `failure`. Exit `2`: follow what it prints.
 Change nothing after this measure: it is that of this very work tree, and whatever changes begins step 6 again.
