@@ -105,7 +105,7 @@ none() { grep -lzs "^AGENT_DELIVERY_DISPATCH=$STATE$" /proc/[0-9]*/environ | pas
 daily() { (cd "$P/shop-dv1" && bash "$ST/plugins/agent-delivery/skills/board/daily.sh") > "$W/out" 2>&1; }
 starts() { paste -sd ' ' "$W/starts" 2> /dev/null; }   # each start, in order: 4, or 4back when its session was taken up again
 latest() { cat "$REC/$1"-*.json 2> /dev/null | jq -rs "sort_by(.at, .returns) | last.$2"; }
-due_in() { local f; for f in "$REC/$1"-*.json; do jq --argjson t $(($(date +%s) + $2)) 'if .back then .back = $t else . end | if .limit_until then .limit_until = $t else . end' "$f" > "$W/due" && cp "$W/due" "$f"; done; }   # <issue> <seconds>: as if the reviewer had given that time.
+due_in() { local f; for f in "$REC/$1"-*.json; do jq --argjson t $(($(date +%s) + $2)) 'if .back then .back = $t else . end | if .limit_until then .limit_until = $t else . end' "$f" > "$W/due" && mv -f "$W/due" "$f"; done; }   # <issue> <seconds>: as if the reviewer had given that time.
 socket() { python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$1"; }
 clear_item() { script -qec "bash '$LAUNCHER' dispatch --clear $*" /dev/null > "$W/said" 2>&1; }
 
@@ -371,14 +371,14 @@ stays() { world; back "$2"; go shop; upto 'finished 4'; eval "${3:-:}"; due_in 4
 stays "the profile of main has changed since" "$FIRST" 'profile ".run_bounds.minutes_per_run = 8"'; daily; holds "the profile of main has changed since: said" "its profile is not that of main"
 stays "other work staged since, under the same files" "${FIRST/echo work > new.ts/echo staged > new.ts; git add new.ts; echo work > new.ts}" 'git -C "$P/shop-dv1" update-index --cacheinfo "100644,$(echo mine | git -C "$P/shop-dv1" hash-object -w --stdin),new.ts"'
 stays "its branch has an open pull request that does not name the item" "$FIRST" 'pull "x" feat/x'; daily; holds "its branch has an open pull request: daily says it" "has an open pull request, #80"; holds "its branch has an open pull request: tried again" "Could not come back yet (1)"; expect "its branch has an open pull request: no advice to clear it" 0 "$(grep -c "Set aside" "$W/out")"
-world; back; go shop; upto 'grep -q "#4: its session ended" "$W/out"'; f="$(ls "$REC"/4-*.json)"; jq '.waited = 9999' "$f" > "$W/x"; cp "$W/x" "$f"; due_in 4 0; expect "the time left out is changed before the return: everything stops" "1 4" "$(ended) $(starts)"; holds "the time left out is changed: said" "its record was changed"; expect "the time left out is changed: no other worker is started" 0 "$(grep -c "shop: nothing starts" "$W/out")"
+world; back; go shop; upto 'grep -q "#4: its session ended" "$W/out"'; f="$(ls "$REC"/4-*.json)"; jq '.waited = 9999' "$f" > "$W/x"; mv -f "$W/x" "$f"; due_in 4 0; expect "the time left out is changed before the return: everything stops" "1 4" "$(ended) $(starts)"; holds "the time left out is changed: said" "its record was changed"; expect "the time left out is changed: no other worker is started" 0 "$(grep -c "shop: nothing starts" "$W/out")"
 world; back; go shop; upto 'finished 4'; stop > /dev/null; due_in 4 0; was="$(cat "$REC"/4-*.json | sha256sum) $(git -C "$P/shop-dv1" status --porcelain | sha256sum)"; go --dry-run shop; expect "the simulation of a return" 0 "$(ended)"
 holds "the simulation of a return: the item, first" "#4 comes back: its session would be taken up again"; holds "the simulation of a return: its workspace" "shop-dv1, on feat/x"; expect "the simulation of a return: nothing is changed or started" "$was 1" "$(cat "$REC"/4-*.json | sha256sum) $(git -C "$P/shop-dv1" status --porcelain | sha256sum) $(sessions)"
 }
 
 # 24. What the second review found
 section_24() {
-world; back; go shop; upto 'grep -q "#4: its session ended" "$W/out"'; echo 'f="$(ls "$HOME"/.local/state/agent-delivery/dispatch/o--r/4-*.json)"; jq ".waited = 9999" "$f" > "$W/x"; cp "$W/x" "$f"' > "$W/then"; due_in 4 0; upto 'finished 5'
+world; back; go shop; upto 'grep -q "#4: its session ended" "$W/out"'; echo 'f="$(ls "$HOME"/.local/state/agent-delivery/dispatch/o--r/4-*.json)"; jq ".waited = 9999" "$f" > "$W/x"; mv -f "$W/x" "$f"' > "$W/then"; due_in 4 0; upto 'finished 5'
 expect "a record that changes while its return is prepared: the time is that of the record that was checked" "4 4back 5 yes" "$(starts) $(jq -n --argjson w "$(latest 4 waited)" '$w < 200' | sed 's/true/yes/')"
 world; back; git -C "$P/shop-dv1" branch feat/old; go shop; upto 'finished 4'; pull "x" feat/old; due_in 4 0; upto '[ "$(grep -c back "$W/starts")" = 1 ]'; expect "an open pull request of another branch of the workspace does not hold it back" "4 4back" "$(starts | cut -d ' ' -f 1,2)"
 world; back; echo 'start; init; turn; tool; hold' > "$W/play.5"; git -C "$P/shop-dv1" branch feat/old; pull "x" none; go shop; upto 'finished 4'; stop > /dev/null; echo mine >> "$P/shop-dv1/new.ts"; due_in 4 0; go --dry-run shop; ended > /dev/null
