@@ -293,7 +293,7 @@ ok "README: 1.28.0, the step, its record and the board" 'grep -qF "| 1.28.0 |" "
 ok "README: 1.29.0, the quota of the second reviewer, its thresholds as the file holds them" 'grep -qF "| 1.29.0 |" "$ROOT/README.md" && grep -qF "## What is left of the second reviewer" "$ROOT/README.md" && [ "$(jq -r "[.refuse, .warn, .beside] | map(\"\(.five_hours) | \(.week)\") | join(\";\")" "$PLUG/skills/fix-issue/codex-quota.json")" = "$(sed -n "s/^| \`\(refuse\|warn\|beside\)\`[^|]*| \([0-9]*\) | \([0-9]*\) |$/\2 | \3/p" "$ROOT/README.md" | paste -sd ";" -)" ]'
 ok "README: 1.30.0, what the reviewer opened" 'grep -qF "| 1.30.0 |" "$ROOT/README.md" && grep -qF "\`readings\`" "$ROOT/README.md"'
 ok "README: 1.31.0, a call without web, subagent or memory" 'grep -qF "| 1.31.0 |" "$ROOT/README.md" && grep -qF -e "--web-search disabled --no-subagents --no-read-memories" "$ROOT/README.md"'
-ok "plugin.json: 1.33.1" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.33.1 ]'
+ok "plugin.json: 1.33.2" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.33.2 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
