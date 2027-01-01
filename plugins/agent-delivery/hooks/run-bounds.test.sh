@@ -299,7 +299,8 @@ echo '[]' > "$W/t.json"; jq -s . <(cm_file "$W/43.body") > "$W/c.json"; attempts
 # for that very session, while its worker lives; for anything else, the time counts
 . "$PLUG/identity/sessions.sh"
 Q="$W/dispatch"; mkdir -p "$Q/o--r"; L="$P/.claude/logs/runs"
-rec() { jq -n --argjson p "$$" --arg s "$(started_of $$)" --arg b "$(cat /proc/sys/kernel/random/boot_id)" "{session: \"q1\", state: \"started\", pid: \$p, started: \$s, boot: \$b, waited: 7200, looked: 9999999999} | ${1:-.}" > "$Q/o--r/4-q1${2:-}.json"; }
+# In one step, as the worker does: the hook may read at any moment
+rec() { jq -n --argjson p "$$" --arg s "$(started_of $$)" --arg b "$(cat /proc/sys/kernel/random/boot_id)" "{session: \"q1\", state: \"started\", pid: \$p, started: \$s, boot: \$b, waited: 7200, looked: 9999999999} | ${1:-.}" > "$W/rec${2:-}" && mv -f "$W/rec${2:-}" "$Q/o--r/4-q1${2:-}.json"; }
 unwatched() { AGENT_DELIVERY_DISPATCH="${D_:-$Q}" AGENT_DELIVERY_SESSION="${S_:-q1}" hook pre-tool-use "$(tool q1 Bash ls)" > "$W/47.out" 2>&1; }
 since() { echo $(( $(date +%s) - $1 * 60 )) > "$L/q1.start"; }
 denied() { jq -r .hookSpecificOutput.permissionDecision "$W/47.out" 2> /dev/null | grep -qx deny; }
