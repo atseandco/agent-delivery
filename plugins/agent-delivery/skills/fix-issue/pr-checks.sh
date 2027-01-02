@@ -1,102 +1,66 @@
 #!/usr/bin/env bash
-# The checks of a pull request that a run has opened (issue #23): waits for those of its last commit, then
-# reports them. It reads GitHub and changes nothing there. SKILL.md, step 10, says when it runs.
+# The pull request that a run has opened, and its checks (issues #23 and #90). Nothing here waits for a check, and
+# nothing changes GitHub. SKILL.md, step 10, says when the first form runs.
 #
-#   pr-checks.sh <pull request number>
-#   pr-checks.sh --now <pull request number> [<required check>...]   as they are, without waiting nor noting anything for a run
-#                              (skills/board/daily.sh, issue #47); then, for each name given, "required: <name>, passed", "not passed"
+#   pr-checks.sh --opened <pull request number>
+#                              notes, for the run of the session, that its pull request is open, in .claude/logs/runs/<session>.opened, from
+#                              which hooks/run-bounds.sh knows that no stop is to be declared any more. It asks GitHub nothing
+#   pr-checks.sh --now <pull request number> [<required check>...]   the checks of its last commit as they are, without noting anything for a run
+#                              (the maintainer, and skills/board/daily.sh, issue #47); then, for each name given, "required: <name>, passed", "not passed"
 #                              or "not seen". "@<App id>:<name>" needs a check run of that App. A commit status of the
 #                              name counts too: it may fail either form, and stands alone for a bare name only. When the statuses could not be read, each one is "not seen"; when the checks
 #                              could not be read, nothing is said of them
 #
-# Printed: one line with the pull request, its commit and the counts; then "failed: <check>, <conclusion>,
+# Printed by --now: one line with the pull request, its commit and the counts; then "failed: <check>, <conclusion>,
 # <page>" with, under each, its annotations, "  <file>:<line> <title>" (the first line of the message
-# when it has no title); then "still running: <check>, <status>" for each one that had not finished at the
-# bound. A conclusion other than success, neutral and skipped is a failure. When GitHub refuses the read, as
-# to a token without the permission, or ten reads failed in a row, or none worked before the bound: one line that says so.
+# when it has no title); then "still running: <check>, <status>" for each one that has not finished. In the line of
+# counts, which daily.jq reads, "at the bound" says that something has still to end. A conclusion other than success,
+# neutral and skipped is a failure. Each read is made once; when one fails, as with a token without the permission: one line that says so.
 #
-# Exit 0 whatever the checks are, unreadable included, since nothing stops on them; 2 on usage.
+# Exit 0 whatever the checks are, unreadable included, since nothing stops on them; 2 on usage, and when --opened cannot write its note.
 #
 # Endpoints: "List check runs for a Git reference" and "List check run annotations"
 # (https://docs.github.com/en/rest/checks/runs), "List check suites for a Git reference"
 # (https://docs.github.com/en/rest/checks/suites). A GitHub App needs the repository permission
 # Checks: read for them on a private repository
 # (https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps). Commit statuses, another API
-# (https://docs.github.com/en/rest/commits/statuses), are read only for the names given with --now.
+# (https://docs.github.com/en/rest/commits/statuses), are read only for the names given.
 # A suite tells that a workflow still has a job to start, whose check run does not exist yet; an App that is
-# installed and runs no check leaves a suite queued for ever, with no check run: that one is not waited for.
-#
-# The bound is WAIT, less when the run's own duration bound comes first: the report must be read before the
-# hook (hooks/run-bounds.sh) refuses every tool call. The script notes the opened pull request in
-# .claude/logs/runs/<session>.opened, from which that hook knows that no stop is to be declared any more.
-# PR_CHECKS_WAIT, PR_CHECKS_POLL and PR_CHECKS_NONE override the times, in seconds, for tests.
+# installed and runs no check leaves a suite queued for ever, with no check run: that one is not counted.
 
 set -euo pipefail
 
-WAIT="${PR_CHECKS_WAIT:-1800}"   # 30 minutes
-POLL="${PR_CHECKS_POLL:-30}"
-NONE="${PR_CHECKS_NONE:-180}"    # how long a commit without any check may be about to get one
-FAILS=10                         # reads that fail in a row before it gives up: about five minutes
-MARGIN=300                       # kept before the run's duration bound
-
 die() { echo "pr-checks: $1" >&2; exit 2; }
-now=0; if [ "${1:-}" = --now ]; then now=1; WAIT=0; shift; fi
-[ $# -eq 1 ] || { [ "$now" -eq 1 ] && [ $# -gt 1 ]; } || die "usage: pr-checks.sh <pull request number> | --now <pull request number> [<required check>...]"
+form="${1:-}"; [ $# -eq 0 ] || shift
+{ [ "$form" = --opened ] && [ $# -eq 1 ]; } || { [ "$form" = --now ] && [ $# -ge 1 ]; } \
+  || die "usage: pr-checks.sh --opened <pull request number> | --now <pull request number> [<required check>...]"
 case "$1" in ''|*[!0-9]*) die "not a pull request number: $1" ;; esac
 pr="$1"; shift
-ROOT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-STATE="$ROOT/.claude/logs/runs"
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 
-began="$(date +%s)"; deadline=$((began + WAIT))
-session="${CLAUDE_CODE_SESSION_ID:-}"; [ "$now" -eq 0 ] || session=""
-if [[ "$session" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]]; then
-  if mkdir -p "$STATE" 2>/dev/null; then echo "#$pr" > "$STATE/$session.opened" || true; fi
-  limit="$(jq -r '.run_bounds.minutes_per_run | select(type == "number" and . > 0) * 60 | floor' "${AGENT_PROFILE:-$ROOT/.claude/agent-profile.json}" 2>/dev/null || true)"
-  start="$(CLAUDE_PROJECT_DIR="$ROOT" bash "$(dirname "$(realpath "$0")")/../../hooks/run-bounds.sh" began "$session" || true)"
-  if [[ "$limit" =~ ^[0-9]+$ ]] && [[ "$start" =~ ^[0-9]+$ ]] && [ $((start + limit - MARGIN)) -lt "$deadline" ]; then
-    deadline=$((start + limit - MARGIN))
-  fi
+if [ "$form" = --opened ]; then
+  session="${CLAUDE_CODE_SESSION_ID:-}"
+  [[ "$session" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || die "#$pr is not noted as open: no usable session id in CLAUDE_CODE_SESSION_ID"
+  state="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}/.claude/logs/runs"; note="$state/$session.opened"
+  # In one step: the hook may read at any moment
+  { mkdir -p "$state" && echo "#$pr" > "$note.new" && mv -fT "$note.new" "$note"; } 2>/dev/null || die "#$pr is not noted as open: cannot write $note"
+  echo "opened: #$pr is noted, no stop is declared any more"
+  exit 0
 fi
 
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 why() { head -n 1 "$T/err" | tr -d '[:cntrl:]'; }
-# read_ <file> <path>: every page of a read, as a list. 0; 1 it may work later; 3 GitHub refused it
-read_() {
-  if gh api --paginate "$2" > "$T/raw" 2> "$T/err" && jq -s . "$T/raw" > "$1" 2> "$T/err"; then return 0; fi
-  if grep -qE 'HTTP 40[134]' "$T/err" && ! grep -qi 'rate limit' "$T/err"; then return 3; fi
-  return 1
-}
+# read_ <file> <path>: every page of a read, as a list
+read_() { gh api --paginate "$2" > "$T/raw" 2> "$T/err" && jq -s . "$T/raw" > "$1" 2> "$T/err"; }
 unread() { echo "checks: ${url:-pull request #$pr}: not read, $(why). Look at them on the pull request; nothing stops."; exit 0; }
-over() { [ "$(date +%s)" -ge "$deadline" ]; }
-again() { # <exit of read_>: waits before another read, or gives up
-  failed=$((failed + 1))
-  if [ "$1" -eq 3 ] || [ "$failed" -ge "$FAILS" ] || over; then unread; fi
-  sleep "$POLL"
-}
 
-url=""; failed=0
-while :; do
-  rc=0; read_ "$T/pull" "repos/{owner}/{repo}/pulls/$pr" || rc=$?
-  [ "$rc" -ne 0 ] || break
-  again "$rc"
-done
+url=""
+read_ "$T/pull" "repos/{owner}/{repo}/pulls/$pr" || unread
 url="$(jq -r '.[0].html_url' "$T/pull")"; sha="$(jq -r '.[0].head.sha' "$T/pull")"
-
-ended=0
-while :; do
-  rc=0
-  read_ "$T/runs" "repos/{owner}/{repo}/commits/$sha/check-runs?per_page=100" \
-    && read_ "$T/suites" "repos/{owner}/{repo}/commits/$sha/check-suites?per_page=100" || rc=$?
-  if [ "$rc" -ne 0 ]; then again "$rc"; ended=0; continue; fi
-  failed=0
-  jq '[.[].check_runs[]] | unique_by(.id)' "$T/runs" > "$T/all"
-  total="$(jq length "$T/all")"
-  open="$(jq -n --slurpfile r "$T/all" --slurpfile s "$T/suites" '[$r[0][], ($s[0][].check_suites[] | select((.latest_check_runs_count // 0) > 0)) | select(.status != "completed")] | length')"
-  # ended twice in a row: a workflow may register its checks a moment after another one has finished
-  if [ "$open" -eq 0 ] && { [ "$total" -gt 0 ] || [ $(( $(date +%s) - began )) -ge "$NONE" ]; }; then ended=$((ended + 1)); else ended=0; fi
-  if [ "$ended" -ge 2 ] || over; then break; fi
-  sleep "$POLL"
-done
+{ read_ "$T/runs" "repos/{owner}/{repo}/commits/$sha/check-runs?per_page=100" \
+  && read_ "$T/suites" "repos/{owner}/{repo}/commits/$sha/check-suites?per_page=100"; } || unread
+jq '[.[].check_runs[]] | unique_by(.id)' "$T/runs" > "$T/all"
+total="$(jq length "$T/all")"
+open="$(jq -n --slurpfile r "$T/all" --slurpfile s "$T/suites" '[$r[0][], ($s[0][].check_suites[] | select((.latest_check_runs_count // 0) > 0)) | select(.status != "completed")] | length')"
 
 [ "$total" -gt 0 ] || echo "checks: $url at ${sha:0:7}: no check run"
 # What a check prints is text from its own run: on one line, without control characters

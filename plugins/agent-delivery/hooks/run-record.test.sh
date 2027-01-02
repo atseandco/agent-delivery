@@ -67,7 +67,9 @@ start="$(jq -r .started_at "$f")"; se="$(jq -r .started_epoch "$f")"
 # 4. Codex calls inside the run's window, one outside; a pull request opened during the run
 printf '{"at_epoch":%s,"step":"plan","cycle":1,"exit":0,"tokens":1200}\n{"at_epoch":%s,"step":"plan","cycle":2,"exit":0,"tokens":800}\n{"at_epoch":%s,"step":"diff","cycle":1,"exit":8,"tokens":null}\n{"at_epoch":1,"step":"plan","cycle":9,"exit":0,"tokens":99999}\n' "$se" "$se" "$se" > "$L/codex-calls.jsonl"
 printf '{"at_epoch":%s,"waited_s":600,"held_s":250,"exit":0,"command":"dotnet"}\n{"at_epoch":%s,"waited_s":30,"held_s":60,"exit":1,"command":"dotnet"}\n{"at_epoch":1,"waited_s":9999,"held_s":9999,"exit":0,"command":"docker"}\n' "$se" "$se" > "$L/docker-lock.jsonl"
-jq -n --arg t "$start" '[{event:"cross-referenced", source:{issue:{number:375, state:"open", created_at:$t, body:"Closes #270", repository:{full_name:"o/r"}, pull_request:{merged_at:null}}}}]' > "$G/timeline.json"
+# The pull request is opened one second after the start, and the run ends at least two after it (issue #90)
+opened="$(date -u -d "@$((se + 1))" +%Y-%m-%dT%H:%M:%SZ)"; while [ "$(date +%s)" -lt $((se + 2)) ]; do sleep 0.2; done
+jq -n --arg t "$opened" '[{event:"cross-referenced", source:{issue:{number:375, state:"open", created_at:$t, body:"Closes #270", repository:{full_name:"o/r"}, pull_request:{merged_at:null}}}}]' > "$G/timeline.json"
 rr statusline <<<'{"session_id":"s1","model":{"display_name":"Opus"},"cost":{"total_cost_usd":1.92,"total_duration_ms":2520000}}' >/dev/null
 # 5. SessionEnd closes the run and publishes it
 rr session-end <<<'{"session_id":"s1","hook_event_name":"SessionEnd","reason":"prompt_input_exit"}'; expect "session-end" 0 $?
@@ -75,6 +77,8 @@ ok "published: one comment" '[ "$(ls "$G/posts" | wc -l)" = 1 ]'
 ok "published: first line" 'head -1 "$G/posts/0.md" | grep -qE "^Run record: pr-opened #375 on #270, [0-9]+ min, run s1-[0-9]+$"'
 j="$W/rec.json"; sed -n '/^```json$/,/^```$/p' "$G/posts/0.md" | sed '1d;$d' > "$j"
 ok "record: schema and outcome" '[ "$(jq -r "[.schema,.outcome,.pull_request,.end_source]|join(\" \")" "$j")" = "run-record/1 pr-opened 375 session-end" ]'
+ok "record: when its pull request was opened, neither the start nor the end (issue #90)" '[ "$(jq -r .pull_request_opened_at "$j")" = "$opened" ] && [ "$(jq -r .started_at "$j")" \< "$opened" ] && [ "$opened" \< "$(jq -r .ended_at "$j")" ]'
+ok "record: the end stays that of the session" '[ "$(jq -r "(.ended_at | fromdate) - (.started_at | fromdate) == .duration_seconds and .duration_seconds >= 2" "$j")" = true ]'
 ok "record: cost is the run's share" '[ "$(jq -r "[.claude_cost.estimated_usd,.claude_cost.status]|join(\" \")" "$j")" = "1.42 estimated" ]'
 ok "record: review cycles per step" '[ "$(jq -c .review_cycles "$j")" = "{\"diff\":1,\"plan\":2}" ]'
 ok "record: Codex calls in the window only" '[ "$(jq -r "[(.codex.calls|length),.codex.total_tokens]|join(\" \")" "$j")" = "3 2000" ]'
@@ -98,6 +102,8 @@ ok "failed post: cost not read is not zero" '[ "$(jq -r ".claude_cost.status + \
 rm -f "$G/fail-post"
 rr session-start <<<'{"session_id":"s3","source":"startup"}'; expect "session-start retries" 0 $?
 ok "retried: posted, outcome interrupted" 'head -1 "$G/posts/1.md" | grep -qE "^Run record: interrupted on #271"'
+sed -n '/^```json$/,/^```$/p' "$G/posts/1.md" | sed '1d;$d' > "$j"
+ok "interrupted: no pull request, no time of its opening (issue #90)" 'jq -e "has(\"pull_request_opened_at\") and .pull_request == null and .pull_request_opened_at == null" "$j" > /dev/null'
 # 8. A run left open by a session that ended without SessionEnd is recovered
 echo '[]' > "$G/comments.json"
 rr expansion <<<'{"session_id":"s4","command_name":"fix-issue","command_args":"272"}'
@@ -108,6 +114,7 @@ rr session-start <<<'{"session_id":"s5","source":"startup"}'; expect "recovery" 
 ok "recovered: stopped with its reason, a stranger's later stop left aside (atseandco/agent-delivery#48)" 'head -1 "$G/posts/2.md" | grep -qE "^Run record: stopped \(duration\) on #272, 10 min"'
 sed -n '/^```json$/,/^```$/p' "$G/posts/2.md" | sed '1d;$d' > "$j"
 ok "recovered: end source and assumed-zero baseline" '[ "$(jq -r "[.end_source,.claude_cost.baseline,.claude_cost.estimated_usd]|join(\" \")" "$j")" = "recovered assumed-zero 0.3" ]'
+ok "stopped: no pull request, no time of its opening (issue #90)" 'jq -e "has(\"pull_request_opened_at\") and .pull_request == null and .pull_request_opened_at == null" "$j" > /dev/null'
 # 9. A cost snapshot older than the run's start is stale, not a zero
 echo '[]' > "$G/comments.json"
 rr expansion <<<'{"session_id":"s6","command_name":"fix-issue","command_args":"273"}'

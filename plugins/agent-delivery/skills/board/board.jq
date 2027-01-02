@@ -47,7 +47,7 @@ def closes($repo): [(.body // "") | gsub("<!--[\\s\\S]*?(?:-->|$)"; "") | scan("
   def pull:
     if .draft then row("pull"; "07 Quality"; "yours"; "a draft that waits for your arbitration"; "read its first lines, then decide")
     elif .checks == null then row("pull"; "07 Quality"; "unknown"; "its checks could not be read with this identity"; "look at them on the pull request")
-    elif .checks.failed > 0 then row("pull"; "07 Quality"; "yours"; "\(.checks.failed) check(s) failed, and the run that opened it has ended"; "read the failure: run the check again, or open an issue for the correction")
+    elif .checks.failed > 0 then row("pull"; "07 Quality"; "yours"; "\(.checks.failed) check(s) failed, and the run that opened it has ended"; "read the failure: run the check again, or have it corrected on the branch before the merge")
     elif .checks.open > 0 then row("pull"; "07 Quality"; "moving"; "its checks are still running"; "wait")
     elif .checks.total == 0 then row("pull"; "07 Quality"; "yours"; "no check has reported: a commit just pushed, or nothing runs on it"; "look at it")
     elif unfounded_by then row("pull"; "07 Quality"; "blocked"; "the design of #\(unfounded_by) waits for a foundation"; "nothing yet")

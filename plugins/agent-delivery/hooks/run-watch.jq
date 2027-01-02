@@ -10,7 +10,7 @@
 #    7 review   protected-paths.sh on the work tree, /code-review, security-pass.sh, review.sh on a diff; its cycle, as above
 #    8 commit   git commit
 #    9 push     git push, git rebase, protected-paths.sh on the branch, gh pr create
-#   10 checks   pr-checks.sh; "stopped" when declare-stop.sh has posted a stop, whatever step it came from
+#   10 opened   pr-checks.sh --opened, or its former form, which waited for the checks; --now, which reads them, shows nothing; "stopped" when declare-stop.sh has posted a stop, whatever step it came from
 # A script's exit code does not matter, a call that a guard refused shows nothing, and a step that nothing shows is not
 # guessed: the last one seen stays.
 #
@@ -45,9 +45,9 @@ def segments:
         sub("^\\S+\\s+"; ""))
     | select(test("\\S") and (test("^([A-Za-z_]\\w*=\\S*|fi|done|then|do|else|esac)\\s*$") | not)) ];
 
-def READS: "^(\\[|(cd|cat|head|tail|grep|rg|egrep|sed -n|ls|wc|jq|echo|printf|true|test|sort|uniq|cut|tr|awk|nl|diff|cmp|stat|file|pwd|date|which|type|set|export|exit|find(?!.*-(exec|delete))|git( -C \\S+)? (status|diff|log|show|rev-parse|branch$|blame|ls-files|grep|merge-base|describe|cat-file)|gh (issue|pr|run|repo) (view|list|diff|checks|status)|column|basename|dirname|realpath|sha256sum|md5sum|ps|for|case|read|return)\\b)";
+def READS: "^(\\[|(cd|cat|head|tail|grep|rg|egrep|sed -n|ls|wc|jq|echo|printf|true|test|sort|uniq|cut|tr|awk|nl|diff|cmp|stat|file|pwd|date|which|type|set|export|exit|find(?!.*-(exec|delete))|git( -C \\S+)? (status|diff|log|show|rev-parse|branch$|blame|ls-files|grep|merge-base|describe|cat-file)|gh (issue|pr|run|repo) (view|list|diff|checks|status)|column|basename|dirname|realpath|sha256sum|md5sum|ps|for|case|read|return|(\\S*/)?pr-checks\\.sh --now)\\b)";
 def reads: all(.[]; test(READS) and (test(">\\s*(?!/dev/null)\\S") | not));
-def waits: any(.[]; test("^(sleep|wait|flock)\\b|pr-checks\\.sh|docker-lock|^gh pr checks|^gh run (watch|view|list)"));
+def waits: any(.[]; test("^(sleep|wait|flock)\\b|docker-lock|^gh pr checks|^gh run (watch|view|list)"));
 
 # What a command runs besides reading and printing, however its output is cut or kept; the whole command when a text that
 # was left out may tell it from another one: two scripts given to the same interpreter are two commands
@@ -81,7 +81,7 @@ def shown($cur; $out):
     elif test("^\\S*protected-paths\\.sh approved \\S+ --file ") then select($cur <= 3 or $cur == 10) | at(2; "plan"; null)
     elif test("^\\S*protected-paths\\.sh approved \\S+ --work-tree\\b") then select($cur >= 3) | at(7; "review"; null)
     elif test("^git (push|rebase)\\b|^gh pr create\\b|^\\S*protected-paths\\.sh ") then select($cur >= 3) | at(9; "push"; null)
-    elif test("^\\S*pr-checks\\.sh ") then at(10; "checks"; null)
+    elif test("^\\S*pr-checks\\.sh (--opened |[0-9])") then at(10; "opened"; null)
     elif test("^\\S*declare-stop\\.sh ") then select($out | test("(^|\\n)declared: "))
       | at(10; "stopped"; null) + {reason: (capture("declare-stop\\.sh \\S+ (?<r>[a-z-]+)").r // null)}
     else empty end;

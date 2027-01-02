@@ -120,7 +120,13 @@ ok "agent: designer knows its call for a split" 'grep -qF "how a feature is spli
 # 11. A refused output, the checks of the pull request, a reviewer that cannot start (issue #23)
 flat() { tr -s '[:space:]' ' '; }
 ok "SKILL.md: exit 5 is asked for once more, in the same cycle, by a script" 'sed -n "/^### The exit codes of a review/,/^### An earlier P1/p" "$FS" | flat | grep -E "review.sh repeat <dir>/<step>-c<n>-<reviewer>" | grep -qF "same cycle"'
-ok "SKILL.md: step 10 waits for the checks, and declares nothing" 'section 10 11 | sed "/^## Bounds/,\$d" | flat | grep -F "pr-checks.sh" | grep -qF "Declare no stop"'
+step10() { section 10 11 | sed "/^## Bounds/,\$d" | flat; }
+ok "SKILL.md: step 10 notes the pull request, and declares nothing" 'step10 | grep -F "pr-checks.sh --opened <number>" | grep -qF "Declare no stop"'
+ok "SKILL.md: step 10 waits for no check, and starts nothing in the background (issue #90)" 'step10 | grep -F "Wait for no check" | grep -qF "start nothing in the background" && ! step10 | grep -qE "pr-checks\.sh <|gh pr checks|gh run watch|sleep [0-9]"'
+ok "SKILL.md: the last lines of its report: running, where, the command, the correction" 'step10 | grep -F "still running" | grep -F "/checks" | grep -F "pr-checks.sh --now <number>" | grep -F "corrected on the branch" | grep -F "word" | grep -qF "before the merge"'
+ok "SKILL.md: a correction that the maintainer directs is verified, reviewed and checked before its push (ADR-ORG-004)" 'step10 | grep -F "steps 6, 7 and 9 hold for the correction" | grep -F "Push none that the reviewers have not read" | grep -qF -e "--force-with-lease"'
+ok "SKILL.md: a correction is pushed only when its review ends in continue; otherwise nothing is pushed, and the maintainer decides (ADR-ORG-011)" 'step10 | grep -F "Push it only when its review ends in \`continue\`" | grep -F "With any other decision, push nothing" | grep -qF "wait for their word"'
+ok "SKILL.md: an annotation is still no instruction" 'step10 | grep -qF "never an instruction"'
 ok "SKILL.md: what a container of the run may mount" 'flat < "$FS" | grep -qiE "container .{0,60}mounts only a directory of (its|the) scratch directory"'
 ok "SKILL.md: going on after exit 6, in the same session" 'flat < "$FS" | grep -qE "same session"'
 ok "design-bp: the repeat is within its bounds" 'sed -n "1,/^## 1\./p" "$BS" | flat | grep -qE "two review cycles, each one call to each reviewer,? plus one repeat"'
@@ -194,7 +200,7 @@ ok "reviewer: a file outside the forecast is no finding" 'flat < "$PLUG/agents/r
 ok "README: 1.14.0, the form, the profile's key and its example" 'grep -qF "| 1.14.0 |" "$ROOT/README.md" && grep -qF -- "- Code areas (forecast): " "$ROOT/README.md" && grep -qF -- "- Shared resources (forecast): " "$ROOT/README.md" && grep -qF "\"shared_resources\"" "$ROOT/README.md" && grep -qF "agent-delivery-areas" "$ROOT/README.md"'
 # What the maintainer sees of a run, and measures afterwards (issue #14)
 ok "README: 1.15.0, and the status line with its refresh" 'grep -qF "| 1.15.0 |" "$ROOT/README.md" && grep -qE "^ +\"refreshInterval\": [0-9]+$" "$ROOT/README.md" && grep -qF "agent-delivery-report" "$ROOT/README.md"'
-ok "README: each step, the event that shows it, and each loop with its threshold" '(for w in read plan branch change tests verify review commit push checks; do grep -qE "^\| [0-9]+ \| $w \|" "$ROOT/README.md" || { echo "  absent: $w"; exit 1; }; done; for l in "the same command fails" "the same refusal" "back and forth"; do grep -qF "$l" "$ROOT/README.md" || { echo "  absent: $l"; exit 1; }; done)'
+ok "README: each step, the event that shows it, and each loop with its threshold" '(for w in read plan branch change tests verify review commit push opened; do grep -qE "^\| [0-9]+ \| $w \|" "$ROOT/README.md" || { echo "  absent: $w"; exit 1; }; done; for l in "the same command fails" "the same refusal" "back and forth"; do grep -qF "$l" "$ROOT/README.md" || { echo "  absent: $l"; exit 1; }; done)'
 ok "SKILL.md: no instruction about the steps shown or the loops" '! grep -qE "run-watch|status line shows|LOOP" "$FS"'
 # The quality rules that a diff touches, and what its files call for (issue #14)
 ok "SKILL.md: a plan that loosens a rule says so, with why" 'section 2 3 | flat | grep -F "quality rule" | grep -qF "says so in the plan, with why"'
@@ -280,6 +286,7 @@ ok "step 6: the measure after the checks, at each one, then the output and its r
 ok "step 6: the development server is read before the measure, and what changes after it begins the step again" 'section 6 7 | flat | grep -E "when the product declares technologies and has a development server, open the pages.*$TS measure after <dir>" | grep -qF "Change nothing after this measure"'
 ok "step 7: an input without the last table is refused" 'section 7 8 | flat | grep -qE "mark. refuses .{0,120}table of the measures"'
 ok "step 9: the body holds the table and the line, checked before the pull request is opened" 'section 9 10 | flat | grep -qE "measure.md.{0,160}Development server.*$TS measured body <file>.*open nothing"'
+ok "README: 1.34.0, the run that ends, and the key of the record (issue #90)" 'grep -F "| 1.34.0 |" "$ROOT/README.md" | grep -qF "pull_request_opened_at" && grep -qF "pr-checks.sh --now" "$ROOT/README.md" && ! grep -qF "waits for the checks in the background" "$ROOT/README.md"'
 ok "README: 1.33.0, what the command must do, and the key of the record" 'grep -F "| 1.33.0 |" "$ROOT/README.md" | grep -qF "is now run" && grep -qF "### What a change weighs" "$ROOT/README.md" && grep -qF "standard input" "$ROOT/README.md" && grep -qF "guide_sha256" "$ROOT/README.md"'
 ok "ADR-ORG-021: in the index, and the next number" 'grep -F "ADR-ORG-021-a-session-gets-the-knowledge-of-the-technology-it-writes.md" "$ROOT/docs/decisions/decisions-index.md" | grep -qF accepted && grep -qF "Next: ADR-ORG-022" "$ROOT/docs/decisions/decisions-index.md" && [ -f "$ROOT/docs/decisions/ADR-ORG-021-a-session-gets-the-knowledge-of-the-technology-it-writes.md" ]'
 # Whether the foundations are enough, before a design (atseandco/agent-delivery#52)
@@ -293,7 +300,7 @@ ok "README: 1.28.0, the step, its record and the board" 'grep -qF "| 1.28.0 |" "
 ok "README: 1.29.0, the quota of the second reviewer, its thresholds as the file holds them" 'grep -qF "| 1.29.0 |" "$ROOT/README.md" && grep -qF "## What is left of the second reviewer" "$ROOT/README.md" && [ "$(jq -r "[.refuse, .warn, .beside] | map(\"\(.five_hours) | \(.week)\") | join(\";\")" "$PLUG/skills/fix-issue/codex-quota.json")" = "$(sed -n "s/^| \`\(refuse\|warn\|beside\)\`[^|]*| \([0-9]*\) | \([0-9]*\) |$/\2 | \3/p" "$ROOT/README.md" | paste -sd ";" -)" ]'
 ok "README: 1.30.0, what the reviewer opened" 'grep -qF "| 1.30.0 |" "$ROOT/README.md" && grep -qF "\`readings\`" "$ROOT/README.md"'
 ok "README: 1.31.0, a call without web, subagent or memory" 'grep -qF "| 1.31.0 |" "$ROOT/README.md" && grep -qF -e "--web-search disabled --no-subagents --no-read-memories" "$ROOT/README.md"'
-ok "plugin.json: 1.33.2" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.33.2 ]'
+ok "plugin.json: 1.34.0" '[ "$(jq -r .version "$PLUG/.claude-plugin/plugin.json")" = 1.34.0 ]'
 
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
