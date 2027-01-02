@@ -25,7 +25,8 @@
 # once, as a comment on
 # the run's issue: first line "Run record: <outcome> on #<N>, ...", then a JSON block in the
 # format "run-record/1" (issues-convention.md). A version only adds keys to it: one that a record
-# lacks is one that its version did not measure. codex.calls holds {step, cycle, exit, tokens, model,
+# lacks is one that its version did not measure. pull_request_opened_at (atseandco/agent-delivery#90) is when GitHub created the pull request
+# that pull_request names, null without one; ended_at stays the end of the session. codex.calls holds {step, cycle, exit, tokens, model,
 # effort, seconds, level, model_asked, codex_version, blocking, quota, readings, input, input_rule}, where quota is what was left of the reviewer's quota
 # before and after the call, {before, after, beside, window_back, usable}, each window {left, back} in percent and seconds, usable saying
 # whether it measures this call alone (skills/fix-issue/codex-quota.sh), readings is what its commands returned, {commands, bytes, largest}, counted
@@ -175,7 +176,7 @@ close_run() { # file end_epoch end_source
 # stop that a run can declare is "setup", and no other is read. The timeline and the
 # comments reach jq through files: an issue's timeline can pass the size Linux allows a single
 # command-line argument (128 KiB), and jq then fails with "Argument list too long".
-resolve_outcome() { # file repo -> prints JSON {outcome, pull_request, stop_reason}
+resolve_outcome() { # file repo -> prints JSON {outcome, pull_request, pull_request_opened_at, stop_reason}
   local f="$1" repo="$2" issue started ended tl cm rc logins
   logins="$(jq -c '[.logins.agent, .logins.maintainer] | map(strings | select(. != "")) | select(length == 2)' "$BOUNDS" 2>/dev/null)"
   issue="$(jq -r .issue "$f")"; started="$(jq -r .started_at "$f")"; ended="$(jq -r .ended_at "$f")"
@@ -195,9 +196,9 @@ resolve_outcome() { # file repo -> prints JSON {outcome, pull_request, stop_reas
          | ((.body // "") | split("\n")[0] | sub("\r$"; "") | capture("^Run stopped: (?<r>[a-z-]+)$").r) as $r
          | select(if $logins == null then $r == "setup" else .user.login | IN($logins[]) end) | $r ]
        | last) as $stop
-    | if $pr != null then {outcome: "pr-opened", pull_request: $pr.number, stop_reason: null}
-      elif $stop != null then {outcome: "stopped", pull_request: null, stop_reason: $stop}
-      else {outcome: "interrupted", pull_request: null, stop_reason: null} end' 2>>"$LOG"
+    | if $pr != null then {outcome: "pr-opened", pull_request: $pr.number, pull_request_opened_at: $pr.created_at, stop_reason: null}
+      elif $stop != null then {outcome: "stopped", pull_request: null, pull_request_opened_at: null, stop_reason: $stop}
+      else {outcome: "interrupted", pull_request: null, pull_request_opened_at: null, stop_reason: null} end' 2>>"$LOG"
   rc=$?; rm -f "$tl" "$cm"
   [ "$rc" -eq 0 ] || log "cannot resolve the outcome of #$issue (jq exit $rc)"
   return "$rc"
@@ -223,7 +224,7 @@ publish() {
     tmp="$(mktemp)"
     jq --argjson o "$outcome" --arg repo "$repo" '. + $o + {repository: $repo}
       | {schema, run_id, repository, issue, workspace, session_id, started_at, ended_at, end_source,
-         duration_seconds, outcome, pull_request, stop_reason, attempts_before, attempt_limit,
+         duration_seconds, outcome, pull_request, pull_request_opened_at, stop_reason, attempts_before, attempt_limit,
          review_cycles, codex, claude_reviews, docker, claude_cost}
         + (if has("steps") then {steps, alerts} else {} end) + (if has("claude_tokens") then {claude_tokens} else {} end)
         + (if has("technologies") then {technologies} else {} end)' "$f" > "$tmp.json"

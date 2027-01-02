@@ -264,11 +264,12 @@ done
 hook pre-tool-use "$(tool s2 Bash 'ls')" "$W/missing.json" 2>"$W/39.err" >/dev/null
 ok "unreadable profile: the refusal gives the command that declares the stop" 'grep -qF "$D <issue> setup - -" "$W/39.err"'
 
-# 40-43. issue #23. Once the pull request is open (pr-checks.sh notes it), no stop is declared, whatever
-# the wait for its checks meets, the duration bound included
-echo "#50" > "$P/.claude/logs/runs/s3.opened"
+# 40-43. issue #23. Once the pull request is open (pr-checks.sh --opened notes it, here by the script itself: issue #90), no stop
+# is declared, the duration bound included
+CLAUDE_CODE_SESSION_ID=s3 CLAUDE_PROJECT_DIR="$P" bash "$PLUG/skills/fix-issue/pr-checks.sh" --opened 50 > "$W/40.note" 2>&1; expect "the pull request is noted" 0 $?
 hook pre-tool-use "$(tool s3 Bash 'ls')" >"$W/40.out"; expect "past the bound, pull request open" 0 $?
 ok "refused, and told to declare nothing" 'jq -r .hookSpecificOutput.permissionDecisionReason "$W/40.out" | grep -F "#50" | grep -qF "Declare no stop" && ! grep -qF "$D" "$W/40.out"'
+ok "and that its checks are read on the pull request, not waited for" 'jq -r .hookSpecificOutput.permissionDecisionReason "$W/40.out" | grep -qF "its checks are read on the pull request" && ! grep -qF "what is known of its checks" "$W/40.out"'
 for s in s2 s3; do
   [ "$s" = s2 ] && echo "#50" > "$P/.claude/logs/runs/s2.opened"
   for r in duration failure review; do
@@ -316,7 +317,7 @@ rec '.state = "ended" | .waited = 0'; rec . .1; unwatched; ok "of a session that
 rm -f "$Q/o--r/4-q1.1.json"; rec '.waited = 0 | .looked = 1'; (sleep 1.5; rec) & unwatched; ok "the end of a wait that the worker has not written yet is awaited" '[ ! -s "$W/47.out" ]'; wait $!
 rec '.waited = 0'; at=$(date +%s); unwatched; ok "past the bound, after that look: refused at once" 'denied && [ $(( $(date +%s) - at )) -le 3 ]'
 rec '.waited = 0 | .looked = 1'; at=$(date +%s); unwatched; ok "a worker that looks no more: refused all the same" 'denied && [ $(( $(date +%s) - at )) -le 25 ]'; rec
-# declare-stop.sh and pr-checks.sh read the same time
+# declare-stop.sh reads the same time
 ok "the start, shifted by the wait" '[ "$(AGENT_DELIVERY_DISPATCH="$Q" AGENT_DELIVERY_SESSION=q1 CLAUDE_PROJECT_DIR="$P" bash "$H" began q1 < /dev/null)" = $(( $(cat "$L/q1.start") + 7200 )) ]'
 ok "the start, as it is, of a supervised session" '[ "$(CLAUDE_PROJECT_DIR="$P" bash "$H" began q1 < /dev/null)" = "$(cat "$L/q1.start")" ]'
 ok "the start of a session that has none: nothing" '[ -z "$(CLAUDE_PROJECT_DIR="$P" bash "$H" began q9 2> /dev/null < /dev/null)" ]'

@@ -34,7 +34,7 @@ comes back, read it again, with `agreement-review.md` when a review is under way
 | 7 | `/code-review`, the security pass, agreement review of the diff | `steps/7-review.md` |
 | 8 | One commit | `steps/8-deliver.md` |
 | 9 | Rebase, push, open the pull request | `steps/8-deliver.md` |
-| 10 | Wait for the checks, report. Do not merge | `steps/10-report.md` |
+| 10 | Note the open pull request, report, end. Wait for no check. Do not merge | `steps/10-report.md` |
 
 Read at their moment, all in full:
 

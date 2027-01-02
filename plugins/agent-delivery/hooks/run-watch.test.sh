@@ -69,8 +69,10 @@ run "$F/review.sh mark $S/diff-c2-claude.in"; step "step 7: the second cycle" "7
 run "$F/profile.sh verify main"; step "step 6 seen again after the second cycle" "6 verify"
 run 'git commit -F msg.txt && git push -u origin feat/x'; step "steps 8 and 9 in one command: the last one" "9 push"
 is "  and both are kept" "8 commit,9 push" "$(jq -r '.steps[-2:] | map("\(.step) \(.name)") | join(",")' "$L/s1.watch.json")"
-run "$F/pr-checks.sh 51" "Command running in background with ID: b1"; step "step 10: the checks of the pull request" "10 checks"
-run "$F/declare-stop.sh 289 review - - \"x\"" $'Exit code 3\nnot posted'; step "a stop that was not posted is no stop" "10 checks"
+run "$F/pr-checks.sh --now 51"; step "  reading the checks is no step" "9 push"
+run "$F/pr-checks.sh --opened 51" "opened: #51"; step "step 10: the pull request is noted as open" "10 opened"
+run "$F/pr-checks.sh --now 51"; step "  reading its checks later moves nothing" "10 opened"
+run "$F/declare-stop.sh 289 review - - \"x\"" $'Exit code 3\nnot posted'; step "a stop that was not posted is no stop" "10 opened"
 run "$F/declare-stop.sh 289 reviewer-unavailable - - \"step 7; git push later\"" "declared: https://example.invalid/1"; step "a declared stop, with its reason" "10 stopped (reviewer-unavailable)"
 run "$F/review.sh codex $S/diff-c2-codex.in $S/diff-c2-codex.json $S/diff-c2-codex"; step "a run that goes on after its stop" "7 review c2"
 
@@ -85,6 +87,11 @@ run "$PP --file $S/plan-files.txt"; step "  the plan's files checked again there
 run "$F/declare-stop.sh 289 decision - - \"step 7\"" "$DECLARED"; run "$PP --work-tree"; step "  after its stop, step 7 again" "7 review"
 run "$PP --base origin/main"; step "the check on the branch: step 9" "9 push"
 run "$F/declare-stop.sh 289 decision - - \"step 9\"" "$DECLARED"; run "$PP --base origin/main"; step "  after its stop, step 9 again" "9 push"
+
+# 1c. pr-checks.sh (issue #90): the form that waited, in the transcripts of earlier versions, is step 10 too; the one that reads changes nothing
+fresh; git -C "$P" switch -q feat/x; run "git switch -c feat/v"; run "$F/pr-checks.sh 51" "Command running in background with ID: b1"; step "the former form: step 10" "10 opened"
+is "  --now is a command that only reads" true "$(jq -nr -L "$PLUG/hooks" 'include "run-watch"; "/p/pr-checks.sh --now 51 build" | segments | reads')"
+is "  and waits for nothing" false "$(jq -nr -L "$PLUG/hooks" 'include "run-watch"; "/p/pr-checks.sh --now 51" | segments | waits')"
 
 # 2. What is no step
 fresh; git -C "$P" switch -q feat/x

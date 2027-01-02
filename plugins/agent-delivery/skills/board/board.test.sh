@@ -70,7 +70,7 @@ expect "design: documents to write" "04 Design|ready|$D" "$(feat '.mode = "write
 expect "design: a question waits" "04 Design|yours|answer: u1" "$(feat '.mode = "waiting" | .unanswered = ["u1", "u2"]')"
 expect "design: its pull request waits, though it says Refs" "04 Design|yours|read and merge p1" "$(dpull '{"total": 1, "open": 0, "failed": 0}')"
 expect "design: its pull request is a draft" "04 Design|yours|read its first lines, then decide: p1" "$(dpull null true)"
-expect "design: a check of its pull request failed" "04 Design|yours|read the failure: run the check again, or open an issue for the correction: p1" "$(dpull '{"total": 1, "open": 0, "failed": 1}')"
+expect "design: a check of its pull request failed" "04 Design|yours|read the failure: run the check again, or have it corrected on the branch before the merge: p1" "$(dpull '{"total": 1, "open": 0, "failed": 1}')"
 expect "design: the checks of its pull request are running" "04 Design|moving|wait: p1" "$(dpull '{"total": 1, "open": 1, "failed": 0}')"
 expect "design: the checks of its pull request cannot be read" "04 Design|unknown|look at them on the pull request: p1" "$(dpull null)"
 expect "design: its pull request is not among those read" "04 Design|unknown|look at p1" "$(feat '.mode = "waiting" | .pull = {number: 9, url: "p1"}')"
@@ -129,7 +129,7 @@ pr() { jq -nc --argjson d "$1" --argjson c "$2" --arg b "${3:-main}" '{number: 8
 ck() { echo "{\"total\": $1, \"open\": $2, \"failed\": $3}"; }
 pull() { place '.issues = [$i] | .pulls = [$p] | .attempts = {"5": {total: 0, limit: 3, last: null}}' --argjson i "$(issue 5 Fix '[]')" --argjson p "$1"; }
 expect "green: to merge, and its issue is not listed twice" "07 Quality|yours|read, approve and merge" "$(pull "$(pr false "$(ck 4 0 0)")")"
-expect "a failed check waits for the maintainer: the run has ended" "07 Quality|yours|read the failure: run the check again, or open an issue for the correction" "$(pull "$(pr false "$(ck 4 1 1)")")"
+expect "a failed check waits for the maintainer: the run has ended" "07 Quality|yours|read the failure: run the check again, or have it corrected on the branch before the merge" "$(pull "$(pr false "$(ck 4 1 1)")")"
 expect "a check or a suite still running" "07 Quality|moving|wait" "$(pull "$(pr false "$(ck 4 1 0)")")"
 expect "no check is not green" "07 Quality|yours|look at it" "$(pull "$(pr false "$(ck 0 0 0)")")"
 expect "checks that cannot be read" "07 Quality|unknown|look at them on the pull request" "$(pull "$(pr false null)")"

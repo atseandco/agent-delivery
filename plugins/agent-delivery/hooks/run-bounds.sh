@@ -6,7 +6,7 @@
 #   run-bounds.sh pre-tool-use    PreToolUse: refuses every tool call once the run has
 #                                 lasted minutes_per_run, except the command that
 #                                 declares the stop (skills/fix-issue/declare-stop.sh of the plugin)
-#   run-bounds.sh began <session> no hook: prints the time from which minutes_per_run counts, for pr-checks.sh and
+#   run-bounds.sh began <session> no hook: prints the time from which minutes_per_run counts, for
 #                                 declare-stop.sh; nothing when the session has no start
 #
 # The limit comes from run_bounds of the repository profile, .claude/agent-profile.json
@@ -87,7 +87,7 @@ case "${1:-}" in
     exit 0
     ;;
   pre-tool-use)
-    # Once the run has opened its pull request, which pr-checks.sh notes (issue #23), no stop is declared:
+    # Once the run has opened its pull request, which pr-checks.sh --opened notes (issues #23 and #90), no stop is declared:
     # one would count as an attempt on an issue whose work is delivered.
     opened="$(head -n 1 "$STATE/$session.opened" 2>/dev/null | tr -cd '#0-9')"
     if [ -n "$opened" ] && declared_stop; then
@@ -120,7 +120,7 @@ case "${1:-}" in
     done
 
     reason="Run bound reached: duration. This run has lasted $elapsed minutes; the limit is $limit minutes (minutes_per_run in the repository profile). Every tool call is now refused except one: declare the stop on the issue with $STOP_SCRIPT <issue> duration \"$elapsed min\" \"$limit min\" \"<what was done: branch, commits, pull request, last step reached>\". Then report the same in the conversation and stop."
-    [ -z "$opened" ] || reason="Run bound reached: duration. This run has lasted $elapsed minutes; the limit is $limit minutes (minutes_per_run in the repository profile). Its pull request $opened is open. Declare no stop: say in the conversation what is known of its checks, and end. Every tool call is now refused."
+    [ -z "$opened" ] || reason="Run bound reached: duration. This run has lasted $elapsed minutes; the limit is $limit minutes (minutes_per_run in the repository profile). Its pull request $opened is open. Declare no stop: say in the conversation that its checks are read on the pull request, and end. Every tool call is now refused."
     ends="declares its stop and stops"; [ -z "$opened" ] || ends="has opened $opened, and ends"
     jq -n --arg reason "$reason" --arg msg "Run bound reached: duration $elapsed min, limit $limit min. Tool calls are refused; the run $ends." '{
       systemMessage: $msg,
